@@ -1,0 +1,24 @@
+name: laz-masque-test
+services:
+  target:
+    build: .
+    container_name: laz-masque-test-target
+    privileged: true
+    cgroup: host
+    tmpfs: [/run, /run/lock]
+    volumes: [/sys/fs/cgroup:/sys/fs/cgroup:rw]
+    ports: ["127.0.0.1:2299:22"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    networks:
+      default:
+        aliases: [vpn.example.com, new.example.com]
+  acme:
+    image: ghcr.io/letsencrypt/pebble@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef
+    command: ["-config", "/test-config.json"]
+    environment:
+      PEBBLE_VA_NOSLEEP: "1"
+      PEBBLE_WFE_NONCEREJECT: "0"
+    volumes: ["./pebble.json:/test-config.json:ro"]
+    networks:
+      default:
+        aliases: [laz-masque-acme]

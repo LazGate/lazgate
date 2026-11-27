@@ -1,0 +1,55 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { createApp, h, nextTick, reactive } from 'vue';
+import { createAppI18n } from '@shared/i18n';
+import { uiLanguage } from '@shared/uiText';
+import { uiText } from '@shared/uiText';
+import { addressErrors, ddnsPayload, publicIP, type PublicAddress } from './publicAddress';
+import PublicAddressFields from './PublicAddressFields.vue';
+import { generateSubdomain } from '@shared/subdomainGenerator';
+vi.mock('@shared/subdomainGenerator',()=>({generateSubdomain:vi.fn(async()=> 'silver-comet')}));
+afterEach(()=>{uiLanguage.value='ru';vi.unstubAllGlobals()});
+const choices=[{id:'id',name:'Primary',domain:'example.com',subdomain:'harbor'}];
+it('offers DDNS only when configured entries exist',async()=>{
+ vi.stubGlobal('matchMedia',()=>({matches:false,addEventListener(){},removeEventListener(){}}));
+ const d=reactive(draft());d.mode='auto';
+ const entries=reactive<typeof choices>([]);
+ const host=document.createElement('div');document.body.append(host);
+ const app=createApp(()=>h(PublicAddressFields,{model:d,choices:entries,endpoint:'8.8.8.8',errors:{},loading:false,loadError:false}));
+ app.use(createAppI18n('en'));app.mount(host);
+ try{
+  await nextTick();
+  expect(Array.from(document.body.querySelectorAll('[role="option"]')).some(el=>el.textContent==='DDNS')).toBe(false);
+  entries.push(...choices);await nextTick();
+  expect(Array.from(document.body.querySelectorAll('[role="option"]')).some(el=>el.textContent==='DDNS')).toBe(true);
+  entries.splice(0);await nextTick();
+  expect(Array.from(document.body.querySelectorAll('[role="option"]')).some(el=>el.textContent==='DDNS')).toBe(false);
+ }finally{app.unmount();host.remove()}
+});
+function draft():PublicAddress{return {mode:'ddns',entry_id:'id',subdomain:'silver-comet',ip_mode:'dual',ipv4:'auto',ipv6:'auto',manual:''}}
+it('validates selected families and excludes hidden addresses from the request',()=>{
+ const d=draft();expect(addressErrors(d,choices)).toEqual({});
+ d.ipv6='';expect(addressErrors(d,choices).ipv6).toBeTruthy();d.ip_mode='v4';expect(addressErrors(d,choices)).toEqual({});
+ expect(ddnsPayload(d)).toMatchObject({ipv4:'auto',ipv6:'',ip_mode:'v4'});
+ d.mode='manual';expect(ddnsPayload(d)).toBeUndefined();
+});
+it('accepts public IPv4 and IPv6 but rejects wrong families and non-public ranges',()=>{
+ expect(publicIP('8.8.8.8',4)).toBe(true);expect(publicIP('2001:4860::1',6)).toBe(true);
+ for(const value of ['10.0.0.1','127.0.0.1','100.64.0.1','192.0.2.1','555.1.2.3','::ffff:8.8.8.8'])expect(publicIP(value,4)).toBe(false);
+ for(const value of ['::1','fc00::1','fe80::1','2001:db8::1','8.8.8.8'])expect(publicIP(value,6)).toBe(false);
+});
+it('shows generated name and localized auto values without overwriting manual input',async()=>{
+ vi.stubGlobal('matchMedia',()=>({matches:false,addEventListener(){},removeEventListener(){}}));
+ const d=reactive(draft());d.subdomain='';
+ const host=document.createElement('div');document.body.append(host);
+ const i18n=createAppI18n('en');const app=createApp(()=>h(PublicAddressFields,{model:d,choices,endpoint:d.subdomain+'.harbor.example.com',errors:{},loading:false,loadError:false}));app.use(i18n);app.mount(host);
+ try{
+  await vi.waitFor(()=>expect(d.subdomain).toBe('silver-comet'));expect(generateSubdomain).toHaveBeenCalledWith(2,expect.any(AbortSignal));
+  expect(host.textContent).not.toMatch(/[А-Яа-яЁё]/);
+  const v4=host.querySelector<HTMLInputElement>('input[aria-label="IPv4"]')!;expect(v4.value).toBe(uiText("Automatic"));
+  v4.value='1';v4.dispatchEvent(new Event('input',{bubbles:true}));await nextTick();expect(d.ipv4).toBe('1');expect(host.querySelector('input[aria-label="IPv4"]')).toBe(v4);
+  v4.value='555';v4.dispatchEvent(new Event('input',{bubbles:true}));await nextTick();expect(d.ipv4).toBe('1');
+  v4.value='auto';v4.dispatchEvent(new Event('input',{bubbles:true}));await nextTick();expect(d.ipv4).toBe('auto');
+  i18n.global.locale.value='ru';await nextTick();expect(v4.value).toBe('Автоматически');
+  d.ip_mode='v4';await nextTick();expect(host.querySelector('input[aria-label="IPv6"]')).toBeNull();
+ }finally{app.unmount();host.remove()}
+});

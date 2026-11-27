@@ -1,0 +1,125 @@
+# Administration Guide
+
+[English](administration.md) | [Русский](administration.ru.md)
+
+## Navigation and Preferences
+
+The top navigation opens Overview, Users, Servers, Cascades and Administration.
+Commands are available in the actions menu. Refresh reloads the current page's data. Language and
+theme preferences are stored for the current account. System mode follows the
+browser/operating system preference.
+
+Overview can refresh at a chosen interval. Other management views use explicit
+refresh using the refresh button. Operation progress and notifications arrive automatically.
+
+## Overview
+
+Use the period selector to inspect traffic, traffic by server, server state,
+downtime, top users and active connections. These views load independently.
+User traffic and cascade transit are distinct; system users are excluded from
+user rankings and active-connection displays.
+
+A lost agent connection and a stopped VPN are different states. Downtime timelines
+show monitored history, not a guaranteed view of all Internet paths.
+
+## Users and Connections
+
+![User list](images/en/users.png)
+
+1. Create a user with a name and login.
+2. Assign access policies explicitly.
+3. Choose an allowed server and a connection name within the combined policy limits.
+4. Choose the personal page in the user's actions menu and share its link or QR code with the user.
+
+The user can access every server allowed by at least one assigned active policy.
+The largest connection limit applies; limits are not added together. If any policy
+allows unlimited connections, there is no overall limit. Inactive policies are
+ignored. A server is unavailable to the user unless a policy permits it.
+The user page shows assigned policies, access state, online state/last activity
+and traffic. Connection management is a separate page with Current/Deleted views.
+Blocked access and offline status are not the same thing.
+
+Deletion does not remove already-accounted historical traffic. Keep private
+configuration downloads and personal-page links confidential.
+
+![User state and traffic](images/en/user.png)
+
+![Access policies](images/en/policies.png)
+
+## Servers and Cascades
+
+The server summary stays visible above traffic, users, active connections and
+downtime tabs. Today-based views use the start of the current statistics day.
+TX is traffic sent by the server; RX is traffic received by the server.
+
+Use the actions menu for editing, diagnostics, restart, maintenance and supported
+removal actions. Logs and runtime snapshots are fetched on demand rather than
+stored as command results. Operations such as restart remain in the queue/journal.
+
+See [adding servers](add-server.md) and [cascades](cascades.md) for full workflows.
+
+## Administration
+
+The root page shows version, timezone, uptime, storage and HTTPS information.
+
+| View | Purpose |
+| --- | --- |
+| Errors | Group repeated problems; inspect cause, automatic resolution and manual closure |
+| Background tasks | Last result, current state, duration and next scheduled run |
+| Execution queue | Unfinished work, waiting/retry reasons and operation links |
+| Operations | Persistent steps, progress, errors and outcomes |
+| Audit | Administrative actions and their initiators |
+
+Closing a problem acknowledges it; it does not repair the underlying service.
+Completed operations and closed problems are retained for their retention period.
+The execution queue is not another copy of the complete operation journal.
+
+![Administration page](images/en/administration.png)
+
+## Settings
+
+See [LazGate settings](settings.md) for all fields and defaults.
+
+Service settings include [branding](settings.md#general),
+[statistics retention](settings.md#data-retention), [communication intervals](settings.md#server-communication)
+and [availability monitoring](settings.md#availability-monitoring). Some values are intentionally fixed
+or installation-only, including the statistics timezone.
+
+In the [Dynamic DNS tab](settings.md#dynamic-dns), add a provider, enter an access token, select a domain
+and choose a subdomain for your servers. You can add several providers and choose
+which one is suggested by default when installing a VPN server. Supported integrations
+include dynv6, deSEC/dedyn.io, Cloudflare and Timeweb Cloud; Cloudflare and Timeweb
+use a domain you already manage. Protect API credentials and grant only required scope.
+
+[Availability monitoring](settings.md#availability-monitoring) uses Globalping with up to five countries and checks no
+more frequently than every 30 minutes. A manual check is available. The summary
+opens details with recent state changes; missing probes or provider errors are not
+the same as a confirmed unreachable service.
+
+## Administrators and Notifications
+
+Invitations and administrators remain dedicated pages. Password reset produces a
+temporary password and requires replacement at next login. Reset revokes sessions,
+including open connections.
+
+The bell shows persistent notifications and unread counts. Read All marks the
+current account's notifications read. Notification history and the operation
+journal serve different purposes.
+
+## FAQ
+
+**Can I safely close an operation page?** Yes. Reopen the operation in the journal
+to see the same persisted result, including rollback details.
+
+**Why is a connection pending?** Synchronization has not yet confirmed its desired
+state. This status alone does not indicate an error or require creating the
+connection again. The server page shows connectivity, and the operation journal
+provides operation error details.
+
+**Does maintenance erase settings?** No. Saved changes become the configuration
+used when returning to service. An unavailable node cannot be stopped until it
+receives the maintenance state.
+
+**Why are controls blocked?** An operation is already running on the server that
+cannot run alongside the selected action. Its progress and result are available
+in the operation journal. Once it finishes, you can perform the next action.

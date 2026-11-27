@@ -1,0 +1,45 @@
+export class APIError extends Error {
+  constructor(readonly status: number, readonly errorID = '', readonly detail = '') {
+    super(`HTTP ${status}`);
+  }
+}
+
+export function createAPI(base: string, csrf: () => string = () => '') {
+  const client = createHTTPClient(base, csrf);
+  return <T>(path: string, body: unknown, signal?: AbortSignal) => client.json<T>(path, { method: 'POST', body, signal });
+}
+
+export interface RequestOptions { method?: 'GET' | 'POST' | 'DELETE' | 'PUT' | 'PATCH'; body?: unknown; signal?: AbortSignal }
+
+export function createHTTPClient(base: string, csrf: () => string = () => '', unauthorized: () => void = () => {}) {
+  async function send(path: string, options: RequestOptions) {
+    const multipart = options.body instanceof FormData;
+    const headers: Record<string, string> = multipart ? {} : { 'Content-Type': 'application/json' };
+    headers['X-LazGate-Request'] = '1';
+    const token = csrf();
+    if (token) headers['X-CSRF-Token'] = token;
+    const response = await fetch(`${base}${path}`, {
+      method: options.method || 'GET', credentials: 'same-origin', headers,
+      body: options.body === undefined ? undefined : multipart ? options.body as FormData : JSON.stringify(options.body), signal: options.signal,
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      if (response.status === 401) unauthorized();
+      throw new APIError(response.status, typeof payload?.error_id === 'string' ? payload.error_id : '', typeof payload?.error === 'string' ? payload.error : '');
+    }
+    return response;
+  }
+  return {
+    async json<T>(path: string, options: RequestOptions = {}): Promise<T> {
+      const response = await send(path, options);
+    const payload = await response.json().catch(() => null);
+    if (!payload || typeof payload !== 'object') throw new APIError(502);
+    return payload as T;
+    },
+    async blob(path: string, options: RequestOptions = {}): Promise<Blob> {
+      const response = await send(path, options);
+      if (!response.headers.get('Content-Type')?.startsWith('image/png')) throw new APIError(502);
+      return response.blob();
+    },
+  };
+}

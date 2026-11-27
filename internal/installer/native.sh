@@ -1,0 +1,359 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+fail() { echo "Error: $*" >&2; printf '%s\n' "$*" >"${LAZ_INSTALLER_STATE:?}/error.txt"; exit 1; }
+[[ $(id -u) == 0 ]] || fail 'Run as root.'
+[[ $(uname -s) == Linux && -d /run/systemd/system ]] || fail 'Linux with running systemd is required.'
+command -v apt-get >/dev/null || fail 'Debian/Ubuntu with apt-get is required.'
+case $(uname -m) in
+  x86_64) arch=amd64 ;;
+  aarch64|arm64) arch=arm64 ;;
+  *) fail 'Supported architectures: amd64, arm64.' ;;
+esac
+root=/opt/lazgate
+sites=$root/caddy-sites
+command -v flock >/dev/null || fail 'Install util-linux (flock) first.'
+safe() {
+  [[ -e $1 && ! -L $1 && $(stat -c %u "$1") == 0 ]] || fail "Unsafe managed path: $1"
+  [[ -z $(find "$1" -maxdepth 0 -perm /022 -print) ]] || fail "Writable managed path: $1"
+}
+lock() {
+  [[ ! -L $sites/.web-lock ]] || fail 'Unsafe lock'
+  if [[ -e $sites/.web-lock ]]; then safe "$sites/.web-lock"; fi
+  exec 9>"$sites/.web-lock"
+  flock -x 9
+}
+
+shared_caddy=0
+fresh_root=1
+caddy_config() {
+  cat <<EOF
+{
+  servers {
+    protocols h1 h2
+  }
+}
+import $root/caddy-sites/*.caddy
+EOF
+}
+check_hysteria_domain() {
+  [[ $shared_caddy == 1 ]] || return 0
+  local hysteria_domain fragment
+  for fragment in "$sites/hysteria.caddy" "$sites/masque.caddy"; do
+  [[ -f $fragment ]] || continue
+  # ApplyScript owns this exact first-line format; refuse unknown route formats.
+  hysteria_domain=$(sed -n '1s|^http://\([a-zA-Z0-9.-][a-zA-Z0-9.-]*\) {$|\1|p' "$fragment")
+  [[ -n $hysteria_domain ]] || fail 'Unknown Hysteria fragment format; cannot safely check panel domain.'
+  [[ $(printf '%s' "$domain" | tr '[:upper:]' '[:lower:]') != \
+     $(printf '%s' "$hysteria_domain" | tr '[:upper:]' '[:lower:]') ]] || fail 'LazGate panel domain conflicts with the Hysteria domain; choose a different DNS name.'
+  done
+}
+
+phase=${1:?phase required}
+state=${LAZ_INSTALLER_STATE:?state directory required}
+domain=${LAZ_DOMAIN:?}
+: "${LAZ_NAME:?}"
+timezone=${LAZ_TIMEZONE:?}
+version=${LAZ_INSTALLER_RELEASE:?}
+[[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]] || fail 'Installer must be bound to a release.'
+trap 'printf "Stage %s failed at line %s (exit %s). Inspect diagnostic.private.log on the VPS.\n" "$phase" "$LINENO" "$?" >"$state/error.txt"' ERR
+if [[ $phase == preflight || $phase == reserve ]]; then
+  [[ $(systemctl show -p LoadState --value caddy.service) == not-found ]] || fail 'An unrelated caddy.service exists.'
+if [[ -e $root || -L $root ]]; then
+  fresh_root=0
+  safe "$root"; safe "$root/.lazgate-installation"; safe "$sites"
+  [[ ! -L $root && -f $root/.lazgate-installation && ! -L $root/.lazgate-installation &&
+     $(cat "$root/.lazgate-installation") == native-v1 ]] || fail "Unmanaged $root; refusing to overwrite it."
+  lock
+  # Full uninstall retains this minimal skeleton to preserve the lock inode.
+  remainder=$(find "$root" -mindepth 1 ! -path "$sites" ! -path "$sites/.web-lock" ! -path "$root/.lazgate-installation" -print -quit)
+  if [[ -n $remainder ]]; then
+  for path in "$root/bin" "$root/bin/caddy" "$root/Caddyfile"; do
+    safe "$path"
+  done
+  [[ -x $root/bin/caddy ]] || fail 'Missing Caddy binary.'
+  for fragment in "$sites"/*.caddy; do
+    [[ -e $fragment || -L $fragment ]] || continue
+    safe "$fragment"
+    case $fragment in "$sites/lazgate.caddy"|"$sites/hysteria.caddy"|"$sites/masque.caddy") ;; *) fail 'Unknown Caddy fragment.';; esac
+  done
+  for path in .env data keys bin/laz version caddy-sites/lazgate.caddy; do
+    [[ ! -e $root/$path && ! -L $root/$path ]] || fail "LazGate files remain ($path); back up and uninstall first."
+  done
+  [[ -f $sites/hysteria.caddy || -f $sites/masque.caddy ]] || fail 'No managed VPN fragment; refusing existing directory.'
+  [[ $(cat "$root/Caddyfile") == "$(caddy_config)" ]] || fail 'Shared Caddyfile differs from the managed h1/h2 import configuration.'
+  unit=/etc/systemd/system/lazgate-caddy.service
+  [[ -f $unit && ! -L $unit && $(stat -c %u "$unit") == 0 &&
+     -z $(find "$unit" -maxdepth 0 -perm /022 -print) &&
+     $(systemctl show -p FragmentPath --value lazgate-caddy.service) == "$unit" &&
+     -z $(systemctl show -p DropInPaths --value lazgate-caddy.service) ]] || fail 'Unmanaged shared Caddy service.'
+  grep -Fxq "ExecStart=$root/bin/caddy run --config $root/Caddyfile --adapter caddyfile" "$unit" || fail 'Unmanaged Caddy executable/config.'
+  grep -Fxq "ExecReload=$root/bin/caddy reload --config $root/Caddyfile --adapter caddyfile" "$unit" || fail 'Unmanaged Caddy reload.'
+  grep -Fxq 'User=lazgate-caddy' "$unit" || fail 'Unmanaged Caddy service user.'
+  id lazgate-caddy >/dev/null 2>&1 || fail 'Shared Caddy user is missing.'
+  shared_caddy=1
+  fi
+fi
+units=(lazgate.service)
+users=(lazgate)
+ports=(8088 9443)
+if [[ $shared_caddy == 0 ]]; then
+  units+=(lazgate-caddy.service)
+  users+=(lazgate-caddy)
+  ports+=(80 443 2019)
+fi
+for unit in "${units[@]}"; do
+  [[ $(systemctl show -p LoadState --value "$unit") == not-found ]] || fail "$unit already exists."
+done
+for user in "${users[@]}"; do
+  if id "$user" >/dev/null 2>&1; then fail "User $user already exists."; fi
+done
+command -v ss >/dev/null || fail 'Install iproute2 (ss) first.'
+for port in "${ports[@]}"; do
+  [[ -z $(ss -H -ltn "sport = :$port") ]] || fail "TCP port $port is occupied. Only owned shared Caddy left by native LazGate uninstall can be reused; unrelated/standalone Caddy is not converted."
+done
+
+  check_hysteria_domain
+  [[ $phase != preflight ]] || exit 0
+fi
+# This directory is private to the locked installer operation.
+# shellcheck disable=SC1091
+if [[ -f $state/plan ]]; then source "$state/plan"; fi
+[[ $version == "$LAZ_INSTALLER_RELEASE" ]] || fail 'Saved plan belongs to a different release.'
+if [[ $phase == reserve ]]; then
+if [[ $fresh_root == 1 ]]; then
+  python3 "${LAZ_INSTALLER_RUNTIME:?}/reserve.py" "$state" "$root" || fail 'Cannot safely reserve installation root; inspect the reported ownership conflict.'
+  lock
+fi
+
+  shared_caddy=0
+  [[ ! -f $sites/hysteria.caddy ]] || shared_caddy=1
+  [[ ! -f $sites/masque.caddy ]] || shared_caddy=1
+  printf 'shared_caddy=%q\n' "$shared_caddy" >"$state/plan"
+  exit
+fi
+safe "$root"; safe "$root/.lazgate-installation"; safe "$sites"
+lock
+export DEBIAN_FRONTEND=noninteractive
+tmp=$state/downloads
+mkdir -p "$tmp"
+fetch() { curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 300 "$1" -o "$2"; }
+
+case "$phase" in
+packages)
+apt-get update
+apt-get install -y --no-install-recommends ca-certificates curl jq openssl tar openssh-client
+;;
+download)
+if [[ $domain == auto ]]; then
+  ip=$(curl -4fsS --connect-timeout 10 --max-time 20 https://api.ipify.org)
+  [[ $ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || fail 'Cannot detect IPv4; specify LAZ_DOMAIN.'
+  IFS=. read -r -a octets <<<"$ip"
+  for octet in "${octets[@]}"; do ((10#$octet <= 255)) || fail 'Invalid public IPv4.'; done
+  domain=${ip//./-}.sslip.io
+fi
+[[ ${#domain} -le 253 && $domain == *.* && $domain != *. ]] || fail 'Use a fully qualified DNS name.'
+IFS=. read -r -a labels <<<"$domain"
+for label in "${labels[@]}"; do
+  [[ $label =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] || fail 'Invalid DNS name.'
+done
+check_hysteria_domain
+[[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]] || fail 'Invalid release tag.'
+base=https://github.com/ro-gri/lazgate/releases/download/$version
+artifact=laz-linux-$arch
+fetch "$base/$artifact" "$tmp/$artifact"
+fetch "$base/checksums.txt" "$tmp/checksums.txt"
+verify() {
+  local file=$1 manifest=$2 algorithm=${3:-256} checksum
+  checksum=$(awk -v file="$file" '$2 == file { print $1 }' "$manifest")
+  [[ $checksum =~ ^[a-fA-F0-9]+$ && ${#checksum} == $((algorithm / 4)) ]] || fail "Missing or ambiguous checksum for $file."
+  (cd "$tmp"; printf '%s  %s\n' "$checksum" "$file" | "sha${algorithm}sum" --check --status) || fail "Checksum mismatch: $file"
+}
+verify "$artifact" "$tmp/checksums.txt"
+if [[ $shared_caddy == 0 ]]; then
+caddy_tag=v2.11.9
+caddy_version=${caddy_tag#v}
+caddy_archive=caddy_${caddy_version}_linux_${arch}.tar.gz
+caddy_base=https://github.com/caddyserver/caddy/releases/download/$caddy_tag
+fetch "$caddy_base/$caddy_archive" "$tmp/$caddy_archive"
+case "$arch" in
+  amd64) caddy_checksum=0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75 ;;
+  arm64) caddy_checksum=9e5e76d7888542924de2c25353ae87c5f77e2a22c5b1198633cae13688922282e05383d142599205c88d8d80eee5e967d291214d7abce4835329a191b20dd6e0 ;;
+  *) fail 'Unsupported Caddy architecture.' ;;
+esac
+(cd "$tmp"; printf '%s  %s\n' "$caddy_checksum" "$caddy_archive" | sha512sum --check --status) || fail 'Caddy checksum mismatch.'
+tar -xzf "$tmp/$caddy_archive" -C "$tmp" caddy
+chmod 755 "$tmp/caddy"
+"$tmp/caddy" version
+fi
+chmod 755 "$tmp/$artifact"
+[[ $("$tmp/$artifact" --version) == "$version" ]] || fail 'Downloaded server version does not match installer release.'
+[[ $("$tmp/$artifact" --bootstrap-export-supported) == file-v1 ]] || fail 'Selected server release does not support protected bootstrap export. Choose a newer release. No server has been started.'
+[[ $("$tmp/$artifact" --initial-settings-supported) == file-v1 ]] || fail 'Selected server release does not support initial service settings. Choose a newer release. No server has been started.'
+
+printf 'domain=%q\nversion=%q\nbase=%q\nartifact=%q\n' "$domain" "$version" "$base" "$artifact" >"$state/plan.download"
+printf 'shared_caddy=%q\n' "$shared_caddy" >>"$state/plan.download"
+mv "$state/plan.download" "$state/plan"
+;;
+files)
+id lazgate >/dev/null 2>&1 || useradd --system --user-group --home-dir "$root" --shell /usr/sbin/nologin lazgate
+if [[ $shared_caddy == 0 ]]; then
+  id lazgate-caddy >/dev/null 2>&1 || useradd --system --user-group --home-dir "$root/caddy" --shell /usr/sbin/nologin lazgate-caddy
+fi
+install -d -m 755 "$root" "$root/bin"
+install -d -m 700 -o lazgate -g lazgate "$root/data" "$root/keys"
+install -m 755 "$tmp/$artifact" "$root/bin/laz"
+if [[ $shared_caddy == 0 ]]; then
+  install -d -m 700 -o lazgate-caddy -g lazgate-caddy "$root/caddy"
+  install -d -m 750 -o root -g lazgate-caddy "$root/caddy-sites"
+  install -m 755 "$tmp/caddy" "$root/bin/caddy"
+  caddy_config >"$root/Caddyfile"
+  chown root:lazgate-caddy "$root/Caddyfile"
+  chmod 640 "$root/Caddyfile"
+fi
+if [[ ! -f $state/credentials ]]; then
+  secret=$(openssl rand -base64 32 | tr -d '\n')
+  prefix=/fa-$(openssl rand -hex 12)
+  printf 'secret=%q\nprefix=%q\n' "$secret" "$prefix" >"$state/credentials.tmp"
+  mv "$state/credentials.tmp" "$state/credentials"
+fi
+# shellcheck disable=SC1091
+source "$state/credentials"
+if [[ ! -s $root/keys/agent-grpc.key || ! -s $root/keys/agent-grpc.crt ]]; then
+openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=$domain" \
+  -addext 'basicConstraints=critical,CA:FALSE' \
+  -addext 'keyUsage=critical,digitalSignature,keyEncipherment' \
+  -addext 'extendedKeyUsage=serverAuth' \
+  -addext "subjectAltName=DNS:$domain" -keyout "$root/keys/agent-grpc.key" \
+  -out "$root/keys/agent-grpc.crt" >/dev/null 2>&1
+fi
+chown lazgate:lazgate "$root/keys/agent-grpc."*
+chmod 600 "$root/keys/agent-grpc.key"
+cat >"$root/.env" <<EOF
+LAZ_BOOTSTRAP_INVITE_FILE=$root/data/bootstrap-invite.json
+LAZ_INITIAL_SETTINGS_FILE=$root/initial-settings.json
+LAZ_TIMEZONE=$timezone
+LAZ_ADDR=127.0.0.1:8088
+LAZ_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128
+LAZ_STORAGE=sqlite
+LAZ_DATA=$root/data/laz.db
+LAZ_AUTH_DATA=$root/data/laz.auth.db
+LAZ_TRANSPORT_DATA=$root/data/laz.transport.db
+LAZ_SECRET_KEY=$secret
+LAZ_PUBLIC_BASE_URL=https://$domain
+LAZ_WEB_PREFIX=$prefix
+LAZ_AGENT_GRPC_ADDR=0.0.0.0:9443
+LAZ_AGENT_GRPC_TARGET=$domain:9443
+LAZ_AGENT_DOWNLOAD_BASE=$base
+LAZ_AGENT_GRPC_CERT_FILE=$root/keys/agent-grpc.crt
+LAZ_AGENT_GRPC_KEY_FILE=$root/keys/agent-grpc.key
+EOF
+chmod 600 "$root/.env"
+install -m 600 -o lazgate -g lazgate "$state/initial-settings.json" "$root/initial-settings.json"
+cat >"$tmp/lazgate.caddy" <<EOF
+$domain {
+  encode zstd gzip
+  header X-Robots-Tag "noindex, nofollow, noarchive"
+  reverse_proxy 127.0.0.1:8088 {
+    header_up X-Forwarded-For {http.request.remote.host}
+    header_up X-Forwarded-Proto {http.request.scheme}
+    header_up -Forwarded
+    header_up -X-Real-IP
+    header_up -True-Client-IP
+  }
+}
+EOF
+install -m 640 -o root -g lazgate-caddy "$tmp/lazgate.caddy" "$root/caddy-sites/lazgate.caddy"
+if ! runuser -u lazgate-caddy -- env HOME="$root/caddy" XDG_DATA_HOME="$root/caddy/data" XDG_CONFIG_HOME="$root/caddy/config" \
+  "$root/bin/caddy" validate --config "$root/Caddyfile" --adapter caddyfile; then
+  rm -f "$root/caddy-sites/lazgate.caddy"
+  fail 'Caddy validation failed; LazGate route removed, existing routes unchanged.'
+fi
+cat >/etc/systemd/system/lazgate.service <<EOF
+[Unit]
+Description=LazGate server
+Wants=network-online.target
+After=network-online.target
+[Service]
+User=lazgate
+Group=lazgate
+WorkingDirectory=$root
+Environment=HOME=$root
+EnvironmentFile=$root/.env
+ExecStart=$root/bin/laz
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=$root/data $root/keys
+[Install]
+WantedBy=multi-user.target
+EOF
+if [[ $shared_caddy == 0 ]]; then
+cat >/etc/systemd/system/lazgate-caddy.service <<EOF
+[Unit]
+Description=LazGate HTTPS proxy
+Wants=network-online.target
+After=network-online.target lazgate.service
+[Service]
+User=lazgate-caddy
+Group=lazgate-caddy
+Environment=HOME=$root/caddy
+Environment=XDG_DATA_HOME=$root/caddy/data
+Environment=XDG_CONFIG_HOME=$root/caddy/config
+ExecStart=$root/bin/caddy run --config $root/Caddyfile --adapter caddyfile
+ExecReload=$root/bin/caddy reload --config $root/Caddyfile --adapter caddyfile
+Restart=on-failure
+RestartSec=5
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=$root/caddy
+[Install]
+WantedBy=multi-user.target
+EOF
+chmod 644 /etc/systemd/system/lazgate-caddy.service
+fi
+chmod 644 /etc/systemd/system/lazgate.service
+printf 'native-v1\n' >"$root/.lazgate-installation"
+printf '%s\n' "$version" >"$root/version"
+;;
+services)
+# Restore our route after a previous failed shared-Caddy reload.
+install -m 640 -o root -g lazgate-caddy "$tmp/lazgate.caddy" "$root/caddy-sites/lazgate.caddy"
+runuser -u lazgate-caddy -- env HOME="$root/caddy" XDG_DATA_HOME="$root/caddy/data" XDG_CONFIG_HOME="$root/caddy/config" "$root/bin/caddy" validate --config "$root/Caddyfile" --adapter caddyfile
+systemctl daemon-reload
+systemctl enable --now lazgate.service lazgate-caddy.service
+if [[ $shared_caddy == 1 ]]; then
+  if ! systemctl reload lazgate-caddy.service; then
+    rm -f "$root/caddy-sites/lazgate.caddy"
+    systemctl reload lazgate-caddy.service || true
+    fail 'Shared Caddy reload failed; LazGate route rolled back. Installation files preserved.'
+  fi
+fi
+;;
+health)
+echo 'Waiting for LazGate...'
+healthy=0
+for ((i=0; i<60; i++)); do
+  if curl -fsS --max-time 2 http://127.0.0.1:8088/healthz >/dev/null 2>&1; then healthy=1; break; fi
+  sleep 2
+done
+[[ $healthy == 1 ]] || fail 'Health check failed. Run journalctl -u lazgate.'
+tls=0
+echo "Waiting for HTTPS at https://$domain (check inbound TCP 80/443 and DNS)..."
+for ((i=0; i<30; i++)); do
+  if curl -fsS --max-time 5 "https://$domain/healthz" >/dev/null 2>&1; then tls=1; break; fi
+  sleep 2
+done
+[[ $tls == 1 ]] || fail 'HTTPS not ready. Check DNS, TCP 80/443 and journalctl -u lazgate-caddy. Installation files are preserved.'
+;;
+*) fail "Unknown phase";;
+esac

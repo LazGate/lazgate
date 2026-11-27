@@ -1,0 +1,21 @@
+[Unit]
+Description=LazGate development agent
+Wants=network-online.target
+After=network-online.target lab-prepare.service lab-awg.service
+Requires=lab-prepare.service
+
+[Service]
+UMask=0077
+User=@AGENT@
+Group=@AGENT@
+Environment=LAZGATE_AGENT_NAME=@AGENT@
+PassEnvironment=LAZ_DEV_DEBUG
+RuntimeDirectory=@AGENT@
+RuntimeDirectoryMode=0700
+ExecStart=/usr/local/bin/agent-start
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

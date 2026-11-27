@@ -1,0 +1,197 @@
+name: lazgate-dev
+
+services:
+  bootstrap:
+    build:
+      context: ../..
+      dockerfile: deploy/dev/Dockerfile
+      target: bootstrap
+    environment:
+      LAZ_DEV_HY2_PORT: ${LAZ_DEV_HY2_PORT:-18443}
+      LAZ_DEV_AWG_PORT: ${LAZ_DEV_AWG_PORT:-18520}
+      LAZ_DEV_MASQUE_PORT: ${LAZ_DEV_MASQUE_PORT:-18643}
+    volumes:
+      - server-data:/lab/server
+      - hysteria-config:/lab/hysteria
+      - amnezia-config:/lab/amnezia
+      - masque-config:/lab/masque
+    restart: "no"
+
+  server:
+    build:
+      context: ../..
+      dockerfile: deploy/dev/Dockerfile
+      target: server
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    environment:
+      LAZ_ADDR: 0.0.0.0:8088
+      LAZ_DEV_DEBUG: ${LAZ_DEV_DEBUG:-0}
+      # Direct published port, not an HTTP proxy. Never trust the Docker gateway.
+      LAZ_TRUSTED_PROXY_CIDRS: ""
+      LAZ_DATA: /app/data/laz.db
+      LAZ_AUTH_DATA: /app/data/auth.db
+      LAZ_TRANSPORT_DATA: /app/data/transport.db
+      LAZ_PUBLIC_BASE_URL: http://localhost:${LAZ_DEV_HTTP_PORT:-18088}
+      LAZ_WEB_PREFIX: /admin
+      LAZ_AGENT_GRPC_ADDR: 0.0.0.0:9443
+      LAZ_AGENT_GRPC_TARGET: server:9443
+      LAZ_AGENT_GRPC_CERT_FILE: /app/data/server.crt
+      LAZ_AGENT_GRPC_KEY_FILE: /app/data/server.key
+      LAZ_AGENT_DOWNLOAD_BASE: http://artifacts:8080
+      LAZ_BOOTSTRAP_INVITE_FILE: /app/data/bootstrap-invite.json
+    ports:
+      - "127.0.0.1:${LAZ_DEV_HTTP_PORT:-18088}:8088"
+      - "127.0.0.1:${LAZ_DEV_SERVER_DEBUG_PORT:-40000}:40000"
+    cap_add: [SYS_PTRACE]
+    security_opt: [seccomp:unconfined]
+    volumes:
+      - server-data:/app/data
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8088/healthz]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  hysteria:
+    build:
+      context: ../..
+      dockerfile: deploy/dev/Dockerfile
+      target: hysteria
+    depends_on:
+      server:
+        condition: service_healthy
+    privileged: true
+    cgroup: host
+    tmpfs: [/run, /run/lock, /tmp]
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+      - hysteria-config:/lab:ro
+      - hysteria-state:/var/lib/lazgate-hysteria-agent
+      - hysteria-agent-config:/etc/lazgate-hysteria-agent
+      - hysteria-files:/var/lib/lazgate-hysteria-files
+      - hysteria-runtime:/etc/hysteria
+    ports:
+      - "127.0.0.1:${LAZ_DEV_HY2_PORT:-18443}:443/udp"
+      - "127.0.0.1:${LAZ_DEV_HY2_SSH_PORT:-2222}:22"
+      - "127.0.0.1:${LAZ_DEV_HY2_DEBUG_PORT:-40001}:40000"
+    healthcheck:
+      test: [CMD-SHELL, systemctl is-active --quiet hysteria-server lazgate-hysteria-agent ssh]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  amnezia:
+    build:
+      context: ../..
+      dockerfile: deploy/dev/Dockerfile
+      target: amnezia
+      args:
+        NODE_IMAGE: ${LAZ_DEV_AWG_NODE_IMAGE:-ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8}
+    depends_on:
+      server:
+        condition: service_healthy
+    privileged: true
+    cgroup: host
+    tmpfs: [/run, /run/lock, /tmp]
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+      - amnezia-config:/lab:ro
+      - amnezia-state:/var/lib/lazgate-amnezia-agent
+      - amnezia-agent-config:/etc/lazgate-amnezia-agent
+      - amnezia-runtime:/etc/amnezia
+    ports:
+      - "127.0.0.1:${LAZ_DEV_AWG_PORT:-18520}:51820/udp"
+      - "127.0.0.1:${LAZ_DEV_AWG_SSH_PORT:-2223}:22"
+      - "127.0.0.1:${LAZ_DEV_AWG_DEBUG_PORT:-40002}:40000"
+    healthcheck:
+      test: [CMD-SHELL, 'systemctl is-active --quiet lab-awg lazgate-amnezia-agent ssh && awg show awg0 >/dev/null']
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+
+  masque:
+    build:
+      context: ../..
+      dockerfile: deploy/dev/Dockerfile
+      target: masque
+    depends_on:
+      server:
+        condition: service_healthy
+    privileged: true
+    cgroup: host
+    tmpfs: [/run, /run/lock, /tmp]
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+      - masque-config:/lab:ro
+      - masque-state:/var/lib/lazgate-masque-agent
+      - masque-agent-config:/etc/lazgate-masque-agent
+      - masque-runtime:/etc/masque
+    ports:
+      - "127.0.0.1:${LAZ_DEV_MASQUE_PORT:-18643}:${LAZ_DEV_MASQUE_PORT:-18643}/udp"
+      - "127.0.0.1:${LAZ_DEV_MASQUE_PORT:-18643}:${LAZ_DEV_MASQUE_PORT:-18643}/tcp"
+      - "127.0.0.1:${LAZ_DEV_MASQUE_SSH_PORT:-2224}:22"
+      - "127.0.0.1:${LAZ_DEV_MASQUE_DEBUG_PORT:-40003}:40000"
+    healthcheck:
+      test: [CMD-SHELL, 'systemctl is-active --quiet laz-masque lazgate-masque-agent ssh && curl -fsS http://127.0.0.1:9090/readyz']
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  artifacts:
+    build:
+      context: ../..
+      dockerfile: deploy/dev/Dockerfile
+      target: artifacts
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/checksums.txt').read()"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  target-a:
+    profiles: [targets]
+    build:
+      context: ../..
+      dockerfile: deploy/dev/Dockerfile
+      target: target
+    privileged: true
+    cgroup: host
+    tmpfs: [/run, /run/lock, /tmp]
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+      - target-a-credentials:/credentials
+    ports: ["127.0.0.1:${LAZ_DEV_TARGET_A_SSH_PORT:-2225}:22"]
+    healthcheck:
+      test: [CMD, systemctl, is-active, --quiet, ssh]
+      interval: 5s
+      retries: 30
+
+  target-b:
+    extends: target-a
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+      - target-b-credentials:/credentials
+    ports: !override ["127.0.0.1:${LAZ_DEV_TARGET_B_SSH_PORT:-2226}:22"]
+
+volumes:
+  server-data:
+  hysteria-config:
+  amnezia-config:
+  hysteria-state:
+  hysteria-files:
+  amnezia-state:
+  hysteria-runtime:
+  masque-config:
+  masque-state:
+  masque-runtime:
+  target-a-credentials:
+  target-b-credentials:
+  hysteria-agent-config:
+  amnezia-agent-config:
+  masque-agent-config:
+  amnezia-runtime:

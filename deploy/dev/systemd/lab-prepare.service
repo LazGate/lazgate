@@ -1,0 +1,12 @@
+[Unit]
+Description=Prepare disposable LazGate node
+Before=ssh.service lazgate-hysteria-agent.service lazgate-amnezia-agent.service lazgate-masque-agent.service hysteria-server.service lab-awg.service laz-masque.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/lazgate-dev.env
+ExecStart=/usr/local/sbin/lab-node-prepare
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

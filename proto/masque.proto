@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package laz.nodeproto.masque;
+option go_package = "laz/generated/nodeproto/masque";
+
+// Basic authentication username is the outer CredentialChange.connection_id.
+// Passwords are verified locally; plaintext passwords are never sent to the agent.
+message Credential {
+  string password_hash = 1;
+  // DER SubjectPublicKeyInfo for an ECDSA P-256 key. Exactly one verifier is set.
+  bytes public_key_spki = 2;
+}
+
+message ServerConfig {
+  bytes settings_json = 1;
+  string endpoint_host = 2;
+  bool outgoing_ipv6 = 3;
+}

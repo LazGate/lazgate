@@ -1,0 +1,317 @@
+package preflight
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"strconv"
+	"strings"
+	"time"
+
+	"laz/internal/common/managedweb"
+	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/common/ddns"
+)
+
+type Port struct {
+	Protocol string
+	Number   int
+	Field    string
+}
+type Command struct{ ID, Title, Script, Recommendation string }
+type Installation struct {
+	SSH                provisioning.SSHConfig
+	Name               string
+	Ports              []Port
+	AllowedPorts       map[string]map[int]bool
+	Subnet             string
+	SubnetServer       bool
+	SuggestionNetworks []netip.Prefix
+	IPv6               provisioning.OutgoingIPv6Mode
+	DDNS               *ddns.Installation
+	Certificate        bool
+	Commands           []Command
+	Validate           func() error
+	ValidatePort       func(int, int) error
+	ValidateSubnet     func(netip.Prefix) error
+}
+
+// Installation checks never create users, files, DNS records or queue messages.
+// SSH credentials live only for this HTTP request.
+func CheckInstallation(ctx context.Context, p Installation, run func(context.Context, string) (string, error)) Report {
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	r := Report{OK: true, Checks: []Check{}}
+	add := func(c Check, e error) { r.Add(c, e, p.SSH.Password) }
+	var err error
+	if p.Validate != nil {
+		err = p.Validate()
+	}
+	add(Check{ID: "configuration", Title: "Параметры конфигурации", Recommendation: advice("configuration")}, err)
+	valid := err == nil
+	if run == nil {
+		_, e := provisioning.NormalizeServerIP(p.SSH.Host)
+		if e == nil && (p.SSH.Port < 1 || p.SSH.Port > 65535 || strings.TrimSpace(p.SSH.User) == "" || p.SSH.Password == "") {
+			e = errors.New("Укажите корректный SSH-порт, пользователя и пароль")
+		}
+		if e != nil {
+			add(Check{ID: "ssh", Title: "SSH: адрес, ключ сервера и учётные данные", Recommendation: advice("configuration")}, e)
+			return r
+		}
+		conn, e := provisioning.DialSSH(ctx, p.SSH)
+		add(Check{ID: "ssh", Title: "SSH: адрес, ключ сервера и учётные данные", Recommendation: sshAdvice(e)}, e)
+		if e != nil {
+			return r
+		}
+		defer conn.Close()
+		run = func(ctx context.Context, script string) (string, error) {
+			return provisioning.RunSSH(ctx, conn, script)
+		}
+	}
+	for _, c := range p.Commands {
+		out, e := run(ctx, c.Script)
+		if ctx.Err() != nil {
+			add(Check{ID: c.ID, Title: c.Title, Recommendation: "Проверка не завершилась вовремя. Восстановите стабильную SSH-связь и повторите проверку; остальные пункты ещё не проверены."}, ctx.Err())
+			return r
+		}
+		if e != nil && strings.TrimSpace(out) != "" {
+			if len(out) > 2048 {
+				out = out[:2048]
+			}
+			e = fmt.Errorf("%s: %w", strings.TrimSpace(out), e)
+		}
+		add(Check{ID: c.ID, Title: c.Title, Recommendation: c.Recommendation}, e)
+	}
+	occupied, portsKnown := checkPorts(ctx, &r, p, run, valid)
+	if ctx.Err() != nil {
+		return r
+	}
+	if p.Subnet != "" {
+		out, e := run(ctx, "ip -j -4 route show table all")
+		var routes []struct {
+			Dst string `json:"dst"`
+		}
+		if e == nil {
+			e = json.Unmarshal([]byte(out), &routes)
+		}
+		blocked := []netip.Prefix{}
+		if e == nil {
+			for _, v := range routes {
+				if v.Dst == "default" || v.Dst == "" {
+					continue
+				}
+				n, parseErr := netip.ParsePrefix(v.Dst)
+				if parseErr != nil {
+					if a, x := netip.ParseAddr(v.Dst); x == nil {
+						n = netip.PrefixFrom(a, a.BitLen())
+					} else {
+						e = parseErr
+						break
+					}
+				}
+				if n.Bits() > 0 {
+					blocked = append(blocked, n)
+				}
+			}
+		}
+		add(Check{ID: "routes", Title: "Чтение сетей и маршрутов сервера", Recommendation: "Установите iproute2 и восстановите чтение таблиц маршрутизации. Без этих данных нельзя безопасно рекомендовать подсеть."}, e)
+		if e == nil {
+			network, parseErr := netip.ParsePrefix(p.Subnet)
+			c := Check{ID: "subnet", Title: "Подсеть VPN", Field: "subnet", Recommendation: "Выберите подсеть, не пересекающуюся с сетями сервера. После изменения повторите все проверки."}
+			conflict := parseErr
+			conflictingNetwork := ""
+			if conflict == nil {
+				for _, b := range blocked {
+					if b.Overlaps(network) {
+						conflict = fmt.Errorf("%s / %s", network, b)
+						conflictingNetwork = b.String()
+						break
+					}
+				}
+			}
+			if conflict != nil && valid && p.ValidateSubnet != nil {
+				if candidate, ok := SuggestSubnet(network.Bits(), append(blocked, p.SuggestionNetworks...), p.ValidateSubnet); ok {
+					c.Recommendation = "Укажите подсеть {subnet}. Вариант проверен по текущей конфигурации и известным сетям. После изменения повторите проверку."
+					if p.SubnetServer {
+						c.Recommendation = "Укажите подсеть {subnet} и адрес сервера {address}. Вариант проверен по текущей конфигурации и известным сетям. После изменения повторите проверку."
+					}
+					c.Values = map[string]string{"subnet": candidate.String(), "address": candidate.Addr().Next().String()}
+				}
+			}
+			if conflictingNetwork != "" {
+				if c.Values == nil {
+					c.Values = map[string]string{}
+				}
+				c.Values["current"] = network.String()
+				c.Values["conflict"] = conflictingNetwork
+				c.Detail = "Подсеть VPN {current} пересекается с сетью сервера {conflict}."
+				c.Status = "error"
+				r.OK = false
+				r.Checks = append(r.Checks, c)
+			} else {
+				add(c, conflict)
+			}
+		}
+	}
+	if p.Certificate {
+		out, e := run(ctx, managedweb.ProbeScript)
+		shared := false
+		if e == nil {
+			shared, e = managedweb.ParseProbe(out)
+		}
+		add(Check{ID: "web", Title: "Совместимость HTTP и выпуска сертификата", Recommendation: "Освободите TCP 80 для выпуска сертификата или восстановите управляемую конфигурацию веб-сервера сервиса."}, e)
+		if e == nil && !shared && portsKnown {
+			if _, taken := occupied["tcp"][80]; taken {
+				add(Check{ID: "acme", Title: "TCP 80 для выпуска сертификата", Recommendation: "TCP 80 занят сторонней службой. Освободите порт или настройте поддерживаемый совместный веб-сервер перед установкой."}, errors.New("TCP 80"))
+			}
+		}
+		r.Checks = append(r.Checks, Check{ID: "certificate", Title: "Выпуск сертификата и внешняя доступность", Status: "deferred", Detail: "Сертификат и доступность VPN проверяются во время установки. Проверка портов здесь не проверяет firewall провайдера."})
+	}
+	if p.DDNS != nil {
+		copy := *p.DDNS
+		e := provisioning.ResolveDDNSAddresses(ctx, &copy, run)
+		add(Check{ID: "addresses", Title: "Публичные IP-адреса для DDNS", Recommendation: "Укажите доступный публичный IPv4 или IPv6 вручную либо выберите только поддерживаемое сервером семейство IP."}, e)
+	}
+	enabled, e := provisioning.DetectOutgoingIPv6(ctx, p.IPv6, run)
+	c := Check{ID: "ipv6", Title: "Исходящий IPv6", Recommendation: "Проверьте IPv6-адрес и маршрут на сервере либо отключите исходящий IPv6. Это не меняет адрес подключения к VPN."}
+	if e == nil {
+		if enabled {
+			c.Detail = "Исходящий IPv6 разрешён."
+		} else {
+			c.Detail = "Исходящий IPv6 не будет включён. IPv4 остаётся доступен."
+		}
+	}
+	add(c, e)
+	return r
+}
+
+func checkPorts(ctx context.Context, r *Report, p Installation, run func(context.Context, string) (string, error), valid bool) (map[string]map[int]string, bool) {
+	add := func(c Check, e error) { r.Add(c, e, p.SSH.Password) }
+	occupied := map[string]map[int]string{"tcp": {}, "udp": {}}
+	portsKnown := true
+	for _, proto := range []string{"tcp", "udp"} {
+		flag := "-ltnp"
+		if proto == "udp" {
+			flag = "-lunp"
+		}
+		out, e := run(ctx, "ss -H "+flag)
+		if e == nil {
+			e = parseListeners(out, occupied[proto])
+		}
+		if e != nil {
+			portsKnown = false
+		}
+		add(Check{ID: "listeners:" + proto, Title: "Чтение занятых портов {protocol}", Values: map[string]string{"protocol": strings.ToUpper(proto)}, Recommendation: "Установите iproute2 и проверьте права на чтение списка слушающих портов."}, e)
+	}
+	reserved := map[int]bool{p.SSH.Port: true, 80: true, 443: true, 25413: true, 28265: true}
+	for _, v := range p.Ports {
+		reserved[v.Number] = true
+	}
+	for i, v := range p.Ports {
+		c := Check{ID: fmt.Sprintf("port:%d", i), Title: "Порт {protocol} {port}", Field: v.Field, Values: map[string]string{"protocol": strings.ToUpper(v.Protocol), "port": strconv.Itoa(v.Number)}}
+		if !portsKnown {
+			c.Status = "deferred"
+			c.Detail = "Не проверено: не удалось прочитать занятые порты."
+			r.Checks = append(r.Checks, c)
+			continue
+		}
+		owner, taken := occupied[v.Protocol][v.Number]
+		if p.AllowedPorts[v.Protocol][v.Number] {
+			taken = false
+		}
+		duplicate := false
+		for j, other := range p.Ports {
+			if i != j && other.Protocol == v.Protocol && other.Number == v.Number {
+				duplicate = true
+			}
+		}
+		if taken || duplicate {
+			c.Recommendation = "Измените порт в настройках или освободите его, если занимающая его служба больше не нужна. Не останавливайте незнакомую службу."
+			if valid && p.ValidatePort != nil {
+				for port := 1024; port <= 65535; port++ {
+					if reserved[port] {
+						continue
+					}
+					if _, used := occupied[v.Protocol][port]; used {
+						continue
+					}
+					if p.ValidatePort(i, port) != nil {
+						continue
+					}
+					c.Values["suggested"] = strconv.Itoa(port)
+					c.Recommendation = "Можно указать порт {suggested}: он свободен на сервере и совместим с текущими настройками. Разрешите входящий {protocol} на этот порт в firewall сервера и провайдера. Внешняя доступность этим тестом не проверяется."
+					break
+				}
+			}
+			c.Detail = "Порт занят: {owner}"
+			c.Values["owner"] = owner
+			if duplicate {
+				c.Detail = "Несколько слушателей используют один порт и протокол."
+			}
+			c.Status = "error"
+			r.OK = false
+			r.Checks = append(r.Checks, c)
+		} else {
+			add(c, nil)
+		}
+	}
+	return occupied, portsKnown
+}
+
+func parseListeners(out string, ports map[int]string) error {
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		f := strings.Fields(line)
+		if len(f) < 5 {
+			return errors.New("unrecognized ss output")
+		}
+		_, p, e := net.SplitHostPort(f[3])
+		if e != nil {
+			return e
+		}
+		n, e := strconv.Atoi(p)
+		if e != nil {
+			return e
+		}
+		ports[n] = strings.Join(f[3:], " ")
+	}
+	return nil
+}
+
+// Suggestions must pass the full candidate validator, not just the failing rule.
+func SuggestSubnet(bits int, blocked []netip.Prefix, validate func(netip.Prefix) error) (netip.Prefix, bool) {
+	if bits < 16 || bits > 30 || validate == nil {
+		return netip.Prefix{}, false
+	}
+	for _, space := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"} {
+		pool := netip.MustParsePrefix(space)
+		attempts := 0
+		for address := pool.Addr(); pool.Contains(address) && attempts < 4096; attempts++ {
+			candidate := netip.PrefixFrom(address, bits).Masked()
+			overlap := false
+			for _, b := range blocked {
+				if b.Overlaps(candidate) {
+					overlap = true
+					break
+				}
+			}
+			if !overlap && validate(candidate) == nil {
+				return candidate, true
+			}
+			// Advance by a whole candidate subnet, bounded by the private address pool.
+			b := address.As4()
+			n := uint64(b[0])<<24 | uint64(b[1])<<16 | uint64(b[2])<<8 | uint64(b[3])
+			n += 1 << uint(32-bits)
+			if n > 0xffffffff {
+				break
+			}
+			address = netip.AddrFrom4([4]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)})
+		}
+	}
+	return netip.Prefix{}, false
+}

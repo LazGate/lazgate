@@ -1,0 +1,503 @@
+package transport
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"laz/internal/common/diagnostics"
+	"laz/internal/common/persistence"
+	"laz/internal/common/queue"
+	"laz/internal/common/util"
+	"laz/internal/server/common/storageerrors"
+	"strings"
+	"time"
+
+	workqueue "laz/internal/server/agent/operations"
+)
+
+const operationColumns = "id, node_id, node_name, kind, initiator, state, current_step, started_at_ms, coalesce(finished_at_ms, 0)"
+
+func (s *Store) ReserveBootstrap(ctx context.Context, op workqueue.Operation, lockKey string) error {
+	if s.box == nil {
+		return errors.New("install operations require transport encryption")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := s.execTx(ctx, tx, s.bind(`insert into server_operations
+(id,node_id,node_name,kind,initiator,state,current_step,current_message_id,lock_key,started_at_ms)
+values(?,?,?,?,?,'running','install.bootstrap',?,?,?) on conflict(lock_key) do nothing`),
+		op.ID, op.ID, op.NodeName, op.Kind, op.Initiator, util.New(), lockKey, nowMS())
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		return workqueue.ErrOperationBusy
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.operationChanged(ctx, tx, op.ID); err != nil {
+		return err
+	}
+	return s.commitOutbox(tx)
+}
+
+func (s *Store) FinishBootstrap(ctx context.Context, id, nodeID util.UUID, reason string, next *queue.Message) error {
+	reason = diagnostics.Text(reason)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var bootstrapID util.UUID
+	if err := s.queryRowTx(ctx, tx, s.bind("select current_message_id from server_operations where id=? and current_step='install.bootstrap'"), id).Scan(&bootstrapID); err != nil {
+		return err
+	}
+	state := "applied"
+	if next == nil {
+		state = "failed"
+	}
+	now := nowMS()
+	if _, err := s.execTx(ctx, tx, s.bind(`insert into server_operation_results(message_id,operation_id,step,state,reason,completed_at_ms)
+values(?,?,'install.bootstrap',?,?,?)`), bootstrapID, id, state, reason, now); err != nil {
+		return err
+	}
+	if next == nil {
+		_, err = s.execTx(ctx, tx, s.bind("update server_operations set state='failed',finished_at_ms=?,lock_key=null where id=?"), now, id)
+	} else {
+		if err = s.reserveOperationNodes(ctx, tx, workqueue.Operation{ID: id, NodeID: nodeID}); err != nil {
+			return err
+		}
+		if err = s.enqueueOutboxTx(ctx, tx, *next); err != nil {
+			return err
+		}
+		_, err = s.execTx(ctx, tx, s.bind("update server_operations set node_id=?,current_step=?,current_message_id=? where id=?"), nodeID, next.Type, next.ID, id)
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.operationChanged(ctx, tx, id); err != nil {
+		return err
+	}
+	return s.commitOutbox(tx)
+}
+
+func (s *Store) StartOperation(ctx context.Context, op workqueue.Operation, lockKey string, first queue.Message) error {
+	var draft string
+	if first.Type == workqueue.SettingsCheck || first.Type == workqueue.SettingsApply || first.Type == workqueue.SettingsNetwork || first.Type == workqueue.CascadePrepare {
+		if s.box == nil {
+			return errors.New("settings operations require transport encryption")
+		}
+		sealed, err := s.seal(first.Payload)
+		if err != nil {
+			return err
+		}
+		draft = string(sealed)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := s.execTx(ctx, tx, s.bind(`insert into server_operations
+(id,node_id,node_name,kind,initiator,state,current_step,current_message_id,lock_key,draft,started_at_ms)
+values(?,?,?,?,?,'running',?,?,?,?,?) on conflict(lock_key) do nothing`),
+		op.ID, op.NodeID, op.NodeName, op.Kind, op.Initiator, first.Type, first.ID, lockKey, draft, nowMS())
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return workqueue.ErrOperationBusy
+	}
+	if err := s.reserveOperationNodes(ctx, tx, op); err != nil {
+		return err
+	}
+	if err := s.enqueueOutboxTx(ctx, tx, first); err != nil {
+		return err
+	}
+	if err := s.operationChanged(ctx, tx, op.ID); err != nil {
+		return err
+	}
+	return s.commitOutbox(tx)
+}
+
+func (s *Store) OperationDraft(ctx context.Context, id util.UUID) (workqueue.SettingsUpdate, error) {
+	var raw string
+	var draft workqueue.SettingsUpdate
+	err := s.queryRow(ctx, s.bind("select draft from server_operations where id=? and (state='restored' or (state in ('failed','expired') and current_step in ('settings.check','settings.cascade_prepare')) or (state='failed' and current_step='settings.network' and kind like '%.addresses.update')) and draft<>''"), id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return draft, storageerrors.ErrNotFound
+	}
+	if err != nil {
+		return draft, err
+	}
+	plain, err := s.box.Decrypt([]byte(raw))
+	if err != nil {
+		return draft, err
+	}
+	return draft, json.Unmarshal(plain, &draft)
+}
+
+func (s *Store) RetryRollback(ctx context.Context, id util.UUID) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var raw, step string
+	err = s.queryRowTx(ctx, tx, s.bind("select draft,current_step from server_operations where id=? and state='restore_failed' and lock_key is not null"), id).Scan(&raw, &step)
+	if errors.Is(err, sql.ErrNoRows) {
+		return storageerrors.ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	plain, err := s.box.Decrypt([]byte(raw))
+	if err != nil {
+		return err
+	}
+	message, err := restorationMessage(step, plain, time.Now())
+	if err != nil {
+		return err
+	}
+	message.ID = util.New()
+	result, err := s.execTx(ctx, tx, s.bind("update server_operations set state='restoring',current_message_id=? where id=? and state='restore_failed'"), message.ID, id)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return storageerrors.ErrConflict
+	}
+	if err := s.enqueueOutboxTx(ctx, tx, message); err != nil {
+		return err
+	}
+	if err := s.operationChanged(ctx, tx, id); err != nil {
+		return err
+	}
+	return s.commitOutbox(tx)
+}
+
+func scanOperation(row interface{ Scan(...any) error }) (workqueue.Operation, error) {
+	var op workqueue.Operation
+	err := row.Scan(&op.ID, &op.NodeID, &op.NodeName, &op.Kind, &op.Initiator, &op.State, &op.CurrentStep, &op.StartedAtMS, &op.FinishedAtMS)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = storageerrors.ErrNotFound
+	}
+	return op, err
+}
+
+func (s *Store) ActiveOperation(ctx context.Context, nodeID util.UUID) (workqueue.Operation, error) {
+	return scanOperation(s.queryRow(ctx, s.bind("select "+operationColumns+" from server_operations where (node_id=? or id in (select operation_id from server_operation_resources where node_id=?)) and lock_key is not null and kind<>'agent.settings'"), nodeID, nodeID))
+}
+
+func (s *Store) ListOperations(ctx context.Context, nodeID util.UUID) ([]workqueue.Operation, error) {
+	query := "select " + operationColumns + " from server_operations"
+	var args []any
+	if !nodeID.IsZero() {
+		query += " where node_id=?"
+		args = append(args, nodeID)
+	}
+	query += " order by case when lock_key is null then 1 else 0 end, started_at_ms desc,id desc limit 200"
+	rows, err := s.query(ctx, s.bind(query), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ops := []workqueue.Operation{}
+	for rows.Next() {
+		op, err := scanOperation(rows)
+		if err != nil {
+			return nil, err
+		}
+		ops = append(ops, op)
+	}
+	return ops, rows.Err()
+}
+
+func (s *Store) ListActiveOperations(ctx context.Context) ([]workqueue.Operation, error) {
+	rows, err := s.query(ctx, `select `+operationColumns+` from server_operations where finished_at_ms is null or finished_at_ms=0 order by started_at_ms desc,id desc`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []workqueue.Operation{}
+	for rows.Next() {
+		op, err := scanOperation(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, op)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetOperation(ctx context.Context, id util.UUID) (workqueue.Operation, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return workqueue.Operation{}, err
+	}
+	defer tx.Rollback()
+	op, err := scanOperation(s.queryRowTx(ctx, tx, s.bind("select "+operationColumns+" from server_operations where id=?"), id))
+	if err != nil {
+		return op, err
+	}
+	if op.Kind == "cascade.update" || strings.HasSuffix(op.Kind, ".update") {
+		var raw string
+		if err = s.queryRowTx(ctx, tx, s.bind("select draft from server_operations where id=?"), id).Scan(&raw); err != nil {
+			return op, err
+		}
+		if raw != "" {
+			plain, e := s.box.Decrypt([]byte(raw))
+			if e != nil {
+				return op, e
+			}
+			if op.Kind == "cascade.update" {
+				var p workqueue.CascadeUpdate
+				if e = json.Unmarshal(plain, &p); e != nil {
+					return op, e
+				}
+				op.PlannedSteps = p.PlannedSteps()
+			} else {
+				var p workqueue.SettingsUpdate
+				if e = json.Unmarshal(plain, &p); e != nil {
+					return op, e
+				}
+				op.PlannedSteps = p.PlannedSteps()
+			}
+		}
+	}
+	rows, err := s.queryTx(ctx, tx, s.bind(`select step,state,reason,completed_at_ms from server_operation_results where operation_id=? order by completed_at_ms,message_id`), id)
+	if err != nil {
+		return op, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var step workqueue.OperationStep
+		if err := rows.Scan(&step.Type, &step.State, &step.Reason, &step.CompletedAtMS); err != nil {
+			return op, err
+		}
+		step.Reason = diagnostics.Text(step.Reason)
+		op.Steps = append(op.Steps, step)
+	}
+	return op, rows.Err()
+}
+
+func (s *Store) finishOperationStep(ctx context.Context, tx *sql.Tx, msg queue.Message, result workqueue.Result) error {
+	var id util.UUID
+	err := s.queryRowTx(ctx, tx, s.bind("select id from server_operations where current_message_id=? and lock_key is not null"), msg.ID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !result.RetryAt.IsZero() {
+		if msg.Type != workqueue.SettingsApply && msg.Type != workqueue.SettingsRollback && !strings.HasPrefix(msg.Type, "cascade.") {
+			return nil
+		}
+		_, err := s.execTx(ctx, tx, s.bind("update server_operations set state='waiting' where id=?"), id)
+		return err
+	}
+	state := string(result.Status)
+	if state == "" {
+		state = string(queue.StatusApplied)
+	}
+	now := nowMS()
+	if _, err := s.execTx(ctx, tx, s.bind(`insert into server_operation_results(message_id,operation_id,step,state,reason,completed_at_ms) values(?,?,?,?,?,?)`),
+		msg.ID, id, msg.Type, state, result.PublicReason, now); err != nil {
+		return err
+	}
+	if len(result.Next) == 1 {
+		next := result.Next[0]
+		if strings.HasPrefix(msg.Type, "settings.") || strings.HasPrefix(msg.Type, "cascade.") {
+			sealed, err := s.seal(next.Payload)
+			if err != nil {
+				return err
+			}
+			if _, err = s.execTx(ctx, tx, s.bind("update server_operations set draft=? where id=?"), string(sealed), id); err != nil {
+				return err
+			}
+		}
+		state := "running"
+		if next.Type == workqueue.SettingsRollback || next.Type == workqueue.CascadeRollback {
+			state = "restoring"
+		}
+		_, err := s.execTx(ctx, tx, s.bind("update server_operations set current_step=?,current_message_id=?,state=? where id=?"), next.Type, next.ID, state, id)
+		return err
+	}
+	if len(result.Next) > 1 {
+		return errors.New("server operation must have a single next step")
+	}
+	final := "done"
+	if result.Status == queue.StatusFailed || result.Status == queue.StatusExpired {
+		final = "failed"
+	}
+	if result.OperationState != "" {
+		final = result.OperationState
+	}
+	if result.KeepOperationLock {
+		_, err := s.execTx(ctx, tx, s.bind("update server_operations set state=? where id=?"), final, id)
+		return err
+	}
+	_, err = s.execTx(ctx, tx, s.bind("update server_operations set state=?,finished_at_ms=?,lock_key=null where id=?"), final, now, id)
+	return err
+}
+
+func (s *Store) CleanupOperations(ctx context.Context, ttl time.Duration) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := nowMS()
+	expiredFilter, expiredArgs := workqueue.ExpirationPolicy().FilterSQL("m", time.UnixMilli(now), true)
+	if err := s.expireSettingsSteps(ctx, tx, now); err != nil {
+		return err
+	}
+	if _, err := s.execTx(ctx, tx, s.bind(`insert into server_operation_results(message_id,operation_id,step,state,reason,completed_at_ms)
+select current_message_id,id,current_step,'expired','Подготовка SSH прервана до передачи установки в очередь',?
+from server_operations where lock_key is not null and current_step='install.bootstrap' and started_at_ms<?
+on conflict(message_id) do nothing`), now, now-(10*time.Minute).Milliseconds()); err != nil {
+		return err
+	}
+	if _, err := s.execTx(ctx, tx, s.bind(`insert into server_operation_results(message_id,operation_id,step,state,reason,completed_at_ms)
+select o.current_message_id,o.id,o.current_step,'expired','Истекло время ожидания операции',?
+from server_operations o join transport_outbox_messages m on m.id=o.current_message_id and m.actor_id=?
+where o.lock_key is not null and o.kind not like '%.update' and `+expiredFilter+`
+and m.status in ('pending','in_flight','expired')
+on conflict(message_id) do nothing`), append([]any{now, queue.ServerActorID}, expiredArgs...)...); err != nil {
+		return err
+	}
+	rows, err := s.queryTx(ctx, tx, `select id from server_operations where lock_key is not null and kind not like '%.update' and current_message_id in (select message_id from server_operation_results where state='expired')`)
+	if err != nil {
+		return err
+	}
+	var expired []util.UUID
+	for rows.Next() {
+		var id util.UUID
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		expired = append(expired, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	if _, err := s.execTx(ctx, tx, s.bind(`update server_operations set state='failed',finished_at_ms=?,lock_key=null
+where lock_key is not null and kind not like '%.update' and current_message_id in
+(select message_id from server_operation_results where state='expired')`), now); err != nil {
+		return err
+	}
+	for _, id := range expired {
+		if err := s.operationChanged(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	if ttl <= 0 {
+		return s.commitOutbox(tx)
+	}
+	cutoff := nowMS() - ttl.Milliseconds()
+	if _, err := s.execTx(ctx, tx, s.bind(`delete from server_operation_results where operation_id in
+(select id from server_operations where lock_key is null and finished_at_ms < ?)`), cutoff); err != nil {
+		return err
+	}
+	deleted, err := s.execTx(ctx, tx, s.bind("delete from server_operations where lock_key is null and finished_at_ms < ?"), cutoff)
+	if err != nil {
+		return err
+	}
+	n, err := deleted.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		if err := s.operationChanged(ctx, tx, util.UUID{}); err != nil {
+			return err
+		}
+	}
+	return s.commitOutbox(tx)
+}
+
+func (s *Store) expireSettingsSteps(ctx context.Context, tx *sql.Tx, now int64) error {
+	expiredFilter, expiredArgs := workqueue.ExpirationPolicy().FilterSQL("m", time.UnixMilli(now), true)
+	query := `select o.id,o.current_message_id,o.current_step,o.draft from server_operations o
+join transport_outbox_messages m on m.actor_id=? and m.id=o.current_message_id
+where o.lock_key is not null and o.kind like '%.update' and o.state<>'restore_failed'
+and ` + expiredFilter + ` and m.status in ('pending','in_flight','expired')`
+	if s.dialect == persistence.DialectPostgres {
+		query += " for update of m,o"
+	}
+	rows, err := s.queryTx(ctx, tx, s.bind(query), append([]any{queue.ServerActorID}, expiredArgs...)...)
+	if err != nil {
+		return err
+	}
+	type expiredStep struct {
+		id, message util.UUID
+		step, draft string
+	}
+	var steps []expiredStep
+	for rows.Next() {
+		var v expiredStep
+		if err := rows.Scan(&v.id, &v.message, &v.step, &v.draft); err != nil {
+			rows.Close()
+			return err
+		}
+		steps = append(steps, v)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, v := range steps {
+		result := workqueue.Result{Status: queue.StatusExpired, PublicReason: "Истекло время ожидания шага; запускается откат"}
+		if v.step == workqueue.SettingsCheck {
+			result.PublicReason = "Истекло время ожидания проверки. Настройки не изменены"
+		} else if v.step == workqueue.SettingsRollback || v.step == workqueue.CascadeRollback || v.step == workqueue.CascadeCleanup || v.step == workqueue.SettingsCascadeCleanup {
+			result.PublicReason = "Откат не подтверждён до истечения времени ожидания"
+			result.OperationState = "restore_failed"
+			result.KeepOperationLock = true
+			if v.step == workqueue.CascadeCleanup || v.step == workqueue.SettingsCascadeCleanup {
+				result.PublicReason = "Завершение операции не подтверждено. Повторите завершение; новые настройки уже применены"
+			}
+		} else {
+			raw, err := s.box.Decrypt([]byte(v.draft))
+			if err != nil {
+				return err
+			}
+			next, err := restorationMessage(v.step, raw, time.UnixMilli(now))
+			if err != nil {
+				return err
+			}
+			if err := s.enqueueOutboxTx(ctx, tx, next); err != nil {
+				return err
+			}
+			result.Next = []queue.Message{next}
+		}
+		if _, err := s.execTx(ctx, tx, s.bind(`update transport_outbox_messages set status='expired',terminal_at_ms=coalesce(terminal_at_ms,?),error=? where actor_id=? and id=?`), now, result.PublicReason, queue.ServerActorID, v.message); err != nil {
+			return err
+		}
+		if err := s.finishOperationStep(ctx, tx, queue.Message{ID: v.message, ActorID: queue.ServerActorID, Type: v.step}, result); err != nil {
+			return err
+		}
+		if err := s.operationChanged(ctx, tx, v.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}

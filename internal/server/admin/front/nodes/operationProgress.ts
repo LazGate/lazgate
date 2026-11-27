@@ -1,0 +1,138 @@
+import { message } from '@shared/uiText';
+import { uiText, serverMessage } from '@shared/uiText';
+import { serviceName } from '@shared/serviceName';
+
+export interface OperationStep { type: string; state: string; reason?: string; completed_at_ms: number }
+export interface Operation {
+	planned_steps?: string[];
+  cascade_id?: string;
+  id: string; node_id: string; node_name: string; kind: string; state: string; current_step: string;
+  started_at_ms: number; finished_at_ms?: number; steps?: OperationStep[];
+}
+export const inProgress = (state: string) => ['running', 'waiting', 'restoring'].includes(state);
+export const operationState = (state: string) => uiText(({ running: "In progress", waiting: "Awaiting server confirmation", done: message("Completed", "operation"), applied: "Done", failed: "Error", expired: "Timed out", restoring: "Restoring", restored: "Previous settings restored", restore_failed: "Restore failed" }[state] || state));
+export const operationKind = (kind: string) => uiText(({
+  'node.resume': message("Returning to service", "operation"),
+	'cascade.update':"Cascade routing",
+  'agent.settings': "VPN statistics and health check settings",
+  'masque.install': "Install MASQUE", 'masque.restart': "Restart MASQUE", 'masque.update': "Update MASQUE",
+  'hysteria2.install': "Hysteria2 installation", 'amneziawg.install': "AmneziaWG installation",
+  'hysteria2.update': "Update Hysteria2", 'amneziawg.update': "Update AmneziaWG",
+  'hysteria2.addresses.update': "Hysteria2 IP address change", 'amneziawg.addresses.update': "AmneziaWG IP address change",
+  'hysteria2.uninstall': "Hysteria2 removal",
+  'hysteria2.restart': "Restart Hysteria2", 'amneziawg.restart': "Restart AmneziaWG",
+}[kind] || kind));
+
+const plans: Record<string, string[]> = {
+  'node.resume': ['connect','network','dns','dns_wait','cascade_prepare','apply','agent_settings','credentials','cascade','verify'].map(s=>`resume.${s}`),
+	'cascade.update':['prepare','credentials','wait_credentials','apply','verify','publish','cleanup'].map(s=>`cascade.${s}`),
+  'masque.install': ['install.bootstrap', ...['addresses', 'dns', 'binary', 'dns_wait', 'certificate', 'config', 'register', 'agent', 'start', 'verify', 'wait_agent'].map(s => `masque.install.${s}`)],
+  'masque.restart': ['node.restart'],
+  'hysteria2.install': ['install.bootstrap', ...['addresses', 'dns', 'install_or_detect', 'dns_wait', 'write_config', 'register_node', 'install_agent', 'start_service', 'verify', 'wait_agent', 'done'].map(s => `hysteria.install.${s}`)],
+  'amneziawg.install': ['install.bootstrap', ...['addresses', 'dns', 'prepare', 'launch', 'poll', 'handoff', 'register', 'agent', 'verify', 'wait_agent', 'apply_settings', 'dns_wait', 'done'].map(s => `awg.install.${s}`)],
+  'hysteria2.update': ['settings.check','settings.network','settings.dns','settings.dns_wait','settings.apply','settings.cleanup_dns','settings.publish'],
+  'masque.update': ['settings.check','settings.network','settings.dns','settings.dns_wait','settings.apply','settings.cleanup_dns','settings.publish'],
+  'amneziawg.update': ['settings.check','settings.network','settings.dns','settings.dns_wait','settings.apply','settings.cleanup_dns','settings.publish'],
+  'hysteria2.restart': ['node.restart'], 'amneziawg.restart': ['node.restart'],
+  'agent.settings': ['agent.settings.apply'],
+};
+const labels: Record<string, string> = {
+  cascade_prepare: "Preparing linked cascades", tunnel_apply: "Updating outgoing tunnels", tunnel_verify: "Checking outgoing tunnels", routing_apply: "Updating routing", routing_verify: "Checking routing", cascade_cleanup: "Finalizing cascade updates",
+  connect: "Check server connection", credentials: "Connection synchronization", cascade: "Apply saved routes", agent_settings: "Applying VPN statistics and health check settings",
+  binary: "Install MASQUE", certificate: "Issue TLS certificate", config: "Configure MASQUE", start: "Starting VPN",
+  network:"Checking server networking",cleanup_dns:"Removing previous DNS records",
+  addresses: "Detecting public addresses", dns: "Creating DNS records", dns_wait: "Checking DNS records",
+  bootstrap: "Preparing SSH access", prepare: "Preparing the server",
+  install_or_detect: "Hysteria2 installation", write_config: "Configuring Hysteria2",
+  register_node: "Registering the server", register: "Registering the server",
+  install_agent: "Configuring server management", agent: "Configuring server management",
+  start_service: "Starting VPN", verify: "Checking VPN", wait_agent: "Checking service connectivity",
+  done: "Finishing", launch: "Starting the installer", poll: "AmneziaWG installation",
+  handoff: "Configuring the interface", apply_settings: "Applying AmneziaWG settings",
+  check: "Settings checks", apply: "Applying and checking VPN", publish: "Publishing client configurations",
+  rollback: "Restoring and checking VPN", restart: "VPN restart",
+};
+plans['hysteria2.addresses.update']=plans['hysteria2.update']!.filter(step=>step!=='settings.check');
+plans['amneziawg.addresses.update']=plans['amneziawg.update']!.filter(step=>step!=='settings.check');
+const cascadeLabels:Record<string,string>={prepare:"Preparing cascade",credentials:"Creating credentials",wait_credentials:"Waiting for the exit server to confirm credentials",tunnel:"Updating the outgoing tunnel",tunnel_verify:"Checking the outgoing tunnel",routing_verify:"Checking routing",apply:"Applying routes",verify:"Checking cascade connectivity",publish:"Saving cascade",cleanup:"Finalizing the cascade update",rollback:"Restoring cascade"};
+export const stepName = (type: string) => uiText(type.startsWith('cascade.') ? cascadeLabels[type.split('.').at(-1)!]||type : type === 'agent.settings.apply'
+  ? "Applying VPN statistics and health check settings"
+  : labels[type.split('.').at(-1) || ''] || type);
+export function stepDescription(type: string): string {
+  const suffix = type.split('.').at(-1);
+  if (suffix === 'agent' || suffix === 'install_agent') return uiText("Configuring the management service and connection to {service}.", { service: serviceName.value });
+  if (suffix === 'wait_agent') return uiText("Awaiting confirmation of the connection to {service}.", { service: serviceName.value });
+  if (suffix === 'poll') return uiText("The installer is running on the server. This step may take several minutes.");
+  if (suffix === 'rollback') return uiText("Restoring previous settings and checking VPN health.");
+  return '';
+}
+const settingsFailurePhases = new Set([
+  "Parameter validation", "Reading the current configuration", "TLS verification",
+  "Preparing masquerade files", "Writing the VPN configuration", "Configuring the AmneziaWG interface",
+  "Configuring the IP address and firewall/NAT", "Saving the interface state",
+  "Saving the startup configuration", "Restart Hysteria2", "VPN restart", "Checking VPN operation",
+  "Restoring the previous configuration", "VPN settings applied",
+]);
+const settingsFailureReasons = new Set([
+  "The UDP port is already in use. Choose another port", "The agent has insufficient permissions for this action",
+  "VPN rejected the parameters. Check the values at this step",
+  "The TLS certificate does not cover the public domain. Check the domain and certificate",
+  "Timed out waiting for a response", "Failed to complete the step",
+]);
+
+function settingsFailureReason(reason: string): string | undefined {
+  if (settingsFailureReasons.has(serverMessage(reason))) return uiText(reason);
+  const occupied = /^UDP-порт ([1-9]\d{0,4}) уже занят\. Выберите другой порт$/.exec(reason);
+  const listening = /^Не подтверждено прослушивание UDP-порта ([1-9]\d{0,4})$/.exec(reason);
+  const port = (occupied || listening)?.[1];
+  if (!port || Number(port) > 65535 || (occupied || listening)?.[0] !== reason) return;
+  return uiText(occupied ? "UDP port {port} is already in use. Choose another port" : "Could not confirm that UDP port {port} is listening", { port });
+}
+
+export function operationReason(code: string): string {
+  const check = /^(Параметры конфигурации|Сетевые параметры|Совместимость с каскадом|Связь с сервером|Доступ к серверу|Итоговая конфигурация)( \([^\n]+\))?: ([\s\S]*)$/.exec(code);
+  if (check) return `${uiText(check[1]!)}${check[2] || ''}: ${operationReason(check[3]!)}`;
+  const subnets = /^Подсети исходного и выходного серверов пересекаются: (\S+) и (\S+)$/.exec(code);
+  if (subnets) return uiText("Source and exit server subnets overlap: {source} and {exit}", {source: subnets[1], exit: subnets[2]});
+  // Only split the backend's known phase/reason format; native diagnostics stay intact.
+  const separator = code.indexOf(': ');
+  const phase = serverMessage(code.slice(0, separator));
+  if (separator >= 0 && settingsFailurePhases.has(phase)) {
+    const reason = settingsFailureReason(code.slice(separator + 2));
+    if (reason !== undefined) return phase === "VPN settings applied"
+      ? uiText("Applying VPN settings: {reason}", { reason })
+      : `${uiText(phase)}: ${reason}`;
+  }
+  return uiText(({ SSH_HOST_KEY_UNTRUSTED: "The SSH key is unconfirmed or has changed. Check and confirm the server key again.", UNSUPPORTED_OS: "The operating system is not supported.", UNSUPPORTED_KERNEL: "The kernel version is not supported.", MISSING_KERNEL_HEADERS: "Kernel headers were not found.", DKMS_BUILD_FAILED: "Failed to build the kernel module.", REBOOT_TIMEOUT: "The server did not reconnect after rebooting.", INSTALLER_FAILED: "The AmneziaWG installer failed.", INSTALLER_DOWNLOAD_FAILED: "Failed to download the AmneziaWG installer.", HOST_CHECK_FAILED: "Server check failed.", SSH_CONNECTION_FAILED: "Failed to connect over SSH.", AWG_INTERFACE_FAILED: "Failed to configure the AmneziaWG interface.", FIREWALL_CONFIGURATION_FAILED: "Failed to configure firewall rules.", AGENT_INSTALL_FAILED: "Failed to install the management service.", AGENT_CONNECTION_FAILED: uiText("The VPN server did not connect to {service}.", { service: serviceName.value }), AWG_PROVISIONING_FAILED: "Failed to complete the AmneziaWG installation step." }[code] || code));
+}
+
+export type ProgressStatus = 'success' | 'active' | 'error' | 'pending' | 'skipped' | 'deferred';
+export interface ProgressStep extends OperationStep { status: ProgressStatus }
+export function progressSteps(op: Operation): ProgressStep[] {
+  const latest = new Map<string, OperationStep>();
+  for (const row of op.steps || []) latest.set(row.type, row);
+  const order = [...(op.planned_steps || plans[op.kind] || [])];
+  // Unknown/conditional steps remain visible, including rollback and future protocols.
+  for (const type of [...latest.keys(), op.current_step].filter(Boolean)) if (!order.includes(type)) order.push(type);
+  const active = inProgress(op.state), current = order.indexOf(op.current_step);
+  return order.map((type, i) => {
+    const row = latest.get(type);
+    if (active && type === op.current_step) return { type, state: op.state, completed_at_ms: 0, status: 'active' };
+    if (row) return { ...row, status: ['applied', 'done', 'ok'].includes(row.state) ? (["Under maintenance: changes are saved and will be applied when the server resumes","The connection check is deferred until the exit server resumes"].includes(serverMessage(row.reason || '')) ? 'deferred' : 'success') : ['failed', 'expired'].includes(row.state) ? 'error' : 'pending' };
+    if (!active && type === op.current_step && ['failed', 'expired', 'restore_failed'].includes(op.state)) return { type, state: op.state, completed_at_ms: 0, status: 'error' };
+    return { type, state: '', completed_at_ms: 0, status: !active || (current >= 0 && i < current) ? 'skipped' : 'pending' };
+  });
+}
+export function stepGroup(type: string): string {
+  if (type.endsWith('.rollback')) return uiText("Rolling back changes");
+  if (['cascade.credentials','cascade.wait_credentials','cascade.tunnel','cascade.tunnel_verify','settings.tunnel_apply','settings.tunnel_verify'].includes(type)) return uiText("Outgoing tunnel");
+  if (['cascade.apply','cascade.routing_verify','settings.routing_apply','settings.routing_verify'].includes(type)) return uiText("Routing");
+  if (['cascade.publish','cascade.cleanup','settings.publish','settings.cascade_cleanup','settings.cleanup_dns'].includes(type)) return uiText("Finishing");
+  if (type === 'settings.apply') return uiText("VPN settings");
+  return uiText("Preparation");
+}
+export function elapsedTime(start: number, end: number): string {
+  const seconds = Math.max(0, Math.floor((end - start) / 1000));
+  const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds % 3600 / 60);
+  return `${hours ? `${hours} ${uiText("h")} ` : ''}${minutes ? `${minutes} ${uiText("min")} ` : ''}${seconds % 60} ${uiText("sec")}`;
+}

@@ -1,0 +1,11 @@
+import { createApp } from 'vue';
+import ClientApp from './ClientApp.vue';
+import { clientContext } from './context';
+import { createClientSession } from './session';
+import { createAppI18n } from '@shared/i18n';
+import '@shared/theme';
+const data = JSON.parse(document.getElementById('connect-data')?.textContent || '{}');
+const app = createApp(ClientApp);
+app.provide(clientContext, createClientSession(String(data.token || '')));
+app.use(createAppI18n());
+app.mount('#app');

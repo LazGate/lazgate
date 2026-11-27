@@ -1,0 +1,55 @@
+digraph Components {
+  graph [bgcolor="#0e141b", pad="0.4", nodesep="0.5", ranksep="0.8", fontname="Arial", fontsize=16, fontcolor="#edf2f6", compound=true, newrank=true];
+  node [shape=component, style=filled, fillcolor="#283442", color="#93a2b4", fontcolor="#edf2f6", fontname="Arial", fontsize=14, margin="0.2,0.15", penwidth=1.3];
+  edge [color="#a5b4c3", fontcolor="#d0dbe5", fontname="Arial", fontsize=12, arrowsize=0.7];
+
+  { rank=same; admin [shape=box, label="Administrator browser"]; user [shape=box, label="User browser /\nsubscription client"]; }
+  laz [label="LazGate · one Go process\n\nVue interfaces · HTTP API · subscriptions\nUsers · policies · operations · statistics\nProvisioning and agent communication", fillcolor="#143b55", color="#41b6ef"];
+  admin -> laz [label="HTTPS · API / SSE"];
+  user -> laz [label="HTTPS"];
+
+  subgraph cluster_stores {
+    label="Server storage\nSQLite or PostgreSQL"; color="#596977"; style=rounded;
+    node [shape=cylinder, fillcolor="#252b33", color="#788492"];
+    main [label="Main data\nServers · users · operations\nStatistics"];
+    auth [label="Authentication\nIdentities · sessions · tokens"];
+    transport [label="Transport\nInbox · outbox · ACK"];
+    main -> auth -> transport [style=invis];
+  }
+  { rank=same; laz; auth; }
+  laz -> main [constraint=false];
+  laz -> auth [constraint=false];
+  laz -> transport [constraint=false];
+
+  subgraph cluster_hy {
+    label="Hysteria2 installation"; color="#596977"; style=rounded;
+    hyagent [label="Hysteria agent", fillcolor="#193f38", color="#70c9a2"];
+    hyvpn [label="Hysteria2 VPN", fillcolor="#403525", color="#d9b873"];
+    hydb [shape=cylinder, label="Local SQLite\nRuntime / telemetry\n+ transport store", fillcolor="#252b33", color="#788492"];
+    hyagent -> hyvpn [label="Local API\nService control"];
+    hyvpn -> hydb [style=invis];
+    hyagent -> hydb [constraint=false];
+  }
+  subgraph cluster_awg {
+    label="AmneziaWG installation"; color="#596977"; style=rounded;
+    awgagent [label="Amnezia agent", fillcolor="#193f38", color="#70c9a2"];
+    awgvpn [label="AmneziaWG VPN", fillcolor="#403525", color="#d9b873"];
+    awgdb [shape=cylinder, label="Local SQLite\nRuntime / telemetry\n+ transport store", fillcolor="#252b33", color="#788492"];
+    awgagent -> awgvpn [label="Interface tools\nService control"];
+    awgvpn -> awgdb [style=invis];
+    awgagent -> awgdb [constraint=false];
+  }
+  subgraph cluster_mq {
+    label="MASQUE installation"; color="#596977"; style=rounded;
+    mqagent [label="MASQUE agent", fillcolor="#193f38", color="#70c9a2"];
+    mqvpn [label="MASQUE VPN", fillcolor="#403525", color="#d9b873"];
+    mqdb [shape=cylinder, label="Local SQLite\nRuntime / telemetry\n+ transport store", fillcolor="#252b33", color="#788492"];
+    mqagent -> mqvpn [label="Local API\nService control"];
+    mqvpn -> mqdb [style=invis];
+    mqagent -> mqdb [constraint=false];
+  }
+  { rank=same; hyagent; awgagent; mqagent; }
+  laz -> hyagent [dir=back, label="mTLS gRPC"];
+  laz -> awgagent [dir=back, label="mTLS gRPC"];
+  laz -> mqagent [dir=back, label="mTLS gRPC"];
+}

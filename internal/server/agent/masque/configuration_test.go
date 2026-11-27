@@ -1,0 +1,121 @@
+package masque
+
+import (
+	"context"
+	"encoding/json"
+	cfg "laz/internal/common/protocol/masque/config"
+	"laz/internal/common/util"
+	agentprotocol "laz/internal/server/agent/common"
+	"laz/internal/server/agent/masque/settings"
+	"laz/internal/server/agent/operations"
+	"laz/internal/server/common/model"
+	"laz/internal/server/common/pki"
+	store "laz/internal/server/storage"
+	"laz/internal/server/subscriptions"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestPublishAuthenticationAndProfiles(t *testing.T) {
+	raw, err := store.OpenSQLite(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	st, err := store.WrapSecrets(raw, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := st.CreateNode(model.Node{Name: "Masque", Type: model.NodeTypeNativeMasque})
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := st.CreateUser(model.User{Username: "User", DisplayName: "User"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := pki.NewAuthority("CA", time.Now(), time.Now().AddDate(10, 0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := cfg.Defaults()
+	b, _ := json.Marshal(config)
+	c, err := st.CreateMasqueNodeConfig(model.MasqueNodeConfig{NodeID: node.ID, EndpointHost: "vpn.example.com", SettingsJSON: string(b), ClientCAPEM: ca.CertificatePEM, ClientCAKeyPEM: ca.PrivateKeyPEM})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := util.New()
+	m, err := settings.NewMaterial(c, id, func() (string, error) { return "test-password", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := subscriptions.Masque(c, m, "Phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := st.CreateConnectionBundle(model.ConnectionBundle{ExpectedNodeConfigVersionMS: c.ConfigVersionMS, Connection: model.Connection{ID: id, Name: "Phone", UserID: user.ID, NodeID: node.ID, Protocol: model.ProtocolMasque}, MasqueMaterial: &m, Configs: profiles})
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalVersion := bundle.Connection.DesiredVersionMS
+	op := SettingsOperation{Store: st}
+	for _, mode := range []cfg.AuthMode{cfg.ClientCertificate, cfg.Basic} {
+		previous := c
+		config.AuthMode = mode
+		b, _ = json.Marshal(config)
+		c.SettingsJSON = string(b)
+		c.ConfigVersionMS++
+		p := operations.SettingsUpdate{NodeID: node.ID, Masque: &c, PreviousMasque: &previous}
+		reason, err := op.Publish(p)
+		if err != nil || reason != "" {
+			t.Fatal(reason, err)
+		}
+		sources, err := st.ListMasqueConfigSources(node.ID)
+		if err != nil || len(sources) != 1 {
+			t.Fatal(sources, err)
+		}
+		m = sources[0].Material
+		if mode == cfg.ClientCertificate && (m.Password != "" || m.PasswordHash != "" || len(m.PublicKeySPKI) == 0 || m.CertificatePEM == "") {
+			t.Fatal("incomplete certificate switch")
+		}
+		if mode == cfg.Basic && (m.Password == "" || m.PasswordHash == "" || len(m.PublicKeySPKI) != 0 || m.PrivateKeyPEM != "") {
+			t.Fatal("incomplete Basic switch")
+		}
+		rows, err := st.ListMasqueSyncConnections(context.Background(), node.ID, agentprotocol.Query{PageSize: 1000})
+		if err != nil || len(rows) != 1 {
+			t.Fatal(rows, err)
+		}
+		current, err := st.GetConnection(id)
+		if err != nil || current.DesiredVersionMS <= originalVersion {
+			t.Fatal(current, err)
+		}
+		originalVersion = current.DesiredVersionMS
+		savedPassword := m.Password
+		savedKey := m.PrivateKeyPEM
+		if reason, err = op.Publish(p); err != nil || reason != "" {
+			t.Fatal(reason, err)
+		}
+		sources, err = st.ListMasqueConfigSources(node.ID)
+		if err != nil || sources[0].Material.Password != savedPassword || sources[0].Material.PrivateKeyPEM != savedKey {
+			t.Fatal("retry rotated credentials", err)
+		}
+		stored, err := st.GetMasqueNodeConfig(node.ID)
+		if err != nil || stored.SettingsJSON != c.SettingsJSON || stored.ClientCAKeyPEM != ca.PrivateKeyPEM {
+			t.Fatal(stored, err)
+		}
+		issued, err := st.ListIssuedConfigs()
+		if err != nil {
+			t.Fatal(err)
+		}
+		active := map[model.ConfigKind]int{}
+		for _, profile := range issued {
+			if profile.Status == model.StatusActive {
+				active[profile.Kind]++
+			}
+		}
+		if active[model.ConfigAppleRelay] != 1 || (active[model.ConfigMasqueJSON] == 1) != (mode == cfg.Basic) {
+			t.Fatal("incorrect active profile set", active)
+		}
+	}
+}

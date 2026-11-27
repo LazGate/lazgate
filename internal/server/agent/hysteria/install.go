@@ -1,0 +1,539 @@
+package hysteria
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/mail"
+	"net/url"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	digest "laz/internal/common/digest"
+	hy2config "laz/internal/common/protocol/hysteria/config"
+	"laz/internal/common/util"
+	"laz/internal/server/agent/hysteria/native"
+	agentprovisioning "laz/internal/server/agent/provisioning"
+	"laz/internal/server/common/ddns"
+	"laz/internal/server/common/model"
+)
+
+type InstallStore interface {
+	agentprovisioning.SSHTrustStore
+	CreateNodeWithInstanceAndAgentInstallation(model.Node, model.NodeInstance, model.AgentInstallation) (model.Node, model.NodeInstance, model.AgentInstallation, error)
+	CreateHysteria2NodeConfig(model.Hysteria2NodeConfig) (model.Hysteria2NodeConfig, error)
+	GetNodeRuntime(agentInstallationID util.UUID) (model.NodeRuntime, error)
+	GetHysteria2NodeConfig(util.UUID) (model.Hysteria2NodeConfig, error)
+}
+
+type Installer struct {
+	store              InstallStore
+	agentServerCertPEM string
+}
+
+func NewInstaller(st InstallStore) *Installer {
+	return &Installer{store: st}
+}
+
+func (i *Installer) SetAgentServerCertPEM(pem string) {
+	i.agentServerCertPEM = strings.TrimSpace(pem)
+}
+
+type Hysteria2Request struct {
+	OutgoingIPv6       agentprovisioning.OutgoingIPv6Mode `json:"outgoing_ipv6"`
+	DDNS               *ddns.Installation                 `json:"ddns,omitempty"`
+	FileSetID          digest.SHA256                      `json:"file_set_id"`
+	Settings           *hy2config.Config                  `json:"settings,omitempty"`
+	SSHHost            string                             `json:"ssh_host"`
+	SSHPort            int                                `json:"ssh_port"`
+	BootstrapUser      string                             `json:"bootstrap_user"`
+	BootstrapPassword  string                             `json:"bootstrap_password"`
+	NodeName           string                             `json:"node_name"`
+	Region             string                             `json:"region"`
+	PublicDomain       string                             `json:"public_domain"`
+	HysteriaPort       int                                `json:"hysteria_port"`
+	MasqueradeURL      string                             `json:"masquerade_url"`
+	InstallVersion     string                             `json:"install_version"`
+	ACMEEmail          string                             `json:"acme_email"`
+	ObfsEnabled        bool                               `json:"obfs_enabled"`
+	ObfsType           string                             `json:"obfs_type"`
+	TrafficStatsListen string                             `json:"traffic_stats_listen"`
+	Progress           func(Step)                         `json:"-"`
+}
+
+type Hysteria2Command struct {
+	Request           Hysteria2Request
+	ServerURL         string
+	AgentGRPCTarget   string
+	AgentDownloadBase string
+}
+
+type Hysteria2BootstrapInput struct {
+	SSHHost           string
+	SSHPort           int
+	BootstrapUser     string
+	BootstrapPassword string
+	PublicDomain      string
+	HysteriaPort      int
+}
+
+type StepStatus string
+
+const (
+	StepPending StepStatus = "pending"
+	StepRunning StepStatus = "running"
+	StepOK      StepStatus = "ok"
+	StepFailed  StepStatus = "failed"
+)
+
+type Step struct {
+	Type      string     `json:"type"`
+	Name      string     `json:"name"`
+	Status    StepStatus `json:"status"`
+	Message   string     `json:"message,omitempty"`
+	StartedAt time.Time  `json:"started_at,omitempty"`
+	EndedAt   time.Time  `json:"ended_at,omitempty"`
+}
+
+type runner struct {
+	Input       InstallInput
+	ServerCAPEM string
+	SharedCaddy bool
+	installer   *Installer
+	*native.Client
+	steps    []Step
+	logs     []string
+	progress func(Step)
+}
+
+func (i *Installer) BootstrapHysteriaInstall(ctx context.Context, command Hysteria2Command) (InstallState, error) {
+	if err := agentprovisioning.ValidateAgentServerTrustMaterial(i.agentServerCertPEM); err != nil {
+		return InstallState{}, err
+	}
+	input := command.Request
+	state, err := InitialInstallState(command)
+	if err != nil {
+		return state, err
+	}
+	bootstrap := input.bootstrapInput()
+	r := &runner{installer: i, Client: native.New(native.Options{Secrets: []string{bootstrap.BootstrapPassword, state.ObfsPassword, state.StatsSecret, state.PrivateKey, state.NodeKeyPEM}}), Input: state.Input, ServerCAPEM: i.agentServerCertPEM, steps: state.Steps, logs: state.Logs, progress: input.Progress}
+
+	r.start(StepTypeConnect)
+	if err := i.withBootstrap(ctx, bootstrap, func(conn *ssh.Client) error { return nil }); err != nil {
+		r.fail(StepTypeConnect, err)
+		state.Steps = r.steps
+		state.Logs = r.logs
+		return state, r.SafeError(err)
+	}
+	r.ok(StepTypeConnect, "SSH-подключение установлено.")
+
+	if err := i.withBootstrap(ctx, bootstrap, func(conn *ssh.Client) error { return r.preflight(ctx, conn) }); err != nil {
+		state.Steps = r.steps
+		state.Logs = r.logs
+		return state, err
+	}
+
+	r.start(StepTypeCreateUser)
+	if err := i.withBootstrap(ctx, bootstrap, func(conn *ssh.Client) error { return r.createUser(ctx, conn, state.PublicKey) }); err != nil {
+		r.fail(StepTypeCreateUser, err)
+		state.Steps = r.steps
+		state.Logs = r.logs
+		return state, err
+	}
+	if err := i.withLazgate(ctx, state, func(conn *ssh.Client) error { return nil }); err != nil {
+		r.fail(StepTypeCreateUser, err)
+		state.Steps = r.steps
+		state.Logs = r.logs
+		return state, r.SafeError(err)
+	}
+	r.ok(StepTypeCreateUser, "SSH-пользователь готов.")
+
+	state.Steps = r.steps
+	state.Logs = r.logs
+	return state, nil
+}
+
+func normalize(input Hysteria2Request) Hysteria2Request {
+	if input.Settings != nil {
+		copy := *input.Settings
+		input.Settings = &copy
+		if input.HysteriaPort == 0 {
+			input.HysteriaPort = copy.ListenPort
+		}
+		input.Settings.ListenPort = input.HysteriaPort
+		input.ObfsEnabled = copy.Obfs.Type != "off"
+		input.ObfsType = copy.Obfs.Type
+	}
+	input.SSHHost = strings.TrimSpace(input.SSHHost)
+	input.BootstrapUser = strings.TrimSpace(input.BootstrapUser)
+	if ip, err := agentprovisioning.NormalizeServerIP(input.SSHHost); err == nil {
+		input.SSHHost = ip
+	}
+	if region, err := agentprovisioning.NormalizeServerRegion(input.Region); err == nil {
+		input.Region = region
+	}
+	input.PublicDomain = strings.TrimSpace(input.PublicDomain)
+	input.MasqueradeURL = strings.TrimSpace(input.MasqueradeURL)
+	input.InstallVersion = strings.TrimSpace(input.InstallVersion)
+	input.ACMEEmail = strings.TrimSpace(input.ACMEEmail)
+	input.ObfsType = strings.TrimSpace(input.ObfsType)
+	input.TrafficStatsListen = strings.TrimSpace(input.TrafficStatsListen)
+	if input.SSHPort == 0 {
+		input.SSHPort = 22
+	}
+	if input.BootstrapUser == "" {
+		input.BootstrapUser = "root"
+	}
+	if input.HysteriaPort == 0 {
+		input.HysteriaPort = 443
+	}
+	if input.MasqueradeURL == "" {
+		input.MasqueradeURL = "https://news.ycombinator.com/"
+	}
+	if input.InstallVersion == "" {
+		input.InstallVersion = "latest"
+	}
+	if input.ObfsType == "" {
+		input.ObfsType = "salamander"
+	}
+	if input.TrafficStatsListen == "" {
+		input.TrafficStatsListen = "127.0.0.1:25413"
+	}
+	return input
+}
+
+func normalizeCommand(command Hysteria2Command) Hysteria2Command {
+	command.Request = normalize(command.Request)
+	command.ServerURL = strings.TrimRight(strings.TrimSpace(command.ServerURL), "/")
+	command.AgentGRPCTarget = strings.TrimSpace(command.AgentGRPCTarget)
+	command.AgentDownloadBase = strings.TrimRight(strings.TrimSpace(command.AgentDownloadBase), "/")
+	return command
+}
+
+func (input Hysteria2Request) bootstrapInput() Hysteria2BootstrapInput {
+	return Hysteria2BootstrapInput{
+		SSHHost:           input.SSHHost,
+		SSHPort:           input.SSHPort,
+		BootstrapUser:     input.BootstrapUser,
+		BootstrapPassword: input.BootstrapPassword,
+		PublicDomain:      input.PublicDomain,
+		HysteriaPort:      input.HysteriaPort,
+	}
+}
+
+func (command Hysteria2Command) installInput() InstallInput {
+	input := command.Request
+	return InstallInput{
+		OutgoingIPv6:        input.OutgoingIPv6,
+		DDNS:                input.DDNS,
+		FileSetID:           input.FileSetID,
+		Settings:            input.Settings,
+		SSHHost:             input.SSHHost,
+		SSHPort:             input.SSHPort,
+		NodeName:            input.NodeName,
+		Region:              input.Region,
+		PublicDomain:        input.PublicDomain,
+		HysteriaPort:        input.HysteriaPort,
+		MasqueradeURL:       input.MasqueradeURL,
+		InstallVersion:      input.InstallVersion,
+		ACMEEmail:           input.ACMEEmail,
+		ObfsEnabled:         input.ObfsEnabled,
+		ObfsType:            input.ObfsType,
+		TrafficStatsEnabled: true,
+		TrafficStatsListen:  input.TrafficStatsListen,
+		ServerURL:           command.ServerURL,
+		AgentGRPCTarget:     command.AgentGRPCTarget,
+		AgentDownloadBase:   command.AgentDownloadBase,
+	}
+}
+
+func InitialSteps() []Step {
+
+	steps := make([]Step, 0, len(installStepOrder))
+	for _, stepType := range installStepOrder {
+		steps = append(steps, Step{Type: stepType, Name: stepDisplayName(stepType), Status: StepPending})
+	}
+	return steps
+}
+
+func stepDisplayName(stepType string) string {
+	switch stepType {
+	case StepTypeAddresses:
+		return "Определение публичных адресов"
+	case StepTypeDNS:
+		return "Создание DNS-записей"
+	case StepTypeDNSWait:
+		return "Проверка DNS-записей"
+	case StepTypeConnect:
+		return "Подключение к VPS"
+	case StepTypeCheckSystem:
+		return "Проверка системы"
+	case StepTypeCreateUser:
+		return "Создание SSH-пользователя Hysteria agent"
+	case StepTypeInstallDetect:
+		return "Установка Hysteria2"
+	case StepTypeWriteConfig:
+		return "Запись конфигурации Hysteria2"
+	case StepTypeRegisterNode:
+		return "Регистрация сервера"
+	case StepTypeInstallAgent:
+		return "Установка LazGate Agent"
+	case StepTypeStartService:
+		return "Запуск сервиса Hysteria2"
+	case StepTypeVerify:
+		return "Проверка сервиса"
+	case StepTypeWaitAgent:
+		return "Ожидание LazGate Agent"
+	case StepTypeDone:
+		return "Готово"
+	default:
+		return stepType
+	}
+}
+
+func (r *runner) waitAgent(ctx context.Context, installationID util.UUID, nodeID util.UUID) error {
+	r.start(StepTypeWaitAgent)
+	deadline := time.Now().Add(90 * time.Second)
+	for time.Now().Before(deadline) {
+		runtime, err := r.installer.store.GetNodeRuntime(installationID)
+		if err == nil && runtime.AgentStatus == "online" && !runtime.LastHeartbeatAt.IsZero() {
+			config, e := r.installer.store.GetHysteria2NodeConfig(nodeID)
+			if e != nil {
+				return e
+			}
+			if !config.ConfigErrorID.IsZero() {
+				return fmt.Errorf("Hysteria configuration apply failed: %s", config.ConfigErrorID)
+			}
+			if config.SettingsJSON != "" && config.AppliedConfigVersionMS < config.ConfigVersionMS {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(time.Second):
+				}
+				continue
+			}
+			r.ok(StepTypeWaitAgent, "Agent подключился, heartbeat получен.")
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			r.fail(StepTypeWaitAgent, ctx.Err())
+			return ctx.Err()
+		case <-time.After(3 * time.Second):
+		}
+	}
+	err := errors.New("агент не подключился обратно к LazGate вовремя")
+	r.fail(StepTypeWaitAgent, err)
+	return r.SafeError(err)
+}
+
+func validateCommand(command Hysteria2Command) error {
+	if err := validateRequest(command.Request); err != nil {
+		return err
+	}
+	return validateInstallInput(command.installInput())
+}
+
+// Validate checks the same candidate used by the installer without starting it.
+func (command Hysteria2Command) Validate() error { return validateCommand(command) }
+
+func validateRequest(input Hysteria2Request) error {
+	if err := model.ValidateName("node_name", input.NodeName); err != nil {
+		return err
+	}
+	if input.SSHHost == "" || input.BootstrapPassword == "" || input.NodeName == "" {
+		return errors.New("ssh host, bootstrap password and node name are required")
+	}
+	return nil
+}
+
+func validateInstallInput(input InstallInput) error {
+	if err := input.OutgoingIPv6.Validate(); err != nil {
+		return err
+	}
+	if err := model.ValidateName("node_name", input.NodeName); err != nil {
+		return err
+	}
+	if input.Settings != nil {
+		if err := hy2config.Validate(*input.Settings); err != nil {
+			return err
+		}
+	}
+	if _, err := agentprovisioning.NormalizeServerIP(input.SSHHost); err != nil {
+		return err
+	}
+	if _, err := agentprovisioning.NormalizeServerRegion(input.Region); err != nil {
+		return err
+	}
+	if input.SSHHost == "" || input.NodeName == "" {
+		return errors.New("ssh host and node name are required")
+	}
+	if input.ServerURL == "" {
+		return errors.New("server_url is required")
+	}
+	if input.AgentGRPCTarget != "" {
+		if _, _, err := net.SplitHostPort(input.AgentGRPCTarget); err != nil {
+			return errors.New("agent_grpc_target must be host:port")
+		}
+	}
+	if input.SSHPort < 1 || input.SSHPort > 65535 || input.HysteriaPort < 1 || input.HysteriaPort > 65535 {
+		return errors.New("ports must be between 1 and 65535")
+	}
+	if input.ACMEEmail != "" {
+		if _, err := mail.ParseAddress(input.ACMEEmail); err != nil {
+			return errors.New("invalid ACME email")
+		}
+	}
+	if _, err := url.ParseRequestURI(input.MasqueradeURL); err != nil {
+		return errors.New("invalid masquerade URL")
+	}
+	if input.PublicDomain != "" && !validDomain(input.PublicDomain) {
+		return errors.New("invalid public domain")
+	}
+	if !strings.Contains(input.TrafficStatsListen, "127.0.0.1:") {
+		return errors.New("traffic stats listen address must stay on 127.0.0.1")
+	}
+	return nil
+}
+
+func generatedDomainForHost(host string) string {
+	ip := net.ParseIP(host)
+	if ip == nil || ip.To4() == nil {
+		return strings.TrimSpace(host)
+	}
+	return "h2." + strings.ReplaceAll(ip.String(), ".", "-") + ".sslip.io"
+}
+
+func validDomain(domain string) bool {
+	if len(domain) > 253 || strings.ContainsAny(domain, "/:@ ") {
+		return false
+	}
+	parts := strings.Split(domain, ".")
+	if len(parts) < 2 {
+		return false
+	}
+	for _, p := range parts {
+		if p == "" || len(p) > 63 {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *runner) start(stepType string) {
+	for i := range r.steps {
+		if r.steps[i].Type == stepType {
+			r.steps[i].Status = StepRunning
+			r.steps[i].StartedAt = time.Now().UTC()
+			r.emit(r.steps[i])
+			return
+		}
+	}
+}
+
+func (r *runner) ok(stepType string, message string) {
+	r.finish(stepType, StepOK, message)
+}
+
+func (r *runner) fail(stepType string, err error) {
+	r.finish(stepType, StepFailed, r.Sanitize(err.Error()))
+}
+
+func (r *runner) finish(stepType string, status StepStatus, message string) {
+	for i := range r.steps {
+		if r.steps[i].Type == stepType {
+			r.steps[i].Status = status
+			r.steps[i].Message = r.Sanitize(message)
+			r.steps[i].EndedAt = time.Now().UTC()
+			r.logs = append(r.logs, time.Now().UTC().Format(time.RFC3339)+" "+r.steps[i].Name+": "+r.steps[i].Message)
+			r.emit(r.steps[i])
+			return
+		}
+	}
+}
+
+func (r *runner) emit(step Step) {
+	if r.progress != nil {
+		r.progress(step)
+	}
+}
+
+func (r *runner) preflight(ctx context.Context, conn *ssh.Client) error {
+	r.start(StepTypeCheckSystem)
+	err := r.preflightCommands(ctx, conn)
+	if err != nil {
+		r.fail(StepTypeCheckSystem, err)
+		return r.SafeError(err)
+	}
+	r.ok(StepTypeCheckSystem, "Проверки Linux/systemd/curl/agent пройдены.")
+	return nil
+}
+func (r *runner) createUser(ctx context.Context, conn *ssh.Client, publicKey string) error {
+	r.start(StepTypeCreateUser)
+	err := r.Client.CreateUser(ctx, conn, publicKey)
+	if err != nil {
+		r.fail(StepTypeCreateUser, err)
+		return r.SafeError(err)
+	}
+
+	return nil
+}
+func (r *runner) installHysteria(ctx context.Context, conn *ssh.Client) error {
+	r.start(StepTypeInstallDetect)
+	err := r.Client.InstallHysteria(ctx, conn)
+	if err != nil {
+		r.fail(StepTypeInstallDetect, err)
+		return r.SafeError(err)
+	}
+	r.ok(StepTypeInstallDetect, "Официальный install script Hysteria2 завершён.")
+	return nil
+}
+func (r *runner) writeConfig(ctx context.Context, conn *ssh.Client, obfsPassword string, statsSecret string) (string, error) {
+	r.start(StepTypeWriteConfig)
+	value, err := r.writeConfiguration(ctx, conn, obfsPassword, statsSecret)
+	if err != nil {
+		r.fail(StepTypeWriteConfig, err)
+		return "", r.SafeError(err)
+	}
+	r.ok(StepTypeWriteConfig, "Конфигурация Hysteria2 записана.")
+	return value, nil
+}
+func (r *runner) installAgent(ctx context.Context, conn *ssh.Client, nodeID util.UUID, installationID util.UUID, agentType string, serviceName string, statsSecret string, certs agentprovisioning.MTLSFiles) error {
+	r.start(StepTypeInstallAgent)
+	err := r.installAgentCommand(ctx, conn, nodeID, installationID, agentType, serviceName, statsSecret, certs)
+	if err != nil {
+		r.fail(StepTypeInstallAgent, err)
+		return r.SafeError(err)
+	}
+	r.ok(StepTypeInstallAgent, "LazGate Agent установлен и запущен.")
+	return nil
+}
+func (r *runner) startService(ctx context.Context, conn *ssh.Client, serviceName string) error {
+	r.start(StepTypeStartService)
+	err := r.Client.StartService(ctx, conn, serviceName)
+	if err != nil {
+		r.fail(StepTypeStartService, err)
+		return r.SafeError(err)
+	}
+	r.ok(StepTypeStartService, "Сервис Hysteria2 перезапущен.")
+	return nil
+}
+func (r *runner) verify(ctx context.Context, conn *ssh.Client, serviceName string) error {
+	r.start(StepTypeVerify)
+	err := r.Client.CheckService(ctx, conn, serviceName, r.Input.TrafficStatsEnabled, r.Input.TrafficStatsListen)
+	if err != nil {
+		logs, _ := r.Client.Logs(ctx, conn, serviceName)
+		err = fmt.Errorf("%w; recent logs: %s", err, r.Sanitize(logs))
+		if r.Input.ACMEEmail == "" && native.MentionsACMEEmail(err.Error()) {
+			err = errors.New("Hysteria2 не смогла пройти ACME setup. Укажите ACME email в расширенных настройках и повторите попытку")
+		}
+		err = r.SafeError(err)
+		r.fail(StepTypeVerify, err)
+		return r.SafeError(err)
+	}
+	r.ok(StepTypeVerify, "Сервис активен, конфигурация проверена.")
+	return nil
+}

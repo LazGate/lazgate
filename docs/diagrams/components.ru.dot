@@ -1,0 +1,55 @@
+digraph Components {
+  graph [bgcolor="#0e141b", pad="0.4", nodesep="0.5", ranksep="0.8", fontname="Arial", fontsize=16, fontcolor="#edf2f6", compound=true, newrank=true];
+  node [shape=component, style=filled, fillcolor="#283442", color="#93a2b4", fontcolor="#edf2f6", fontname="Arial", fontsize=14, margin="0.2,0.15", penwidth=1.3];
+  edge [color="#a5b4c3", fontcolor="#d0dbe5", fontname="Arial", fontsize=12, arrowsize=0.7];
+
+  { rank=same; admin [shape=box, label="Браузер администратора"]; user [shape=box, label="Браузер пользователя /\nклиент подписок"]; }
+  laz [label="LazGate · один процесс Go\n\nИнтерфейсы Vue · HTTP API · подписки\nПользователи · политики · операции · статистика\nУстановка VPN и связь с агентами", fillcolor="#143b55", color="#41b6ef"];
+  admin -> laz [label="HTTPS · API / SSE"];
+  user -> laz [label="HTTPS"];
+
+  subgraph cluster_stores {
+    label="Хранилища сервера\nSQLite или PostgreSQL"; color="#596977"; style=rounded;
+    node [shape=cylinder, fillcolor="#252b33", color="#788492"];
+    main [label="Основные данные\nСерверы · пользователи · операции\nСтатистика"];
+    auth [label="Аутентификация\nУчётные записи · сессии · токены"];
+    transport [label="Доставка сообщений\nВходящие · исходящие · ACK"];
+    main -> auth -> transport [style=invis];
+  }
+  { rank=same; laz; auth; }
+  laz -> main [constraint=false];
+  laz -> auth [constraint=false];
+  laz -> transport [constraint=false];
+
+  subgraph cluster_hy {
+    label="Установка Hysteria2"; color="#596977"; style=rounded;
+    hyagent [label="Агент Hysteria", fillcolor="#193f38", color="#70c9a2"];
+    hyvpn [label="Hysteria2 VPN", fillcolor="#403525", color="#d9b873"];
+    hydb [shape=cylinder, label="Локальная SQLite\nСостояние / статистика\n+ хранилище доставки", fillcolor="#252b33", color="#788492"];
+    hyagent -> hyvpn [label="Локальный API\nУправление службой"];
+    hyvpn -> hydb [style=invis];
+    hyagent -> hydb [constraint=false];
+  }
+  subgraph cluster_awg {
+    label="Установка AmneziaWG"; color="#596977"; style=rounded;
+    awgagent [label="Агент Amnezia", fillcolor="#193f38", color="#70c9a2"];
+    awgvpn [label="AmneziaWG VPN", fillcolor="#403525", color="#d9b873"];
+    awgdb [shape=cylinder, label="Локальная SQLite\nСостояние / статистика\n+ хранилище доставки", fillcolor="#252b33", color="#788492"];
+    awgagent -> awgvpn [label="Утилиты интерфейса\nУправление службой"];
+    awgvpn -> awgdb [style=invis];
+    awgagent -> awgdb [constraint=false];
+  }
+  subgraph cluster_mq {
+    label="Установка MASQUE"; color="#596977"; style=rounded;
+    mqagent [label="Агент MASQUE", fillcolor="#193f38", color="#70c9a2"];
+    mqvpn [label="MASQUE VPN", fillcolor="#403525", color="#d9b873"];
+    mqdb [shape=cylinder, label="Локальная SQLite\nСостояние / статистика\n+ хранилище доставки", fillcolor="#252b33", color="#788492"];
+    mqagent -> mqvpn [label="Локальный API\nУправление службой"];
+    mqvpn -> mqdb [style=invis];
+    mqagent -> mqdb [constraint=false];
+  }
+  { rank=same; hyagent; awgagent; mqagent; }
+  laz -> hyagent [dir=back, label="mTLS gRPC"];
+  laz -> awgagent [dir=back, label="mTLS gRPC"];
+  laz -> mqagent [dir=back, label="mTLS gRPC"];
+}

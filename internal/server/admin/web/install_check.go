@@ -1,0 +1,197 @@
+package web
+
+import (
+	"errors"
+	"fmt"
+	masqueconfig "laz/internal/common/protocol/masque/config"
+	"net/http"
+	"net/netip"
+
+	"laz/internal/server/agent/amnezia"
+	awgnative "laz/internal/server/agent/amnezia/native"
+	"laz/internal/server/agent/hysteria"
+	"laz/internal/server/agent/masque"
+	masquenative "laz/internal/server/agent/masque/native"
+	"laz/internal/server/agent/preflight"
+	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/common/model"
+	httpx "laz/internal/server/common/web"
+)
+
+func (a *App) installCheckBase(name, host, user, password string, port int) preflight.Installation {
+	if port == 0 {
+		port = 22
+	}
+	if user == "" {
+		user = "root"
+	}
+	p := preflight.Installation{Name: name, SSH: provisioning.SSHConfig{Trust: a.store, Host: host, Port: port, User: user, Password: password}}
+	p.Commands = []preflight.Command{
+		{ID: "privileges", Title: "Права для установки", Script: `test "$(id -u)" = 0 && sudo -n true`, Recommendation: "Укажите root с доступом по SSH. Для установки необходимы права root и работающий sudo."},
+		{ID: "systemd", Title: "Система управления службами", Script: "test -d /run/systemd/system && command -v systemctl", Recommendation: "Используйте сервер с запущенным systemd. Обычный контейнер без systemd не подходит."},
+		{ID: "tools", Title: "Необходимые системные команды", Script: "set -eu; for tool in curl sudo ss ip sha256sum; do command -v $tool || { echo $tool; exit 1; }; done", Recommendation: "Установите отсутствующие команды, указанные в причине, и повторите проверку."},
+	}
+	return p
+}
+func (a *App) checkHysteriaInstallation(w http.ResponseWriter, r *http.Request, in hysteria.Hysteria2Request) {
+	p := a.installCheckBase(in.NodeName, in.SSHHost, in.BootstrapUser, in.BootstrapPassword, in.SSHPort)
+	p.IPv6, p.DDNS, p.Certificate = in.OutgoingIPv6, in.DDNS, true
+	p.Ports = preflight.HysteriaPorts(in.Settings, in.HysteriaPort)
+	validate := func(in hysteria.Hysteria2Request) error {
+		return (hysteria.Hysteria2Command{Request: in, ServerURL: a.publicBaseURL, AgentGRPCTarget: a.agentGRPCTarget, AgentDownloadBase: a.agentDownloadBase}).Validate()
+	}
+	p.Validate = func() error { return validate(in) }
+	p.ValidatePort = func(index int, port int) error {
+		copy := in
+		if index == 0 {
+			copy.HysteriaPort = port
+		}
+		if in.Settings != nil {
+			settings := preflight.HysteriaPort(*in.Settings, p.Ports[index].Field, port)
+			copy.Settings = &settings
+		}
+		return validate(copy)
+	}
+	p.Commands = append(p.Commands,
+		preflight.Command{ID: "architecture", Title: "Архитектура процессора", Script: `case "$(uname -m)" in x86_64|amd64|aarch64|arm64) ;; *) uname -m; exit 1;; esac`, Recommendation: "Для Hysteria нужен сервер amd64 или arm64."},
+		preflight.Command{ID: "existing", Title: "Отсутствие предыдущей установки Hysteria", Script: "! command -v hysteria && test ! -e /etc/hysteria/config.yaml && test ! -e /etc/lazgate-hysteria-agent && ! id lazgate-hysteria-agent", Recommendation: "На сервере обнаружена предыдущая установка. Используйте редактирование существующего сервера или другой чистый сервер; не удаляйте файлы действующего VPN."})
+	a.writeInstallationCheck(w, r, p)
+}
+func (a *App) checkAWGInstallation(w http.ResponseWriter, r *http.Request, in amnezia.AWGRequest) {
+	p := a.installCheckBase(in.NodeName, in.SSHHost, in.BootstrapUser, in.BootstrapPassword, in.SSHPort)
+	p.IPv6, p.DDNS = in.OutgoingIPv6, in.DDNS
+	// Input.Apply is the same full validator used by installation and editing.
+	preview := func(in amnezia.AWGRequest) (model.AmneziaWGNodeConfig, error) {
+		if !in.AllowPackageUpgrade {
+			return model.AmneziaWGNodeConfig{}, errors.New("Разрешите обновление пакетов ОС и перезагрузки сервера")
+		}
+		if err := in.OutgoingIPv6.Validate(); err != nil {
+			return model.AmneziaWGNodeConfig{}, err
+		}
+		if err := model.ValidateName("node_name", in.NodeName); err != nil {
+			return model.AmneziaWGNodeConfig{}, err
+		}
+		if in.Settings == nil {
+			return model.AmneziaWGNodeConfig{}, errors.New("Укажите настройки AmneziaWG")
+		}
+		return in.Settings.Apply(model.AmneziaWGNodeConfig{ServerPrivateKey: "installer-generated", ServerPublicKey: "installer-generated", HeaderProtectionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="})
+	}
+	config, initial := preview(in)
+	p.Validate = func() error { return initial }
+	p.Subnet = config.ClientIPv4CIDR
+	p.SubnetServer = true
+	p.Ports = []preflight.Port{{Protocol: "udp", Number: config.ListenPort, Field: "endpoint_port"}}
+	p.ValidatePort = func(_ int, port int) error {
+		copy := *in.Settings
+		copy.EndpointPort = port
+		candidate := in
+		candidate.Settings = &copy
+		_, e := preview(candidate)
+		return e
+	}
+	p.ValidateSubnet = func(prefix netip.Prefix) error {
+		copy := *in.Settings
+		copy.ServerIPv4 = prefix.Addr().Next().String()
+		copy.Prefix = prefix.Bits()
+		candidate := in
+		candidate.Settings = &copy
+		_, e := preview(candidate)
+		return e
+	}
+	labels := map[string][2]string{
+		"platform":  {"Операционная система AmneziaWG", "Используйте Ubuntu 24.04 или 26.04, amd64. Установка на другую систему не поддерживается."},
+		"kernel":    {"Ядро Linux", "Обновите ядро до версии 6.7 или новее и перезагрузите сервер перед установкой."},
+		"headers":   {"Заголовки текущего ядра", "Установите пакет linux-headers для запущенной версии ядра. Если пакет недоступен, используйте поддерживаемое ядро Ubuntu и перезагрузите сервер."},
+		"dkms":      {"Пакет DKMS", "Включите стандартные репозитории Ubuntu и обновите индекс пакетов, чтобы пакет dkms был доступен."},
+		"tools":     {"Команды установки AmneziaWG", "Установите отсутствующие команды, указанные в причине, и повторите проверку."},
+		"ufw":       {"Совместимость UFW", "Активный UFW не поддерживается установщиком AmneziaWG. Используйте другой сервер либо сначала перенесите его правила в поддерживаемую конфигурацию firewall; не отключайте защиту вслепую."},
+		"firewalld": {"Совместимость firewalld", "Активный firewalld не поддерживается установщиком. Сохраните действующую защиту: используйте другой сервер или заранее подготовьте совместимые правила firewall."},
+		"nft":       {"Совместимость таблиц nftables", "Обнаружены сторонние таблицы nftables. Используйте чистый сервер либо согласуйте правила с поддерживаемым firewall. Не удаляйте таблицы работающих служб."},
+		"existing":  {"Отсутствие предыдущей установки AmneziaWG", "На сервере обнаружена предыдущая установка. Используйте редактирование существующего сервера или другой чистый сервер; не удаляйте файлы действующего VPN."},
+	}
+	for _, check := range awgnative.InstallationChecks(awgnative.InterfaceOptions{ListenPort: config.ListenPort, Subnet: config.ClientIPv4CIDR}) {
+		if label, ok := labels[check.ID]; ok {
+			observed := ""
+			if check.ID == "platform" {
+				observed = ". /etc/os-release; printf '%s %s %s\\n' \"$ID\" \"$VERSION_ID\" \"$(uname -m)\"\n"
+			}
+			if check.ID == "kernel" || check.ID == "headers" {
+				observed = "uname -r\n"
+			}
+			p.Commands = append(p.Commands, preflight.Command{ID: "awg:" + check.ID, Title: label[0], Script: "set -eu\n" + observed + check.Script, Recommendation: label[1]})
+		}
+	}
+	a.writeInstallationCheck(w, r, p)
+}
+func (a *App) checkMasqueInstallation(w http.ResponseWriter, r *http.Request, in masque.InstallRequest) {
+	p := a.installCheckBase(in.NodeName, in.SSHHost, in.BootstrapUser, in.BootstrapPassword, in.SSHPort)
+	p.IPv6, p.DDNS, p.Certificate = in.OutgoingIPv6, in.DDNS, true
+	p.Validate = func() error { return in.Validate() }
+	for i, l := range in.Settings.Listeners {
+		proto := "tcp"
+		if l.Transport == "http3" {
+			proto = "udp"
+		}
+		p.Ports = append(p.Ports, preflight.Port{Protocol: proto, Number: l.Port, Field: fmt.Sprintf("settings.listeners.%d.port", i)})
+	}
+	p.ValidatePort = func(index, port int) error {
+		copy := in
+		copy.Settings.Listeners = append(copy.Settings.Listeners[:0:0], in.Settings.Listeners...)
+		copy.Settings.Listeners[index].Port = port
+		return copy.Validate()
+	}
+	if in.Settings.IP.Enabled {
+		p.Subnet = in.Settings.IP.IPv4Pool
+	}
+	p.ValidateSubnet = func(prefix netip.Prefix) error {
+		copy := in
+		copy.Settings.IP.IPv4Pool = prefix.String()
+		return copy.Validate()
+	}
+	p.Commands = append(p.Commands,
+		preflight.Command{ID: "masque-system", Title: "Системные зависимости MASQUE", Script: masquenative.SystemRequirements, Recommendation: "Для MASQUE нужны apt-get, sudo, curl, ss и работающий systemd. Установите отсутствующие команды или выберите совместимую систему."},
+		preflight.Command{ID: "masque-architecture", Title: "Архитектура процессора", Script: masquenative.ArchitectureCheck, Recommendation: "Для MASQUE нужен сервер amd64 или arm64."},
+		preflight.Command{ID: "masque-existing", Title: "Отсутствие предыдущей установки MASQUE", Script: masquenative.ExistingInstallationCheck, Recommendation: "На сервере обнаружена предыдущая установка. Используйте редактирование существующего сервера или другой чистый сервер; не удаляйте файлы действующего VPN."})
+	a.writeInstallationCheck(w, r, p)
+}
+
+func (a *App) writeInstallationCheck(w http.ResponseWriter, r *http.Request, p preflight.Installation) {
+	// Conservatively exclude every saved VPN subnet from numeric suggestions,
+	// including maintained servers whose routes are absent from the live host.
+	for _, n := range a.store.ListNodes() {
+		if n.Status == model.StatusDeleted {
+			continue
+		}
+		var subnet string
+		var err error
+		switch n.Type {
+		case model.NodeTypeNativeAmneziaWG:
+			c, e := a.store.GetAmneziaWGNodeConfig(n.ID)
+			err = e
+			subnet = c.ClientIPv4CIDR
+		case model.NodeTypeNativeMasque:
+			c, e := a.store.GetMasqueNodeConfig(n.ID)
+			err = e
+			if e == nil {
+				cfg, e := masqueconfig.Decode([]byte(c.SettingsJSON))
+				err = e
+				if cfg.IP.Enabled {
+					subnet = cfg.IP.IPv4Pool
+				}
+			}
+		}
+		if err != nil {
+			p.ValidateSubnet = nil
+			continue
+		}
+		if subnet != "" {
+			network, e := netip.ParsePrefix(subnet)
+			if e != nil {
+				p.ValidateSubnet = nil
+			} else {
+				p.SuggestionNetworks = append(p.SuggestionNetworks, network)
+			}
+		}
+	}
+	httpx.JSON(w, 200, preflight.CheckInstallation(r.Context(), p, nil))
+}

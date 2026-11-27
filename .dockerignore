@@ -1,0 +1,16 @@
+.git
+.neo
+.local-dev
+.veai
+work/security-audit
+**/*.key
+**/*.pem
+.env
+.env.*
+backups
+data
+tmp
+**/node_modules
+internal/server/common/web/vue/dist
+internal/server/common/web/vue/auth.js
+internal/server/common/web/vue/auth.css

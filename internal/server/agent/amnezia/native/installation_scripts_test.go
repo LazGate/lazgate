@@ -1,0 +1,35 @@
+package native
+
+import (
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+func TestAWGProductionScripts(t *testing.T) {
+	s := InterfaceOptions{NodeName: "server ' quoted", Subnet: "10.8.1.0/24", ListenPort: 51820}
+	scripts := []string{awgPreflight(s), awgPrepareScript(), awgLaunchScript(s), prepareManagedInterfaceScript(s), verifyInstallerScript, startInterfaceScript, seedSnapshotScript, installRestoreHookScript, awgVerifyScript(s)}
+	for n, script := range scripts {
+		cmd := exec.Command("sh", "-n")
+		cmd.Stdin = strings.NewReader(script)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("script %d syntax: %s %v", n, out, err)
+		}
+	}
+	launch := awgLaunchScript(s)
+	for _, flag := range []string{"--protocol=3.1", "--no-tweaks", "--allow-ipv6", "--no-cps"} {
+		if !strings.Contains(launch, flag) {
+			t.Fatal(flag)
+		}
+	}
+	if strings.Contains(launch, "AWG_BRANCH=") || strings.Contains(launch, "--force") {
+		t.Fatal("unsafe installer override")
+	}
+	unit := awgAgentUnit()
+	if strings.Contains(unit, "ReadWritePaths=/etc") || strings.Contains(unit, "/etc/amnezia/amneziawg /dev/shm") {
+		t.Fatal("agent can edit root hooks")
+	}
+	if !strings.Contains(prepareManagedInterfaceScript(s)+installRestoreHookScript, "ExecStartPost=/usr/bin/awg syncconf") {
+		t.Fatal("offline runtime restart loses peers")
+	}
+}

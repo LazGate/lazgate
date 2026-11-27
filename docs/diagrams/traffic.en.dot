@@ -1,0 +1,13 @@
+digraph Traffic {
+  graph [rankdir=LR, bgcolor="#0e141b", pad="0.4", nodesep="0.5", ranksep="0.65", fontname="Arial"];
+  node [shape=component, style=filled, fillcolor="#193f38", color="#70c9a2", fontcolor="#edf2f6", fontname="Arial", fontsize=14, margin="0.2,0.15"];
+  edge [color="#a5b4c3", fontcolor="#d0dbe5", fontname="Arial", fontsize=12, arrowsize=0.7];
+  device [shape=box, fillcolor="#283442", color="#93a2b4", label="User device\nVPN app / system client"];
+  entry [label="VPN server A\nIngress + routing rules"];
+  exit [label="VPN server B\nCascade egress"];
+  internet [shape=ellipse, fillcolor="#283442", color="#93a2b4", label="Internet"];
+  device -> entry [label="VPN connection"];
+  entry -> internet [label="Direct route"];
+  entry -> exit [label="Traffic selected\nby cascade rules"];
+  exit -> internet;
+}

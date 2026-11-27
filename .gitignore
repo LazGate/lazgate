@@ -1,0 +1,28 @@
+data/
+tmp/
+*.tmp
+
+# Local caches and build artifacts
+.gocache/
+build/
+dist/
+
+# IDE/editor state
+.idea/
+.vscode/
+
+# Local backups and secrets
+/.local-dev/
+/.veai/
+backups/
+.env
+.env.*
+*.key
+*.pem
+/.tasks/
+node_modules/
+/internal/server/common/web/vue/*
+!/internal/server/common/web/vue/.gitkeep
+
+# Isolated security audit databases, keys, binaries and raw scanner reports
+/work/security-audit/
