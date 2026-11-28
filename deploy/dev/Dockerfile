@@ -167,7 +167,7 @@ COPY deploy/dev/target-start.sh /usr/local/bin/target-start
 RUN chmod 755 /usr/local/bin/target-start
 ENTRYPOINT ["target-start"]
 
-FROM python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 AS artifacts
+FROM python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd AS artifacts
 WORKDIR /srv
 COPY --from=hysteria-build /out/agent ./lazgate-hysteria-agent
 COPY --from=amnezia-build /out/agent ./lazgate-amnezia-agent
