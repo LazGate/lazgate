@@ -20,6 +20,7 @@ func TestDiagnosticSecrets(t *testing.T) {
 		"failed https://user:canary@example.test/", "dial postgres://user:canary@db/app", "hy2://canary@example.test/",
 		"https://example.test/register?invite_token=canary", "https://example.test/?%74oken=canary",
 		"/sub/abcdefghijklmnopqrstuvwxyz1234567890", "--password canary", "Bearer canary",
+		"/export/abcdefghijklmnopqrstuvwxyz1234567890", "https://example.test/export-group/abcdefghijklmnopqrstuvwxyz1234567890?profile=all",
 		strings.Repeat("x", 9000) + "\npassword=canary",
 	} {
 		if got := Text(value); got != Redacted {

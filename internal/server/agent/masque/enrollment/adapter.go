@@ -4,7 +4,6 @@ import (
 	"laz/internal/common/util"
 	masquesettings "laz/internal/server/agent/masque/settings"
 	"laz/internal/server/common/model"
-	"laz/internal/server/subscriptions"
 )
 
 type Store interface {
@@ -25,9 +24,5 @@ func (a Adapter) Prepare(node model.Node, connection model.Connection) (model.Co
 	if err != nil {
 		return model.ConnectionBundle{}, err
 	}
-	configs, err := subscriptions.Masque(c, m, subscriptions.ConfigName(node, connection.Name))
-	if err != nil {
-		return model.ConnectionBundle{}, err
-	}
-	return model.ConnectionBundle{ExpectedNodeConfigVersionMS: c.ConfigVersionMS, Connection: connection, MasqueMaterial: &m, Configs: configs}, nil
+	return model.ConnectionBundle{ExpectedNodeConfigVersionMS: c.ConfigVersionMS, Connection: connection, MasqueMaterial: &m}, nil
 }

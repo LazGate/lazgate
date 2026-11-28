@@ -6,8 +6,8 @@ import (
 	"time"
 
 	digest "laz/internal/common/digest"
-	"laz/internal/server/common/encryption"
 	"laz/internal/common/util"
+	"laz/internal/server/common/encryption"
 	"laz/internal/server/common/model"
 )
 
@@ -133,25 +133,5 @@ func TestUUIDAndSecretStorageRepresentations(t *testing.T) {
 	}
 	if err = s.RevokeAuthSessionsByIdentityID(identityRecord.ID); err != nil {
 		t.Fatal(err)
-	}
-	node := mustCreateNode(t, s, model.NodeTypeNativeHy2, "short-link-node")
-	bundle, err := s.CreateConnectionBundle(testHysteriaBundle(u.ID, node.ID, "short-link-connection"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	subscription, err := wrapped.CreateConnectionSubscriptionToken(model.ConnectionSubscriptionToken{ConnectionID: bundle.Connection.ID, Token: token, TokenHash: token.Hash()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	link, err := s.CreateShortLink(model.ShortLink{SubscriptionTokenID: subscription.ID, Profile: "default", EncryptedURL: "link"})
-	if err != nil || link.ID.IsZero() {
-		t.Fatal(link, err)
-	}
-	loadedLink, err := s.GetShortLink(link.ID)
-	if err != nil || loadedLink.ID != link.ID {
-		t.Fatal(loadedLink, err)
-	}
-	if err = s.queryRow(`select typeof(id),length(id) from short_links where id=?`, link.ID).Scan(&kind, &size); err != nil || kind != "blob" || size != 32 {
-		t.Fatal(kind, size, err)
 	}
 }

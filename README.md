@@ -2,6 +2,8 @@
 
 [English](README.md) | [Русский](README.ru.md)
 
+[Changelog](CHANGELOG.md)
+
 > **Experimental software.** The current version has not been broadly validated
 > in real-world deployments. Stability has only been assessed under test conditions;
 > production reliability is not established.

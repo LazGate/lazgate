@@ -27,7 +27,6 @@ type User struct {
 type UserSummary struct {
 	User        User
 	Connections []ConnectionSummary
-	Configs     []IssuedConfig
-	Profiles    []ConfigProfile
+	Profiles    []ClientProfile
 	Generated   time.Time
 }

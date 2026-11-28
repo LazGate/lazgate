@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { uiText, uiLanguage } from '@shared/uiText';
+import { uiText } from '@shared/uiText';
 import { inject, onUnmounted, ref } from 'vue';
 import { ElAlert, ElButton, ElTableColumn } from 'element-plus';
 import { Delete, Upload } from '@element-plus/icons-vue';

@@ -46,7 +46,7 @@ func TestHysteriaSettingsQueueKeepsCurrentProfilesUntilAcknowledgement(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := st.CreateConnectionBundle(model.ConnectionBundle{Connection: model.Connection{UserID: user.ID, NodeID: node.ID, Name: "Phone", Protocol: model.ProtocolHysteria2}, Hysteria2Material: &model.Hysteria2ConnectionMaterial{Password: "connection-secret", PasswordHash: "hash"}, Configs: []model.IssuedConfig{{Kind: model.ConfigHy2URI, Name: "Phone H2", Config: "old"}}})
+	_, err = st.CreateConnectionBundle(model.ConnectionBundle{Connection: model.Connection{UserID: user.ID, NodeID: node.ID, Name: "Phone", Protocol: model.ProtocolHysteria2}, Hysteria2Material: &model.Hysteria2ConnectionMaterial{Password: "connection-secret", PasswordHash: "hash"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,13 +73,6 @@ func TestHysteriaSettingsQueueKeepsCurrentProfilesUntilAcknowledgement(t *testin
 	}
 	if strings.Contains(result.Body.String(), "connection-secret") {
 		t.Fatal("connection secret leaked")
-	}
-	configs, err := st.ListIssuedConfigs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(configs) != 1 || configs[0].ConnectionID != bundle.Connection.ID || configs[0].Config != "old" {
-		t.Fatal("client profile was changed before acknowledgement")
 	}
 	current, err := st.GetHysteria2NodeConfig(node.ID)
 	if err != nil || current.ConfigVersionMS != c.ConfigVersionMS || current.SettingsJSON != c.SettingsJSON {

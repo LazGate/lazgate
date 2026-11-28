@@ -84,6 +84,9 @@ func TestPostgresConnectionDataModel(t *testing.T) {
 	if _, err = st.CreateConnectionBundle(testHysteriaBundle(user.ID, node.ID, "Phone")); err != nil {
 		t.Fatalf("PostgreSQL partial unique index did not release deleted name: %v", err)
 	}
+	testClientProfilesAreScopedAndSelfContained(t, st)
+	testBuiltinClientProfiles(t, st)
+	testAppleRepresentationInsertReturning(t, st)
 	testUsageAggregation(t, st)
 	testUsageRecordsAtomicity(t, st)
 	testUsageReturningTotals(t, st)

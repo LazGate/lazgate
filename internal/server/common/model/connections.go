@@ -39,13 +39,20 @@ type Connection struct {
 	UpdatedAt        time.Time
 }
 
+type ConnectionGroup struct {
+	ID            util.UUID   `json:"id"`
+	UserID        util.UUID   `json:"-"`
+	Name          string      `json:"name"`
+	ConnectionIDs []util.UUID `json:"connection_ids"`
+}
+
 type ConnectionBundle struct {
+	GroupID                     util.UUID
 	ExpectedNodeConfigVersionMS int64
 	Connection                  Connection
 	Hysteria2Material           *Hysteria2ConnectionMaterial
 	MasqueMaterial              *MasqueConnectionMaterial
 	AmneziaWGMaterial           *AmneziaWGConnectionMaterial
-	Configs                     []IssuedConfig
 }
 
 func (c Connection) Pending() bool {

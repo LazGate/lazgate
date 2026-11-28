@@ -49,6 +49,10 @@ func TestConnectionPolicyLimitsSelfServiceAndAllowedNodes(t *testing.T) {
 	if created.Partial || len(created.Results) != 2 {
 		t.Fatalf("unexpected create result: %+v", created)
 	}
+	groups, err := st.ConnectionGroups(user.ID)
+	if err != nil || len(groups) != 1 || groups[0].Name != "Phone" || len(groups[0].ConnectionIDs) != 2 {
+		t.Fatalf("creation did not preserve its group: %+v %v", groups, err)
+	}
 	count, err := st.CountActiveConnectionsForUser(user.ID)
 	if err != nil || count != 2 {
 		t.Fatalf("active connection count=%d err=%v", count, err)

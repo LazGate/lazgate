@@ -30,7 +30,7 @@ func (a *App) accessPolicies(w http.ResponseWriter, r *http.Request) {
 		items := []map[string]any{}
 		for _, tag := range a.store.ListPolicyTags() {
 			if tag.Status == model.StatusActive {
-				items = append(items, map[string]any{"id": tag.ID.String(), "name": tag.Name, "allowed_node_ids": tag.AllowedNodeIDs, "connection_limit": tag.ConnectionLimit})
+				items = append(items, map[string]any{"id": tag.ID.String(), "name": tag.Name, "allowed_node_ids": tag.AllowedNodeIDs, "all_nodes": tag.AllNodes, "connection_limit": tag.ConnectionLimit})
 			}
 		}
 		httpx.JSON(w, 200, map[string]any{"items": items})
@@ -50,7 +50,7 @@ func (a *App) accessPolicies(w http.ResponseWriter, r *http.Request) {
 				}
 				nodes = append(nodes, map[string]string{"id": nodeID.String(), "name": name})
 			}
-			httpx.JSON(w, 200, map[string]any{"id": tag.ID.String(), "name": tag.Name, "connection_limit": tag.ConnectionLimit, "nodes": nodes})
+			httpx.JSON(w, 200, map[string]any{"id": tag.ID.String(), "name": tag.Name, "all_nodes": tag.AllNodes, "connection_limit": tag.ConnectionLimit, "nodes": nodes})
 			return
 		}
 		w.WriteHeader(404)
@@ -95,7 +95,7 @@ func (a *App) accessPolicies(w http.ResponseWriter, r *http.Request) {
 			if nodes == nil {
 				nodes = []util.UUID{}
 			}
-			items = append(items, map[string]any{"id": tag.ID.String(), "name": tag.Name, "allowed_node_ids": nodes, "connection_limit": tag.ConnectionLimit, "user_ids": ids})
+			items = append(items, map[string]any{"id": tag.ID.String(), "name": tag.Name, "allowed_node_ids": nodes, "all_nodes": tag.AllNodes, "connection_limit": tag.ConnectionLimit, "user_ids": ids})
 		}
 		httpx.JSON(w, 200, map[string]any{"items": items})
 		return
@@ -111,10 +111,11 @@ func (a *App) accessPolicies(w http.ResponseWriter, r *http.Request) {
 	}
 	if (r.Method == http.MethodPost && id == "") || (r.Method == http.MethodPut && id != "") {
 		var input struct {
-			Name  string      `json:"name"`
-			Nodes []util.UUID `json:"allowed_node_ids"`
-			Limit int         `json:"connection_limit"`
-			Users []util.UUID `json:"user_ids"`
+			AllNodes bool        `json:"all_nodes"`
+			Name     string      `json:"name"`
+			Nodes    []util.UUID `json:"allowed_node_ids"`
+			Limit    int         `json:"connection_limit"`
+			Users    []util.UUID `json:"user_ids"`
 		}
 		if !httpx.Decode(w, r, &input) {
 			return
@@ -122,7 +123,7 @@ func (a *App) accessPolicies(w http.ResponseWriter, r *http.Request) {
 		if !httpx.RequireUUIDs(w, input.Users...) || !httpx.RequireUUIDs(w, input.Nodes...) {
 			return
 		}
-		tag, err := adminsvc.SavePolicy(a.store, policyID, adminsvc.PolicyInput{Name: input.Name, Nodes: input.Nodes, Limit: input.Limit, Users: input.Users})
+		tag, err := adminsvc.SavePolicy(a.store, policyID, adminsvc.PolicyInput{AllNodes: input.AllNodes, Name: input.Name, Nodes: input.Nodes, Limit: input.Limit, Users: input.Users})
 		if err != nil {
 			httpx.Failure(w, err)
 			return
@@ -131,7 +132,7 @@ func (a *App) accessPolicies(w http.ResponseWriter, r *http.Request) {
 		if id == "" {
 			action = "access_policies.create"
 		}
-		a.recordAudit(r, auditsvc.Event{Action: action, EntityType: "policy_tag", EntityID: tag.ID, Details: map[string]any{"name": tag.Name, "connection_limit": tag.ConnectionLimit, "allowed_node_ids": tag.AllowedNodeIDs, "user_ids": adminsvc.UniqueIDs(input.Users)}})
+		a.recordAudit(r, auditsvc.Event{Action: action, EntityType: "policy_tag", EntityID: tag.ID, Details: map[string]any{"name": tag.Name, "all_nodes": tag.AllNodes, "connection_limit": tag.ConnectionLimit, "allowed_node_ids": tag.AllowedNodeIDs, "user_ids": adminsvc.UniqueIDs(input.Users)}})
 		httpx.JSON(w, 200, map[string]string{"id": tag.ID.String()})
 		return
 	}

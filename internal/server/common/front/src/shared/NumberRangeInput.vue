@@ -2,12 +2,10 @@
 import { uiText } from './uiText';
 import { computed } from 'vue';
 import { ElInput } from 'element-plus';
-import { useI18n } from '@shared/i18n';
 import { digitHint, numberTokenRules, parseToken } from './tokenRules';
 const props = defineProps<{ modelValue: string; label: string; min: number; max: number; required?: boolean; offValue?: string }>();
 const emit = defineEmits<{ 'update:modelValue': [value: string]; validation: [message: string] }>();
 const rules = computed(() => numberTokenRules(props.min, props.max, true));
-const { locale } = useI18n();
 const offLabel = computed(() => uiText('Off', {}, 'off-action'));
 const offStateLabel = computed(() => uiText('Off', {}, 'off-state'));
 const offWords = computed(() => props.offValue === undefined ? [] : ['off', offLabel.value.toLowerCase(), offStateLabel.value.toLowerCase()]);

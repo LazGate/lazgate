@@ -13,57 +13,20 @@ import (
 )
 
 func RenderClientConf(config model.AmneziaWGNodeConfig, material model.AmneziaWGConnectionMaterial) (string, error) {
-	if err := nativeawg.ValidateNodeConfig(config); err != nil {
-		return "", err
-	}
-	clientPrivateKey, err := nativeawg.ValidateConfigValue("client private key", material.ClientPrivateKey)
+	params, err := amneziaClientParameters(config, material)
 	if err != nil {
 		return "", err
 	}
-	psk, err := nativeawg.ValidateConfigValue("preshared key", material.PresharedKey)
-	if err != nil {
-		return "", err
-	}
-	serverPublicKey, err := nativeawg.ValidateConfigValue("server public key", config.ServerPublicKey)
-	if err != nil {
-		return "", err
-	}
-	endpointHost, err := nativeawg.ValidateEndpointHost(config.EndpointHost)
-	if err != nil {
-		return "", err
-	}
-	if err := nativeawg.ValidatePort("endpoint port", config.EndpointPort); err != nil {
-		return "", err
-	}
-	assignedIPv4, err := nativeawg.ValidateIPv4Address("assigned IPv4", material.AssignedIPv4)
-	if err != nil {
-		return "", err
-	}
-	dns, err := nativeawg.ValidateDNS(nativeawg.DefaultString(config.DNS, nativeawg.DefaultDNS))
-	if err != nil {
-		return "", err
-	}
-	mtu := nativeawg.DefaultInt(config.MTU, nativeawg.DefaultMTU)
-	keepalive := config.PersistentKeepalive
-	allowedIPs, err := nativeawg.ValidateAllowedRoutes(nativeawg.DefaultString(config.ClientRouteAllowedIPs, nativeawg.DefaultClientRouteAllowedIPs))
-	if err != nil {
-		return "", err
-	}
-
-	address := assignedIPv4 + "/" + strconv.Itoa(nativeawg.DefaultAssignedPrefix)
-	if config.OutgoingIPv6 {
-		ip, err := awgconfig.TunnelIPv6(config.NodeID, assignedIPv4)
-		if err != nil {
-			return "", err
-		}
-		address += ", " + ip.String() + "/128"
+	address := params.IPv4 + "/" + strconv.Itoa(nativeawg.DefaultAssignedPrefix)
+	if params.IPv6 != "" {
+		address += ", " + params.IPv6 + "/128"
 	}
 	return renderProfile(config, []string{
 		"[Interface]",
-		"PrivateKey = " + clientPrivateKey,
+		"PrivateKey = " + params.PrivateKey,
 		"Address = " + address,
-		"DNS = " + dns,
-		"MTU = " + strconv.Itoa(mtu),
+		"DNS = " + strings.Join(params.DNS, ", "),
+		"MTU = " + strconv.Itoa(params.MTU),
 		"Jc = " + strconv.Itoa(config.JC),
 		"Jmin = " + strconv.Itoa(config.JMin),
 		"Jmax = " + strconv.Itoa(config.JMax),
@@ -82,11 +45,11 @@ func RenderClientConf(config model.AmneziaWGNodeConfig, material model.AmneziaWG
 		"I5 = " + config.I5,
 		"",
 		"[Peer]",
-		"PublicKey = " + serverPublicKey,
-		"PresharedKey = " + psk,
-		"Endpoint = " + net.JoinHostPort(endpointHost, strconv.Itoa(config.EndpointPort)),
-		"AllowedIPs = " + allowedIPs,
-		"PersistentKeepalive = " + strconv.Itoa(keepalive),
+		"PublicKey = " + params.PublicKey,
+		"PresharedKey = " + params.PresharedKey,
+		"Endpoint = " + net.JoinHostPort(params.Host, strconv.Itoa(config.EndpointPort)),
+		"AllowedIPs = " + strings.Join(params.AllowedIPs, ", "),
+		"PersistentKeepalive = " + strconv.Itoa(config.PersistentKeepalive),
 		"",
 	}), nil
 }
@@ -100,11 +63,11 @@ func renderProfile(config model.AmneziaWGNodeConfig, lines []string) string {
 		out = append(out, line)
 		if line == "[Interface]" && config.HeaderProtectionKey != "" {
 			out = append(out, "HeaderProtectionKey = "+config.HeaderProtectionKey)
+		}
+		if line == "[Interface]" {
 			if config.ContentPaddingAddition != "" {
 				out = append(out, "ContentPaddingAddition = "+config.ContentPaddingAddition)
 			}
-		}
-		if line == "[Interface]" {
 			var timings map[string]string
 			_ = json.Unmarshal([]byte(config.TimingsJSON), &timings)
 			for _, key := range awgconfig.Timings {
@@ -118,8 +81,8 @@ func renderProfile(config model.AmneziaWGNodeConfig, lines []string) string {
 	return strings.Join(out, "\n")
 }
 
-func NewIssuedAmneziaConf(connectionID util.UUID, name string, conf string) model.IssuedConfig {
-	return model.IssuedConfig{
+func NewAmneziaExport(connectionID util.UUID, name string, conf string) model.ConfigExport {
+	return model.ConfigExport{
 		ConnectionID: connectionID,
 		Kind:         model.ConfigAmneziaConf,
 		Slug:         "awg-conf",

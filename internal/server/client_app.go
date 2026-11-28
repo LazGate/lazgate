@@ -10,7 +10,6 @@ func (s *Server) ClientApp() *clientapp.App {
 		Store:                        s.store,
 		ClientSelfService:            s.clientSelfService,
 		Events:                       s.events,
-		Subscriptions:                s.subscriptions,
 		GetOrCreateSubscriptionToken: s.clientTokens.GetOrCreateSubscription,
 		AbsoluteURL:                  webui.AbsoluteURL(s.publicBaseURL),
 		ConnectAssets:                webui.Assets("/connect-assets/vue/"),

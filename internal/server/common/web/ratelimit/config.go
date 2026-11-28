@@ -8,7 +8,6 @@ type Config struct {
 	ConnectPerMinute       int
 	VerifyPerMinute        int
 	QRPerMinute            int
-	HPLinkPerMinute        int
 	PasswordSetupPerMinute int
 	AdminLoginPerMinute    int
 	UserLoginPerMinute     int
@@ -24,7 +23,6 @@ func DefaultConfig() Config {
 		ConnectPerMinute:       30,
 		VerifyPerMinute:        10,
 		QRPerMinute:            10,
-		HPLinkPerMinute:        10,
 		PasswordSetupPerMinute: 5,
 		AdminLoginPerMinute:    5,
 		UserLoginPerMinute:     5,
@@ -52,9 +50,6 @@ func (c Config) Normalize() Config {
 	}
 	if c.QRPerMinute <= 0 {
 		c.QRPerMinute = defaults.QRPerMinute
-	}
-	if c.HPLinkPerMinute <= 0 {
-		c.HPLinkPerMinute = defaults.HPLinkPerMinute
 	}
 	if c.PasswordSetupPerMinute <= 0 {
 		c.PasswordSetupPerMinute = defaults.PasswordSetupPerMinute

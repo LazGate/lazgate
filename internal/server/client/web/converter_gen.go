@@ -11,16 +11,17 @@ import (
 
 type ConverterImpl struct{}
 
-func (c *ConverterImpl) ToConfigProfile(source model.ConfigProfile) ConfigProfile {
+func (c *ConverterImpl) ToConfigProfile(source model.ClientProfile) ConfigProfile {
 	var webConfigProfile ConfigProfile
-	webConfigProfile.ID = source.ID
-	webConfigProfile.Protocol = source.Protocol
-	webConfigProfile.Kind = source.Kind
+	webConfigProfile.GroupID = c.utilUUIDToUtilUUID(source.GroupID)
+	webConfigProfile.Client = source.Client
+	webConfigProfile.ID = c.utilUUIDToUtilUUID(source.ID)
 	webConfigProfile.Slug = source.Slug
 	webConfigProfile.Name = source.Name
-	webConfigProfile.Client = source.Client
-	webConfigProfile.ContentType = source.ContentType
+	webConfigProfile.Description = source.Description
 	webConfigProfile.Status = source.Status
+	webConfigProfile.CreatedAt = c.timeTimeToTimeTime(source.CreatedAt)
+	webConfigProfile.UpdatedAt = c.timeTimeToTimeTime(source.UpdatedAt)
 	return webConfigProfile
 }
 func (c *ConverterImpl) ToConnection(source model.Connection) Connection {
@@ -36,19 +37,6 @@ func (c *ConverterImpl) ToConnection(source model.Connection) Connection {
 	webConnection.CreatedAt = c.timeTimeToTimeTime(source.CreatedAt)
 	webConnection.UpdatedAt = c.timeTimeToTimeTime(source.UpdatedAt)
 	return webConnection
-}
-func (c *ConverterImpl) ToIssuedConfig(source model.IssuedConfig) IssuedConfig {
-	var webIssuedConfig IssuedConfig
-	webIssuedConfig.ID = c.utilUUIDToUtilUUID(source.ID)
-	webIssuedConfig.ConnectionID = c.utilUUIDToUtilUUID(source.ConnectionID)
-	webIssuedConfig.Kind = source.Kind
-	webIssuedConfig.Slug = source.Slug
-	webIssuedConfig.Name = source.Name
-	webIssuedConfig.Client = source.Client
-	webIssuedConfig.ContentType = source.ContentType
-	webIssuedConfig.Config = source.Config
-	webIssuedConfig.Status = source.Status
-	return webIssuedConfig
 }
 func (c *ConverterImpl) ToNode(source model.Node) Node {
 	var webNode Node

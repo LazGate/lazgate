@@ -13,8 +13,8 @@ func TestFreshDatabaseBaseline(t *testing.T) {
 		source  fs.FS
 		version int
 	}{
-		{"main", migrationDir, migrationFS, 24},
-		{"auth", authMigrationDir, authMigrationFS, 4},
+		{"main", migrationDir, migrationFS, 2},
+		{"auth", authMigrationDir, authMigrationFS, 1},
 	} {
 		items, err := fs.ReadDir(source.source, source.dir)
 		if err != nil || len(items) != source.version {
@@ -28,7 +28,10 @@ func TestFreshDatabaseBaseline(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	for name, db := range map[string]*sql.DB{"main": st.db, "auth": st.authDB} {
-		expected := map[string]int{"main": 24, "auth": 4}[name]
+		expected := 1
+		if name == "main" {
+			expected = 2
+		}
 		var count, maxVersion int
 		if err := db.QueryRow(`select count(*), max(version_id) from goose_db_version where is_applied = true and version_id > 0`).Scan(&count, &maxVersion); err != nil || count != expected || maxVersion != expected {
 			t.Fatalf("%s: invalid migration baseline count=%d version=%d err=%v", name, count, maxVersion, err)
@@ -45,11 +48,10 @@ func TestFreshDatabaseBaseline(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var runtimeCommands int
-	if err := st.db.QueryRow(`select count(*) from sqlite_master where type='table' and name='runtime_commands'`).Scan(&runtimeCommands); err != nil || runtimeCommands != 0 {
-		t.Fatalf("runtime_commands still exists: count=%d err=%v", runtimeCommands, err)
+	profiles, err := st.ListClientProfiles("happ")
+	if err != nil {
+		t.Fatal(err)
 	}
-	profiles := st.ListConfigProfiles()
 	if len(profiles) != 3 {
 		t.Fatalf("expected three seeded profiles, got %d", len(profiles))
 	}

@@ -15,9 +15,8 @@ type Converter interface {
 	// goverter:ignoreMissing
 	ToConnection(model.Connection) Connection
 	// goverter:ignoreMissing
-	ToIssuedConfig(model.IssuedConfig) IssuedConfig
 	// goverter:ignoreMissing
-	ToConfigProfile(model.ConfigProfile) ConfigProfile
+	ToConfigProfile(model.ClientProfile) ConfigProfile
 	// goverter:ignoreMissing
 	ToSession(model.SessionView) Session
 }

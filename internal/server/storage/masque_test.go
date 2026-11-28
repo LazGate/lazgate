@@ -20,7 +20,6 @@ func TestMasqueManifestProjection(t *testing.T) {
 	bundle, err := st.CreateConnectionBundle(model.ConnectionBundle{
 		Connection:     model.Connection{UserID: user.ID, NodeID: node.ID, Name: "Phone", Protocol: model.ProtocolMasque},
 		MasqueMaterial: &model.MasqueConnectionMaterial{Password: "secret", PasswordHash: "hash"},
-		Configs:        []model.IssuedConfig{{Kind: "masque", Name: "Phone", Config: "test"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +56,6 @@ func TestMasqueCertificateProjection(t *testing.T) {
 	bundle, err := st.CreateConnectionBundle(model.ConnectionBundle{
 		Connection:     model.Connection{UserID: user.ID, NodeID: node.ID, Name: "Certificate", Protocol: model.ProtocolMasque},
 		MasqueMaterial: &model.MasqueConnectionMaterial{PublicKeySPKI: der},
-		Configs:        []model.IssuedConfig{{Kind: "masque", Name: "Certificate", Config: "test"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +84,6 @@ func TestMasquePasswordEncryptedAtRest(t *testing.T) {
 	bundle, err := st.CreateConnectionBundle(model.ConnectionBundle{
 		Connection:     model.Connection{UserID: user.ID, NodeID: node.ID, Name: "Phone", Protocol: model.ProtocolMasque},
 		MasqueMaterial: &model.MasqueConnectionMaterial{Password: "secret", PasswordHash: "hash"},
-		Configs:        []model.IssuedConfig{{Kind: "masque", Name: "Phone", Config: "secret-config"}},
 	})
 	if err != nil || bundle.MasqueMaterial.Password != "secret" {
 		t.Fatal(bundle, err)

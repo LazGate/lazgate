@@ -188,6 +188,9 @@ func (s *SQLStore) ListPolicyAssignments() ([]model.UserPolicyTag, error) {
 }
 
 func (s *SQLStore) SaveAccessPolicy(tag model.PolicyTag, userIDs []util.UUID) (model.PolicyTag, error) {
+	if tag.AllNodes {
+		tag.AllowedNodeIDs = []util.UUID{}
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return tag, err
@@ -222,9 +225,9 @@ func (s *SQLStore) SaveAccessPolicy(tag model.PolicyTag, userIDs []util.UUID) (m
 		tag.Slug = tag.ID.String()
 		tag.CreatedAt = stamp
 		tag.Status = model.StatusActive
-		_, err = tx.Exec(s.rebind(`insert into policy_tags(id,slug,name,allowed_node_ids,connection_limit,status,created_at,updated_at) values(?,?,?,?,?,?,?,?)`), s.sqlArgs(tag.ID, tag.Slug, tag.Name, string(raw), tag.ConnectionLimit, tag.Status, ts(stamp), ts(stamp))...)
+		_, err = tx.Exec(s.rebind(`insert into policy_tags(id,slug,name,allowed_node_ids,connection_limit,status,created_at,updated_at,all_nodes) values(?,?,?,?,?,?,?,?,?)`), s.sqlArgs(tag.ID, tag.Slug, tag.Name, string(raw), tag.ConnectionLimit, tag.Status, ts(stamp), ts(stamp), boolInt(tag.AllNodes))...)
 	} else {
-		result, e := tx.Exec(s.rebind(`update policy_tags set name=?,allowed_node_ids=?,connection_limit=?,updated_at=? where id=? and status='active'`), s.sqlArgs(tag.Name, string(raw), tag.ConnectionLimit, ts(stamp), tag.ID)...)
+		result, e := tx.Exec(s.rebind(`update policy_tags set name=?,allowed_node_ids=?,connection_limit=?,updated_at=?,all_nodes=? where id=? and status='active'`), s.sqlArgs(tag.Name, string(raw), tag.ConnectionLimit, ts(stamp), boolInt(tag.AllNodes), tag.ID)...)
 		err = e
 		if err == nil {
 			n, e := result.RowsAffected()

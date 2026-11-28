@@ -3,6 +3,7 @@ package enrollment
 import (
 	"context"
 	"encoding/json"
+	"laz/internal/common/util"
 	agentprotocol "laz/internal/server/agent/common"
 	"strings"
 	"testing"
@@ -51,7 +52,7 @@ func TestMasqueEnrollmentAuthenticationModes(t *testing.T) {
 				t.Fatal(err)
 			}
 			svc := connections.New(st, Adapters(st, func() (string, error) { return "test-password", nil }))
-			result, err := svc.CreateEnrollmentConnection(context.Background(), node, user, "Phone")
+			result, err := svc.CreateEnrollmentConnection(context.Background(), node, user, "Phone", util.UUID{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -67,13 +68,9 @@ func TestMasqueEnrollmentAuthenticationModes(t *testing.T) {
 			} else if len(material.PublicKeySPKI) == 0 || material.PasswordHash != "" {
 				t.Fatal("invalid client certificate material")
 			}
-			if len(result.Configs) == 0 {
-				t.Fatal("no client configurations")
-			}
-			for _, config := range result.Configs {
-				if config.ConnectionID != result.Connection.ID || config.Name != "Phone Masque" || config.Config == "" {
-					t.Fatal("invalid client configuration")
-				}
+			exported, e := subscriptions.NewExporter(st).Build(user.ID, result.Connection.ID, "apple-relay", "")
+			if e != nil || exported.Name != "Phone Masque · All" || exported.Body == "" {
+				t.Fatal("invalid client export", e)
 			}
 		})
 	}
@@ -106,8 +103,9 @@ func TestNativeConnectionCreationPersistsBundleAndQueuesRefresh(t *testing.T) {
 				if err != nil || len(projected) != 1 || projected[0].Material != material.PasswordHash {
 					t.Fatalf("Hysteria manifest projection does not reuse stored hash: %+v err=%v", projected, err)
 				}
-				if len(result.Configs) != 1 || !strings.HasPrefix(result.Configs[0].Config, "hy2://") {
-					t.Fatalf("unexpected Hysteria config: %+v", result.Configs)
+				exported, e := subscriptions.NewExporter(st).Build(result.Connection.UserID, result.Connection.ID, "hy2-uri", "")
+				if e != nil || !strings.HasPrefix(exported.Body, "hy2://") {
+					t.Fatal("unexpected Hysteria export", e)
 				}
 			},
 		},
@@ -123,8 +121,9 @@ func TestNativeConnectionCreationPersistsBundleAndQueuesRefresh(t *testing.T) {
 				if err != nil || material.ConnectionID != result.Connection.ID || material.AssignedIPv4 != "10.8.1.2" || material.ClientPrivateKey == "" || material.ClientPublicKey == "" || material.PresharedKey == "" {
 					t.Fatalf("unexpected AmneziaWG material: %+v err=%v", material, err)
 				}
-				if len(result.Configs) != 1 || !strings.Contains(result.Configs[0].Config, "Address = 10.8.1.2/32") || !strings.Contains(result.Configs[0].Config, "Jc = 4") || !strings.Contains(result.Configs[0].Config, "I5 = <r 55>") {
-					t.Fatalf("unexpected AmneziaWG config: %+v", result.Configs)
+				exported, e := subscriptions.NewExporter(st).Build(result.Connection.UserID, result.Connection.ID, "amnezia-conf", "")
+				if e != nil || !strings.Contains(exported.Body, "Address = 10.8.1.2/32") || !strings.Contains(exported.Body, "Jc = 4") || !strings.Contains(exported.Body, "I5 = <r 55>") {
+					t.Fatal("unexpected Amnezia export", e)
 				}
 			},
 		},
@@ -161,9 +160,7 @@ func TestNativeConnectionCreationPersistsBundleAndQueuesRefresh(t *testing.T) {
 			if result.Connection.ID.IsZero() || result.Connection.AppliedStatus != model.ConnectionStatusAbsent || !result.Connection.Pending() {
 				t.Fatalf("unexpected new connection: %+v", result.Connection)
 			}
-			if len(result.Configs) != 1 || result.Configs[0].Name != "Phone "+node.Name {
-				t.Fatalf("unexpected generated config name: %+v", result.Configs)
-			}
+
 			if _, err := service.SelectEnrollmentNodes(nil); err == nil {
 				t.Fatal("enrollment must require explicit node IDs")
 			}

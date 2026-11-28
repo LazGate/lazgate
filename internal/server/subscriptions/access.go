@@ -38,7 +38,7 @@ func (a *Access) TokenByID(id util.UUID) (model.ConnectionSubscriptionToken, boo
 		return model.ConnectionSubscriptionToken{}, false, nil
 	}
 	connection, err := a.store.GetConnection(token.ConnectionID)
-	if err != nil || connection.DesiredStatus == model.ConnectionStatusDeleted {
+	if err != nil || connection.DesiredStatus != model.ConnectionStatusActive {
 		return model.ConnectionSubscriptionToken{}, false, nil
 	}
 	user, err := a.store.GetUser(connection.UserID)
@@ -66,7 +66,7 @@ func (a *Access) Authenticate(raw string) (model.ConnectionSubscriptionToken, er
 		return model.ConnectionSubscriptionToken{}, apperrors.Failure{Kind: apperrors.Forbidden, Message: "token is not active"}
 	}
 	connection, err := a.store.GetConnection(token.ConnectionID)
-	if err != nil || connection.DesiredStatus == model.ConnectionStatusDeleted {
+	if err != nil || connection.DesiredStatus != model.ConnectionStatusActive {
 		return model.ConnectionSubscriptionToken{}, apperrors.Failure{Kind: apperrors.Forbidden, Message: "connection is unavailable"}
 	}
 	user, err := a.store.GetUser(connection.UserID)

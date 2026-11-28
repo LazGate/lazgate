@@ -10,11 +10,7 @@ var records mapping.Converter = &mapping.ConverterImpl{}
 
 func userModel(v record.User) model.User { return records.UserModel(v) }
 
-func issuedConfigModel(v record.IssuedConfig) model.IssuedConfig { return records.IssuedConfigModel(v) }
 
-func configProfileModel(v record.ConfigProfile) model.ConfigProfile {
-	return records.ConfigProfileModel(v)
-}
 func userPortalTokenRecord(v model.UserPortalToken) record.UserPortalToken {
 	return records.UserPortalTokenRecord(v)
 }

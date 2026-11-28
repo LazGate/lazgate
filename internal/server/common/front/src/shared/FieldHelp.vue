@@ -2,7 +2,7 @@
 import { ElButton, ElPopover } from 'element-plus';
 import { QuestionFilled } from '@element-plus/icons-vue';
 import { serviceText } from './serviceName';
-import { uiText, uiLanguage } from './uiText';
+import { uiText } from './uiText';
 defineProps<{ label: string; text: string }>();
 const triggers: ('hover' | 'focus' | 'click')[] = window.matchMedia('(hover: hover) and (pointer: fine)').matches ? ['hover', 'focus'] : ['click'];
 </script>

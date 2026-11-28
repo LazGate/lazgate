@@ -30,8 +30,7 @@ function summary(): ClientSummary {
   return {
     user: { id: 'user', username: 'username', display_name: 'Пользователь' },
     connections: [{ connection: { id: 'connection', node_id: 'node', name: 'Подключение', protocol: 'hysteria2', desired_status: 'active', applied_status: 'active', pending: true }, node: { id: 'node', name: 'Серверы' } }],
-    configs: [],
-    profiles: [{ id: 'profile', protocol: 'hysteria2', kind: 'hp_subscription', client: 'happ', status: 'active', slug: 'all', name: 'Подписки', description: "All internet traffic through VPN; local networks directly" }],
+    profiles: [{ id: 'profile', client: 'happ', status: 'active', slug: 'all', name: 'Подписки', description: "All internet traffic through VPN; local networks directly" }],
     nodes: [{ id: 'node', name: 'Серверы', status: 'active' }],
     policy: { connection_limit: 3, allowed_node_ids: ['node'] }, pin_enabled: true,
   };
@@ -107,7 +106,7 @@ describe('client localization', () => {
     expect(profileDescription(profile)).toBe('All internet traffic through VPN; local networks directly');
     expect(profileDescription({ ...profile, slug: 'blocked-tg', description: "Subscription with a routing profile" })).toBe('Subscription with a routing profile');
     expect(profileDescription({ ...profile, slug: 'blocked-social-ai', description: 'Telegram, Facebook, Instagram, WhatsApp, Pinterest, YouTube, ChatGPT, Codex, LinkedIn' })).toContain('Telegram, Facebook');
-    for (const override of [{ slug: 'custom' }, { kind: 'custom' }, { client: 'custom' }, { protocol: 'custom' }, { description: "Copy" }]) {
+    for (const override of [{ slug: 'custom' }, { description: "Copy" }]) {
       const custom = { ...profile, ...override } as ClientProfile;
       expect(profileDescription(custom)).toBe(custom.description);
     }
@@ -170,6 +169,7 @@ describe('client localization', () => {
 
   it('renders English policy, status and descriptions while preserving names', async () => {
     const { session, language } = mount(ClientApp);
+    session.summary.value!.representations = { [session.summary.value!.connections[0]!.connection.id]: [{ id: 'happ-subscription', client: 'happ', name: 'Happ', kind: 'hy2_uri', routing: true, subscription: true, qr: true, download: false }] };
     await language('en');
     expect(document.querySelector('h1')?.textContent).toBe('User Пользователь');
     expect(document.title).toBe('User Пользователь');
@@ -222,16 +222,18 @@ describe('client localization', () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     const config = { id: 'config', connection_id: 'connection', name: 'Подключение', kind: 'amnezia_conf', client: 'amnezia', config: '# Скопировать\n[Interface]\nPrivateKey = unchanged' };
-    const { language } = mount(ConfigDetails, { config, connectionID: 'connection' }, session);
+    session.json.mockResolvedValue({ body: config.config, content_type: 'text/plain' });
+    const { language } = mount(ConfigDetails, { representation: { id: config.kind === 'apple_relay' ? 'apple-relay' : 'amnezia-conf', kind: config.kind, download: true, qr: config.kind !== 'apple_relay' }, connectionID: 'connection' }, session);
     await vi.waitFor(() => expect(button('Скопировать')).toBeTruthy());
-    await language('en'); button('Copy').click();
+    await language('en'); await vi.waitFor(() => expect(button('Copy')).toBeTruthy()); button('Copy').click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(config.config));
     expect(button('Download .conf')).toBeTruthy();
     expect(session.response).toHaveBeenCalledTimes(1);
   });
 
   it('translates locally generated configuration errors reactively', async () => {
-    const { language } = mount(ConfigDetails, { config: { id: 'bad', import_url: 'invalid', config: '', name: 'name' }, connectionID: 'connection' });
+    const session = sessionStub(); session.json.mockResolvedValue({ body: 'configuration', import_url: 'invalid' });
+    const { language } = mount(ConfigDetails, { representation: { id: 'amnezia-conf', download: true, qr: true }, connectionID: 'connection' }, session);
     await vi.waitFor(() => expect(document.body.textContent).toContain('Некорректная ссылка импорта'));
     await language('en'); expect(document.body.textContent).toContain('Invalid import URL');
   });
@@ -240,9 +242,10 @@ describe('client localization', () => {
     const session = sessionStub();
     const config = { id: 'profile-id', connection_id: 'connection', name: 'Phone', kind: 'apple_relay', client: 'apple-relay', config: '<plist>identity</plist>' };
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
-      expect(this.getAttribute('href')).toBe('/client/v1/session/configs/profile-id/download');
+      expect(this.getAttribute('href')).toBe('/client/v1/session/representations/connection/apple-relay/download');
     });
-    const { language } = mount(ConfigDetails, { config, connectionID: 'connection' }, session);
+    session.json.mockResolvedValue({ body: config.config, content_type: 'text/plain' });
+    const { language } = mount(ConfigDetails, { representation: { id: config.kind === 'apple_relay' ? 'apple-relay' : 'amnezia-conf', kind: config.kind, download: true, qr: config.kind !== 'apple_relay' }, connectionID: 'connection' }, session);
     await language('en');
     await vi.waitFor(() => expect(button('Download .mobileconfig')).toBeTruthy());
     button('Download .mobileconfig').click();
@@ -286,4 +289,122 @@ describe('client localization', () => {
     finish(); await nextTick();
     expect(session.authorize).toHaveBeenCalledTimes(1);
   });
+});
+
+it('puts All connections first and selects it before alphabetized individual connections', async () => {
+  const stub = sessionStub();
+  const first = stub.summary.value!.connections[0]!;
+  first.connection.name = 'Zebra';
+  stub.summary.value!.connections.push({ ...first, connection: { ...first.connection, id: 'second', name: 'Alpha' } });
+  stub.summary.value!.connection_groups = [{ id: 'group', name: 'Devices', connection_ids: ['connection', 'second'] }];
+  const { host } = mount(ClientApp, {}, stub);
+  await nextTick();
+  const connections = [...host.querySelectorAll<HTMLInputElement>('input[type="radio"]')].filter(input => ['all', 'connection', 'second'].includes(input.value));
+  expect(connections.map(input => input.value)).toEqual(['all', 'second', 'connection']);
+  expect(connections[0]!.checked).toBe(true);
+});
+
+it('loads representations only on expansion and reuses them within the same selection', async () => {
+  const stub = sessionStub();
+  const manual = { id: 'hy2-uri', client: 'hysteria', name: 'Hysteria URI', kind: 'hy2_uri', routing: false, subscription: false, qr: true, download: false };
+  const happ = { ...manual, id: 'happ-subscription', client: 'happ', name: 'Happ', routing: true, subscription: true };
+  stub.summary.value!.connections.push({ ...stub.summary.value!.connections[0]!, connection: { ...stub.summary.value!.connections[0]!.connection, id: 'second', name: 'Second' } });
+  stub.summary.value!.representations = { connection: [manual, happ], second: [manual, happ] };
+  stub.json.mockResolvedValue({ body: 'test configuration', content_type: 'text/plain' });
+  stub.response.mockImplementation(async () => new Response(JSON.stringify({ items: [] }), { headers: { 'Content-Type': 'application/json' } }));
+  const { host } = mount(ClientApp, {}, stub);
+  await nextTick();
+  const disclosure = () => host.querySelector<HTMLButtonElement>('.client-subscriptions .el-collapse-item__header')!;
+  const choose = async (value: string) => { host.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`)!.click(); await nextTick() };
+  await choose('hy2-uri');
+  expect(disclosure().getAttribute('aria-expanded')).toBe('false');
+  expect(stub.json).not.toHaveBeenCalled(); expect(stub.response).not.toHaveBeenCalled();
+  disclosure().click();
+  await vi.waitFor(() => expect(stub.response).toHaveBeenCalledTimes(1));
+  expect(stub.json).toHaveBeenCalledTimes(1);
+  disclosure().click(); await nextTick(); disclosure().click(); await nextTick();
+  expect(stub.json).toHaveBeenCalledTimes(1); expect(stub.response).toHaveBeenCalledTimes(1);
+  await choose('happ-subscription');
+  expect(disclosure().getAttribute('aria-expanded')).toBe('false');
+  expect(host.querySelector('.client-config-details')).toBeNull();
+  expect(stub.json).toHaveBeenCalledTimes(1);
+  disclosure().click(); await vi.waitFor(() => expect(stub.response).toHaveBeenCalledTimes(2));
+  expect(stub.json.mock.calls[1]?.[1].body).toMatchObject({ representation: 'happ-subscription', profile: 'all', connection_id: 'connection' });
+  await choose('second');
+  expect(disclosure().getAttribute('aria-expanded')).toBe('false');
+  expect(host.querySelector('.client-config-details')).toBeNull();
+  expect(stub.json).toHaveBeenCalledTimes(2);
+  disclosure().click(); await vi.waitFor(() => expect(stub.response).toHaveBeenCalledTimes(3));
+  expect(stub.json.mock.calls[2]?.[1].body.connection_id).toBe('second');
+});
+
+it('shows localized Apple Relay installation and removal instructions without app downloads', async () => {
+  const stub = sessionStub();
+  stub.summary.value!.representations = { connection: [{
+    id: 'apple-relay', client: 'apple-relay', name: 'Apple Network Relay', kind: 'apple_relay', routing: false, subscription: false, qr: false, download: true,
+  }] };
+  const { host, language } = mount(ClientApp, {}, stub);
+  await nextTick();
+  host.querySelector<HTMLButtonElement>('.client-app-help .el-collapse-item__header')!.click();
+  await nextTick();
+  expect(host.querySelector('.apple-relay-help')?.textContent).toContain('Профиль загружен');
+  expect(host.querySelector('.apple-relay-help')?.textContent).toContain('удалите его профиль');
+  expect(host.querySelector('a[href*="apps.apple.com"]')).toBeNull();
+  expect(stub.json).not.toHaveBeenCalled();
+  await language('en');
+  expect(host.querySelector('.apple-relay-help')?.textContent).toContain('Profile Downloaded');
+  expect(host.querySelector('.apple-relay-help')?.textContent).toContain('remove its profile');
+  expect(host.querySelector('.apple-relay-help')?.textContent).not.toContain('Профиль загружен');
+});
+
+it('keeps download links specific to the selected application', async () => {
+  const stub = sessionStub();
+  stub.summary.value!.representations = { connection: ['happ', 'amnezia', 'hiddify'].map(client => ({
+    id: ({ happ: 'happ-subscription', amnezia: 'amnezia-conf', hiddify: 'hiddify-subscription' } as Record<string, string>)[client]!, client, name: client, kind: 'hy2_uri', routing: false, subscription: true, qr: true, download: true,
+  })) };
+  const { host } = mount(ClientApp, {}, stub);
+  await nextTick();
+  const links = () => [...host.querySelectorAll<HTMLAnchorElement>('.client-app-links a')].map(a => a.href);
+  expect(links()).toEqual([
+    'https://happ.su/',
+    'https://apps.apple.com/us/app/happ-proxy-utility/id6504287215',
+    'https://play.google.com/store/apps/details?id=com.happproxy',
+    'https://github.com/Happ-proxy/happ-desktop/releases',
+    'https://github.com/Happ-proxy/happ-android/releases',
+  ]);
+  host.querySelector<HTMLInputElement>('input[type="radio"][value="amnezia-conf"]')!.click();
+  await nextTick();
+  expect(links()).toEqual([
+    'https://amnezia.org/',
+    'https://apps.apple.com/us/app/amneziavpn/id1600529900',
+    'https://play.google.com/store/apps/details?id=org.amnezia.vpn',
+    'https://github.com/amnezia-vpn/amnezia-client/releases',
+    'https://amnezia.org/downloads',
+  ]);
+  host.querySelector<HTMLInputElement>('input[type="radio"][value="hiddify-subscription"]')!.click();
+  await nextTick();
+  expect(links()).toEqual([
+    'https://hiddify.com/app/',
+    'https://apps.apple.com/us/app/hiddify-proxy-vpn/id6596777532',
+    'https://play.google.com/store/apps/details?id=app.hiddify.com',
+    'https://app.hiddify.com/windows',
+    'https://github.com/hiddify/hiddify-app/releases',
+  ]);
+});
+
+it.each([
+  ['hiddify', 'hiddify-subscription', 'https://hiddify.com/app/', false],
+  ['sing-box', 'sing-box-config', 'https://sing-box.sagernet.org/clients/', true],
+ ['v2box', 'v2box-config', 'https://v2box.app/', true],
+])('shows the selected client website and its own profiles: %s', async (client, id, website, routing) => {
+  const stub = sessionStub();
+  stub.summary.value!.representations = { connection: [{ id, client, name: client, kind: 'hy2_uri', routing, subscription: true, qr: true, download: true }] };
+  stub.summary.value!.profiles.push({ ...stub.summary.value!.profiles[0]!, id: 'own-profile', client, slug: 'own', name: 'Own profile' });
+  const { host } = mount(ClientApp, {}, stub);
+  await nextTick();
+  expect(host.querySelector(`a[href="${website}"]`)).not.toBeNull();
+  expect(host.querySelector('a[href="https://happ.su/"]')).toBeNull();
+  const titles = host.querySelector('.client-subscriptions')!.textContent;
+  if (routing) { expect(titles).toContain('Own profile'); expect(host.querySelectorAll('.client-profile-title')).toHaveLength(1) }
+  else { expect(host.querySelectorAll('.client-profile-title')).toHaveLength(0) }
 });

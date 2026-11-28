@@ -17,10 +17,16 @@ func TestBuiltinRoutingProfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	service := New(st)
 	for _, slug := range []string{"all", "blocked-tg", "blocked-social-ai"} {
 		t.Run(slug, func(t *testing.T) {
-			meta := service.ProfileMeta(slug)
+			p, err := st.GetClientProfile("happ", slug)
+			if err != nil {
+				t.Fatal(err)
+			}
+			meta, err := HappProfileMeta(p)
+			if err != nil {
+				t.Fatal(err)
+			}
 			const prefix = "happ://routing/onadd/"
 			if !meta.Found || !strings.HasPrefix(meta.Routing, prefix) {
 				t.Fatalf("missing routing: %+v", meta)
@@ -59,27 +65,35 @@ func TestBuiltinRoutingProfiles(t *testing.T) {
 	}
 }
 
-func TestSubscriptionContainsExactlyTokenConnection(t *testing.T) {
-	node := model.Node{ID: testUUID("node-1"), Name: "Amsterdam", Region: "NL-Amsterdam"}
-	first := model.Connection{ID: testUUID("connection-1"), UserID: testUUID("user-1"), NodeID: node.ID, Name: "Phone", Protocol: model.ProtocolHysteria2, DesiredStatus: model.ConnectionStatusActive}
-	second := model.Connection{ID: testUUID("connection-2"), UserID: testUUID("user-1"), NodeID: node.ID, Name: "Laptop", Protocol: model.ProtocolHysteria2, DesiredStatus: model.ConnectionStatusActive}
-	summary := model.UserSummary{
-		User: model.User{ID: testUUID("user-1")},
-		Connections: []model.ConnectionSummary{
-			{Connection: first, Node: node},
-			{Connection: second, Node: node},
-		},
-		Configs: []model.IssuedConfig{
-			{ConnectionID: first.ID, Kind: model.ConfigHy2URI, Name: "Phone", Config: "hysteria2://first@example:443", Status: model.StatusActive},
-			{ConnectionID: second.ID, Kind: model.ConfigHy2URI, Name: "Laptop", Config: "hysteria2://second@example:443", Status: model.StatusActive},
-		},
+func TestClientProfileStillUsesUniversalRoutingAdapter(t *testing.T) {
+	st, err := storage.OpenSQLite(t.TempDir() + "/profiles.db")
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	body := New(nil).HPSubscriptionBody(model.ConnectionSubscriptionToken{ConnectionID: first.ID}, summary)
-	if !strings.Contains(body, "hysteria2://first@example:443") {
-		t.Fatalf("selected connection missing from subscription: %q", body)
+	defer st.Close()
+	p, err := st.GetClientProfile("happ", "all")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(body, "second@example") {
-		t.Fatalf("subscription leaked another connection: %q", body)
+	p.Config.Default = model.RouteBlock
+	if _, err = HappProfileMeta(p); err == nil {
+		t.Fatal("unsupported fallback silently applied")
+	}
+	p.Config.Default = model.RouteVPN
+	p.Config.Rules = append(p.Config.Rules, model.RoutingRule{Match: model.MatchDomain, Value: "example.com", Action: model.RouteBlock})
+	if _, err = HappProfileMeta(p); err == nil {
+		t.Fatal("unsupported rule silently dropped")
+	}
+	p.Config.Rules[len(p.Config.Rules)-1].Action = model.RouteVPN
+	meta, err := HappProfileMeta(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(meta.Routing, "happ://routing/onadd/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "full:example.com") {
+		t.Fatal("selected profile rules not rendered")
 	}
 }

@@ -23,7 +23,6 @@ import (
 	"laz/internal/server/common/model"
 	"laz/internal/server/common/settings"
 	"laz/internal/server/common/tokens"
-	"laz/internal/server/subscriptions"
 	subscriptionweb "laz/internal/server/subscriptions/web"
 )
 
@@ -53,7 +52,6 @@ type Store interface {
 	ddns.Store
 	settings.Store
 	tokens.Store
-	subscriptions.Store
 	adminweb.Store
 	cascade.Store
 	preflight.Store

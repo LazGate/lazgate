@@ -21,13 +21,21 @@ export function createClientSession(token: string) {
   }
   const summary = ref<ClientSummary>(), strong = ref(false), challenge = ref<Challenge>(), loading = ref(false), error = ref(''), events = ref<ClientEvent[]>([]), revision = ref(0);
   let liteCSRF = '', strongCSRF = '', marker = '', refreshAt = 0, source: EventSource | undefined, timer: ReturnType<typeof setTimeout> | undefined, reloadTimer: ReturnType<typeof setTimeout> | undefined;
-  let worker: Worker | undefined, refreshing: Promise<void> | undefined, stopped = false, proofCancel: (() => void) | undefined;
+  let worker: Worker | undefined, refreshing: Promise<void> | undefined, expiring: Promise<void> | undefined, stopped = false, proofCancel: (() => void) | undefined;
   const controller = new AbortController();
   async function response(path: string, options: RequestOptions = {}, level: 'lite' | 'strong' = strong.value ? 'strong' : 'lite') {
+    const authenticated = !!summary.value || strong.value;
     const csrf = level === 'strong' ? strongCSRF : liteCSRF;
     const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-LazGate-Request':'1' }; if (csrf) headers['X-CSRF-Token'] = csrf;
     const r = await fetch(`/client/v1${path}`, { method: options.method || 'GET', credentials: 'same-origin', headers, signal: options.signal || controller.signal, body: options.body === undefined ? undefined : JSON.stringify(options.body) });
-    if (!r.ok) { const payload = await r.json().catch(() => ({})); if (r.status === 401 && path.startsWith('/session/') && strong.value) void expire(); throw new APIError(r.status, typeof payload.error_id === 'string' ? payload.error_id : '') }
+    if (!r.ok) {
+      const payload = await r.json().catch(() => ({}));
+      const detail = typeof payload.error === 'string' ? payload.error : '';
+      const authForm = ['/configs', '/login', '/recover'].includes(path);
+      const expired = r.status === 401 || r.status === 403 && ['csrf token required', 'strong session and csrf required', 'lite cookie token mismatch'].includes(detail);
+      if (authenticated && !authForm && expired) await expire();
+      throw new APIError(r.status, typeof payload.error_id === 'string' ? payload.error_id : '', detail);
+    }
     return r;
   }
   const json = async <T>(path: string, options?: RequestOptions, level?: 'lite' | 'strong') => (await response(path, options, level)).json() as Promise<T>;
@@ -40,7 +48,13 @@ export function createClientSession(token: string) {
   }
   let difficulty = 18;
   async function resetChallenge() { const payload = await fetchChallenge(); difficulty = payload.pow_difficulty || 18 }
-  async function expire() { stopLive(); setPreferences(browserPreferences.value); strong.value = false; summary.value = undefined; strongCSRF = ''; if (marker) localStorage.removeItem(marker); if (!stopped) await resetChallenge().catch(() => {}) }
+  async function expire() {
+    if (expiring) return expiring;
+    stopLive(); setPreferences(browserPreferences.value); strong.value = false; summary.value = undefined; liteCSRF = ''; strongCSRF = ''; events.value = [];
+    if (marker) localStorage.removeItem(marker);
+    expiring = (async () => { if (!stopped) await resetChallenge().catch(() => {}) })();
+    try { await expiring } finally { expiring = undefined }
+  }
   function solve(current: Challenge) {
     proofCancel?.();
     return new Promise<string>((resolve, reject) => {
@@ -77,7 +91,7 @@ export function createClientSession(token: string) {
   function schedule(delay?: number) { clearTimeout(timer); if (strong.value && !stopped && document.visibilityState !== 'hidden') timer = setTimeout(() => { void refresh() }, delay ?? Math.max(1000, refreshAt - Date.now())) }
   async function refresh() {
     if (refreshing) return refreshing;
-    refreshing = (async () => { try { timings(await json<AuthResult>('/auth/refresh', { method: 'POST' }, 'strong')) } catch (reason) { if (reason instanceof APIError && [401, 403].includes(reason.status)) await expire(); else schedule(30000) } finally { refreshing = undefined } })();
+    refreshing = (async () => { try { timings(await json<AuthResult>('/auth/refresh', { method: 'POST' }, 'strong')) } catch (reason) { if (reason instanceof APIError && [401, 403].includes(reason.status)) { if (strong.value) await expire() } else schedule(30000) } finally { refreshing = undefined } })();
     return refreshing;
   }
   function incoming(event: MessageEvent) {

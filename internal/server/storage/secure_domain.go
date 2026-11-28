@@ -145,12 +145,7 @@ func (s *SecureStore) CreateConnectionBundle(v model.ConnectionBundle) (model.Co
 
 		v.AmneziaWGMaterial = &material
 	}
-	for i := range v.Configs {
-		if cryptoErr := s.encryptConfig(&v.Configs[i]); cryptoErr != nil {
-			return model.ConnectionBundle{}, cryptoErr
-		}
 
-	}
 	created, err := s.inner.CreateConnectionBundle(v)
 	if created.MasqueMaterial != nil {
 		for _, field := range []*string{&created.MasqueMaterial.Password, &created.MasqueMaterial.CertificatePEM, &created.MasqueMaterial.PrivateKeyPEM} {
@@ -174,12 +169,7 @@ func (s *SecureStore) CreateConnectionBundle(v model.ConnectionBundle) (model.Co
 		}
 
 	}
-	for i := range created.Configs {
-		if cryptoErr := s.decryptConfig(&created.Configs[i]); cryptoErr != nil {
-			return model.ConnectionBundle{}, cryptoErr
-		}
 
-	}
 	return created, err
 }
 func (s *SecureStore) GetConnection(id util.UUID) (model.Connection, error) {
@@ -226,21 +216,14 @@ func (s *SecureStore) GetHysteria2NodeConfig(nodeID util.UUID) (model.Hysteria2N
 	return v, err
 }
 
-func (s *SecureStore) UpdateHysteria2NodeConfig(v model.Hysteria2NodeConfig, expected int64, configs []model.IssuedConfig, network *provisioning.NetworkSettings) error {
+func (s *SecureStore) UpdateHysteria2NodeConfig(v model.Hysteria2NodeConfig, expected int64, network *provisioning.NetworkSettings) error {
 	if cryptoErr := s.encrypt(&v.SettingsJSON); cryptoErr != nil {
 		return cryptoErr
 	}
 	if cryptoErr := s.encrypt(&v.ObfsPassword); cryptoErr != nil {
 		return cryptoErr
 	}
-	encrypted := make([]model.IssuedConfig, len(configs))
-	for i, c := range configs {
-		encrypted[i] = c
-		if cryptoErr := s.encryptConfig(&encrypted[i]); cryptoErr != nil {
-			return cryptoErr
-		}
-	}
-	return s.inner.UpdateHysteria2NodeConfig(v, expected, encrypted, network)
+	return s.inner.UpdateHysteria2NodeConfig(v, expected, network)
 }
 func (s *SecureStore) SetHysteria2ConfigResult(id util.UUID, version int64, errorID util.UUID) error {
 	return s.inner.SetHysteria2ConfigResult(id, version, errorID)
@@ -269,37 +252,6 @@ func (s *SecureStore) ListHysteriaSyncConnections(ctx context.Context, nodeID ut
 
 func (s *SecureStore) ListMasqueSyncConnections(ctx context.Context, nodeID util.UUID, query agentprotocol.Query) ([]agentprotocol.StoredConnection[masqueprotocol.Credential], error) {
 	return s.inner.ListMasqueSyncConnections(ctx, nodeID, query)
-}
-
-func (s *SecureStore) CreateIssuedConfig(v model.IssuedConfig) (model.IssuedConfig, error) {
-	if cryptoErr := s.encryptConfig(&v); cryptoErr != nil {
-		return model.IssuedConfig{}, cryptoErr
-	}
-
-	v, err := s.inner.CreateIssuedConfig(v)
-	if cryptoErr := s.decryptConfig(&v); cryptoErr != nil {
-		return model.IssuedConfig{}, cryptoErr
-	}
-
-	return v, err
-}
-func (s *SecureStore) ListIssuedConfigs() ([]model.IssuedConfig, error) {
-	items, err := s.inner.ListIssuedConfigs()
-	if err != nil {
-		return nil, err
-	}
-	for i := range items {
-		if cryptoErr := s.decryptConfig(&items[i]); cryptoErr != nil {
-			return nil, cryptoErr
-		}
-	}
-	return items, nil
-}
-func (s *SecureStore) CreateConfigProfile(v model.ConfigProfile) (model.ConfigProfile, error) {
-	return s.inner.CreateConfigProfile(v)
-}
-func (s *SecureStore) ListConfigProfiles() []model.ConfigProfile {
-	return s.inner.ListConfigProfiles()
 }
 
 func (s *SecureStore) CreateNativeAmneziaWGNode(node model.Node, config model.AmneziaWGNodeConfig) (model.Node, model.AmneziaWGNodeConfig, error) {
@@ -350,20 +302,14 @@ func (s *SecureStore) GetAmneziaWGNodeConfig(nodeID util.UUID) (model.AmneziaWGN
 	return v, err
 }
 
-func (s *SecureStore) UpdateAmneziaWGNodeConfig(v model.AmneziaWGNodeConfig, expected int64, configs []model.IssuedConfig, network *provisioning.NetworkSettings) error {
+func (s *SecureStore) UpdateAmneziaWGNodeConfig(v model.AmneziaWGNodeConfig, expected int64, expectedMaterialCount int, network *provisioning.NetworkSettings) error {
 	if cryptoErr := s.encrypt(&v.HeaderProtectionKey); cryptoErr != nil {
 		return cryptoErr
 	}
 	if cryptoErr := s.encrypt(&v.ServerPrivateKey); cryptoErr != nil {
 		return cryptoErr
 	}
-	items := append([]model.IssuedConfig(nil), configs...)
-	for i := range items {
-		if cryptoErr := s.encrypt(&items[i].Config); cryptoErr != nil {
-			return cryptoErr
-		}
-	}
-	return s.inner.UpdateAmneziaWGNodeConfig(v, expected, items, network)
+	return s.inner.UpdateAmneziaWGNodeConfig(v, expected, expectedMaterialCount, network)
 }
 
 func (s *SecureStore) SetAmneziaWGConfigResult(nodeID util.UUID, version int64, errorID util.UUID) error {
@@ -479,14 +425,7 @@ func (s *SecureStore) ListInstanceStatusIntervals(instanceID util.UUID, fromMS i
 }
 
 func (s *SecureStore) Summary(userID util.UUID) (model.UserSummary, error) {
-	summary, err := s.inner.Summary(userID)
-	for i := range summary.Configs {
-		if cryptoErr := s.decryptConfig(&summary.Configs[i]); cryptoErr != nil {
-			return model.UserSummary{}, cryptoErr
-		}
-
-	}
-	return summary, err
+	return s.inner.Summary(userID)
 }
 
 func (s *SecureStore) DisableAgentInstallation(id util.UUID) error {

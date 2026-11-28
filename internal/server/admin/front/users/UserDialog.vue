@@ -30,19 +30,21 @@ const nameRule = { validator: (_rule: unknown, value: string, done: (error?: Err
 const rules = computed<FormRules>(() => ({
   displayName: [{ required: !props.summary, whitespace: true, message: t("Enter {field}", { field: t(message("Name", "user")) }), trigger: ['blur', 'change'] }],
   username: [{ required: !props.summary, whitespace: true, message: t("Enter {field}", { field: t("User login") }), trigger: ['blur', 'change'] }, nameRule],
-  name: [{ required: true, whitespace: true, message: t("Enter {field}", { field: t("Connection") }), trigger: ['blur', 'change'] }, nameRule],
+  name: !props.summary && !selected.value.length ? [] : [{ required: true, whitespace: true, message: t("Enter {field}", { field: t("Connection") }), trigger: ['blur', 'change'] }, nameRule],
   selected: [{ validator: (_rule:unknown,value:string[],done:(error?:Error)=>void)=>done(props.summary&&!value.length?new Error(t("Select at least one server")):limit.value!==-1&&value.length>limit.value?new Error(uiText("The total connection limit has been exceeded")):undefined), trigger:'change' }],
 }));
 const available = computed(() => props.nodes.filter(node => policy.value.nodes.has(node.id) && canCreateOnNode(node, props.summary?.connections || [], name.value) && !completed.value.includes(node.id)));
 watch([() => available.value.map(node => node.id), limit], ([ids], previous) => {
   const before = previous?.[0] || [];
-  const next = selected.value.filter(id => ids.includes(id)).concat(ids.filter(id => !before.includes(id)));
+  const next = selected.value.filter(id => ids.includes(id)).concat(props.summary ? ids.filter(id => !before.includes(id)) : []);
   selected.value = limit.value===-1?next:next.slice(0,limit.value);
 }, { immediate: true });
 watch(displayName, value => { if (!edited.value) username.value = slugify(value) });
 const controller = new AbortController();
 onMounted(async()=>{try{if(props.summary){assigned.value=await session.json(`/users/${encodeURIComponent(props.summary.user.id)}/connection-policy`,{signal:controller.signal})}else{policies.value=(await session.json<{items:typeof policies.value}>('/access-policies/choices',{signal:controller.signal})).items}policiesLoaded.value=true}catch(e){error.value=publicError(e,t)}finally{policiesLoading.value=false}});
 onUnmounted(() => controller.abort());
+
+const connectionGroupID = crypto.randomUUID();
 
 async function submit() {
   if (pending.value || !policiesLoaded.value) return;
@@ -53,7 +55,7 @@ async function submit() {
   pending.value = true; error.value = '';
   try {
     if (!props.summary) {
-      const result = await session.json<Enrollment>('/enrollments', { method: 'POST', signal: controller.signal, body: { display_name: displayName.value.trim(), username: username.value.trim(), connection_name: name.value.trim(), node_ids: ids, policy_ids: values.policyIDs.filter(id=>id!==noPolicy) } });
+      const result = await session.json<Enrollment>('/enrollments', { method: 'POST', signal: controller.signal, body: { display_name: displayName.value.trim(), username: username.value.trim(), connection_name: ids.length ? name.value.trim() : '', node_ids: ids, policy_ids: values.policyIDs.filter(id=>id!==noPolicy) } });
       if (!controller.signal.aborted) emit('created', result);
     } else {
       const failures: string[] = [];
@@ -61,7 +63,7 @@ async function submit() {
         const node = available.value.find(node => node.id === id);
         if (!node) continue;
         try {
-          await session.json('/connections/provision', { method: 'POST', signal: controller.signal, body: { user_id: props.summary.user.id, node_id: id, name: name.value.trim(), protocol: protocolForNode(node) } });
+          await session.json('/connections/provision', { method: 'POST', signal: controller.signal, body: { group_id: connectionGroupID, user_id: props.summary.user.id, node_id: id, name: name.value.trim(), protocol: protocolForNode(node) } });
           completed.value.push(id);
         } catch (reason) {
           if (controller.signal.aborted) return;
@@ -85,7 +87,7 @@ async function submit() {
           <ElFormItem :label="t(message('Name', 'user'))" prop="displayName" class="full-width"><ElInput v-model="displayName" name="display_name" autofocus autocomplete="off" /></ElFormItem>
           <ElFormItem :label="t('User login')" prop="username" class="full-width"><ElInput v-model="username" name="username" autocomplete="off" @input="edited = true" /></ElFormItem>
         </template>
-        <ElFormItem :label="uiText('Connection name')" prop="name" class="full-width"><ElInput v-model="name" name="connection_name" :readonly="completed.length > 0" :autofocus="Boolean(summary)" autocomplete="off" /></ElFormItem>
+        <ElFormItem :label="uiText('Connection name')" prop="name" class="full-width"><ElInput v-model="name" name="connection_name" :disabled="!summary && !selected.length" :readonly="completed.length > 0" :autofocus="Boolean(summary)" autocomplete="off" /></ElFormItem>
         <ElFormItem v-if="!summary" :label="uiText('Access policies')" class="full-width"><ElSelect :model-value="values.policyIDs" @update:model-value="choosePolicies" multiple filterable :disabled="policiesLoading" :loading="policiesLoading"><ElOption :value="noPolicy" :label="uiText('No policies')"/><ElOption v-for="p in policies" :key="p.id" :value="p.id" :label="p.name" /></ElSelect></ElFormItem>
         <ElFormItem :label="t('Servers')" prop="selected" class="full-width">
           <ElCheckboxGroup v-if="available.length" v-model="selected" class="node-option-list"><ElCheckbox v-for="node in available" :key="node.id" :value="node.id" :disabled="!selected.includes(node.id)&&limit!==-1&&selected.length>=limit">{{ node.name }} <small>{{ protocolLabel(protocolForNode(node)) }}</small></ElCheckbox></ElCheckboxGroup>

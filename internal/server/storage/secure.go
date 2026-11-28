@@ -5,7 +5,6 @@ import (
 	"time"
 
 	digest "laz/internal/common/digest"
-	accesstoken "laz/internal/common/security/token"
 	"laz/internal/common/util"
 	"laz/internal/server/common/encryption"
 	"laz/internal/server/common/model"
@@ -48,8 +47,6 @@ func (s *SecureStore) decrypt(value *string) error {
 	*value = string(raw)
 	return nil
 }
-func (s *SecureStore) encryptConfig(c *model.IssuedConfig) error { return s.encrypt(&c.Config) }
-func (s *SecureStore) decryptConfig(c *model.IssuedConfig) error { return s.decrypt(&c.Config) }
 
 func (s *SecureStore) CreateAuthIdentity(identity model.AuthIdentity) (model.AuthIdentity, error) {
 	return s.inner.CreateAuthIdentity(identity)
@@ -163,16 +160,6 @@ func (s *SecureStore) AssignPolicyTag(tag model.UserPolicyTag) (model.UserPolicy
 }
 func (s *SecureStore) ListUserPolicyTags(userID util.UUID) []model.UserPolicyTag {
 	return s.inner.ListUserPolicyTags(userID)
-}
-
-func (s *SecureStore) CreateShortLink(link model.ShortLink) (model.ShortLink, error) {
-	return s.inner.CreateShortLink(link)
-}
-func (s *SecureStore) GetShortLink(id accesstoken.Token) (model.ShortLink, error) {
-	return s.inner.GetShortLink(id)
-}
-func (s *SecureStore) GetShortLinkByTokenProfile(tokenID util.UUID, profile string) (model.ShortLink, error) {
-	return s.inner.GetShortLinkByTokenProfile(tokenID, profile)
 }
 
 func (s *SecureStore) CreateAuditLog(log model.AuditLog) (model.AuditLog, error) {

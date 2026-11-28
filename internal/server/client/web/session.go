@@ -275,12 +275,16 @@ func (a *App) sessionConfigs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	summary, err := a.store.Summary(ctx.User.ID)
+	summary, err := a.store.SummaryMetadata(ctx.User.ID)
 	if err != nil {
 		httpx.StoreError(w, err)
 		return
 	}
-	payload := Summary(summary)
+	payload, err := a.pageSummary(summary)
+	if err != nil {
+		httpx.StoreError(w, err)
+		return
+	}
 	policy := a.clientSelfService.EffectivePolicy(ctx.User.ID)
 	payload["policy"] = EffectivePolicyItem(policy)
 	payload["nodes"] = a.allowedNodeViews(policy)
@@ -389,68 +393,6 @@ func (a *App) sessionRecoveryCode(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"recovery_code": code, "recovery_method": "local_code", "sessions_revoked": true})
 }
 
-func (a *App) sessionHPLink(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-	ctx, ok := a.authenticateStrong(w, r, true)
-	if !ok {
-		return
-	}
-	var input struct {
-		Profile      string    `json:"profile"`
-		ConnectionID util.UUID `json:"connection_id"`
-	}
-	if !httpx.Decode(w, r, &input) {
-		return
-	}
-	if input.ConnectionID.IsZero() {
-		httpx.Error(w, http.StatusBadRequest, "connection_id is required")
-		return
-	}
-	connection, err := a.store.GetConnection(input.ConnectionID)
-	if err != nil || connection.UserID != ctx.User.ID || connection.DesiredStatus == model.ConnectionStatusDeleted {
-		httpx.Error(w, http.StatusForbidden, "connection is unavailable")
-		return
-	}
-	_, record, err := a.getOrCreateSubscriptionToken(input.ConnectionID, time.Time{})
-	if err != nil {
-		httpx.StoreError(w, err)
-		return
-	}
-	profile := strings.TrimSpace(input.Profile)
-	if profile == "" {
-		profile = "all"
-	}
-	link, err := a.getOrCreateShortLink(r, record, profile)
-	if err != nil {
-		if errors.Is(err, storageerrors.ErrNotFound) {
-			httpx.StoreError(w, err)
-			return
-		}
-		httpx.PrivateError(w, http.StatusBadGateway, "subscription link is unavailable", err)
-		return
-	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"id": link.ID, "url": link.EncryptedURL})
-}
-
-func (a *App) sessionQR(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-	ctx, ok := a.authenticateStrong(w, r, true)
-	if !ok {
-		return
-	}
-	var input qrReference
-	if !httpx.Decode(w, r, &input) {
-		return
-	}
-	a.writeReferencedQRCode(w, input, ctx.User.ID)
-}
-
 type httptestResponseWriter struct{}
 
 func (httptestResponseWriter) Header() http.Header       { return http.Header{} }
@@ -471,7 +413,7 @@ func writeClientSessionError(w http.ResponseWriter, err error) {
 func connectionResultViews(items []clientsvc.ConnectionResult) []map[string]any {
 	out := make([]map[string]any, 0, len(items))
 	for _, item := range items {
-		out = append(out, map[string]any{"node": NodeItem(item.Node), "connection": ConnectionItem(item.Connection), "status": item.Status, "config_count": item.ConfigCount})
+		out = append(out, map[string]any{"node": NodeItem(item.Node), "connection": ConnectionItem(item.Connection), "status": item.Status})
 	}
 	return out
 }

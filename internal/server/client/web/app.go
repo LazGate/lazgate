@@ -1,9 +1,7 @@
 package web
 
 import (
-	"errors"
 	"html"
-	"laz/internal/server/common/storageerrors"
 	"net/http"
 	"strings"
 	"time"
@@ -23,8 +21,6 @@ import (
 
 	httpx "laz/internal/server/common/web"
 	"laz/internal/server/common/web/ratelimit"
-
-	subscriptionssvc "laz/internal/server/subscriptions"
 )
 
 type SubscriptionTokenFunc func(connectionID util.UUID, expiresAt time.Time) (accesstoken.Token, model.ConnectionSubscriptionToken, error)
@@ -35,7 +31,6 @@ type App struct {
 	store                        Store
 	clientSelfService            *clientselfservice.Service
 	events                       *eventsvc.Bus
-	subscriptions                *subscriptionssvc.Service
 	getOrCreateSubscriptionToken SubscriptionTokenFunc
 	absoluteURL                  AbsoluteURLFunc
 	connectAssets                http.Handler
@@ -49,7 +44,6 @@ type Config struct {
 	Store                        Store
 	ClientSelfService            *clientselfservice.Service
 	Events                       *eventsvc.Bus
-	Subscriptions                *subscriptionssvc.Service
 	GetOrCreateSubscriptionToken SubscriptionTokenFunc
 	AbsoluteURL                  AbsoluteURLFunc
 	ConnectAssets                http.Handler
@@ -65,7 +59,6 @@ func New(config Config) *App {
 		store:                        config.Store,
 		clientSelfService:            config.ClientSelfService,
 		events:                       config.Events,
-		subscriptions:                config.Subscriptions,
 		getOrCreateSubscriptionToken: config.GetOrCreateSubscriptionToken,
 		absoluteURL:                  config.AbsoluteURL,
 		connectAssets:                config.ConnectAssets,
@@ -169,12 +162,16 @@ func (a *App) configs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	csrfToken := a.issueLiteCookie(w, r, parsedToken)
-	summary, err := a.store.Summary(token.UserID)
+	summary, err := a.store.SummaryMetadata(token.UserID)
 	if err != nil {
 		httpx.StoreError(w, err)
 		return
 	}
-	payload := Summary(summary)
+	payload, err := a.pageSummary(summary)
+	if err != nil {
+		httpx.StoreError(w, err)
+		return
+	}
 	policy := a.clientSelfService.EffectivePolicy(token.UserID)
 	payload["policy"] = EffectivePolicyItem(policy)
 	payload["nodes"] = a.allowedNodeViews(policy)
@@ -195,84 +192,6 @@ func (a *App) allowedNodeViews(policy model.EffectiveConnectionPolicy) []Node {
 		}
 	}
 	return items
-}
-
-func (a *App) hpLink(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-	var input struct {
-		Token        string    `json:"token"`
-		Profile      string    `json:"profile"`
-		ConnectionID util.UUID `json:"connection_id"`
-	}
-	if !httpx.DecodeStrict(w, r, &input) {
-		return
-	}
-	if input.ConnectionID.IsZero() {
-		httpx.Error(w, http.StatusBadRequest, "connection_id is required")
-		return
-	}
-	token, ok := a.authenticatePortalToken(w, input.Token)
-	if !ok {
-		return
-	}
-	if tokenHash, ok := a.authenticateLite(w, r); !ok {
-		return
-	} else if tokenHash != token.TokenHash {
-		httpx.Error(w, http.StatusForbidden, "lite cookie token mismatch")
-		return
-	}
-	profile := strings.TrimSpace(input.Profile)
-	if profile == "" {
-		profile = "all"
-	}
-	connection, err := a.store.GetConnection(input.ConnectionID)
-	if err != nil || connection.UserID != token.UserID || connection.DesiredStatus == model.ConnectionStatusDeleted {
-		httpx.Error(w, http.StatusForbidden, "connection is unavailable")
-		return
-	}
-	_, linkToken, err := a.getOrCreateSubscriptionToken(connection.ID, time.Time{})
-	if err != nil {
-		httpx.StoreError(w, err)
-		return
-	}
-	link, err := a.getOrCreateShortLink(r, linkToken, profile)
-	if err != nil {
-		if errors.Is(err, storageerrors.ErrNotFound) {
-			httpx.StoreError(w, err)
-			return
-		}
-		httpx.PrivateError(w, http.StatusBadGateway, "subscription link is unavailable", err)
-		return
-	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"id": link.ID, "url": link.EncryptedURL})
-}
-
-func (a *App) qr(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-	var input struct {
-		Token string `json:"token"`
-		qrReference
-	}
-	if !httpx.Decode(w, r, &input) {
-		return
-	}
-	token, ok := a.authenticatePortalToken(w, input.Token)
-	if !ok {
-		return
-	}
-	if tokenHash, ok := a.authenticateLite(w, r); !ok {
-		return
-	} else if tokenHash != token.TokenHash {
-		httpx.Error(w, http.StatusForbidden, "lite cookie token mismatch")
-		return
-	}
-	a.writeReferencedQRCode(w, input.qrReference, token.UserID)
 }
 
 func (a *App) pinEnabled(userID util.UUID) bool {

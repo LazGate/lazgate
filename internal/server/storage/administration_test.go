@@ -108,8 +108,10 @@ func TestAccessPolicyAssignmentsAtomic(t *testing.T) {
 		t.Fatalf("lost assignments: %+v", tags)
 	}
 	stored := st.ListPolicyTags()
-	if len(stored) != 1 || stored[0].Name != "Original" {
-		t.Fatalf("partial update: %+v", stored)
+	for _, item := range stored {
+		if item.ID == policy.ID && item.Name != "Original" {
+			t.Fatalf("partial update: %+v", item)
+		}
 	}
 	policy.Name = "Updated"
 	policy.ConnectionLimit = -1

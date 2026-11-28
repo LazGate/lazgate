@@ -7,7 +7,6 @@ import (
 
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
-	"laz/internal/server/subscriptions"
 )
 
 type Store interface {
@@ -20,7 +19,7 @@ type Adapter struct {
 }
 
 func (a Adapter) Prepare(node model.Node, connection model.Connection) (model.ConnectionBundle, error) {
-	config, err := a.Store.GetHysteria2NodeConfig(connection.NodeID)
+	_, err := a.Store.GetHysteria2NodeConfig(connection.NodeID)
 	if err != nil {
 		return model.ConnectionBundle{}, err
 	}
@@ -32,7 +31,5 @@ func (a Adapter) Prepare(node model.Node, connection model.Connection) (model.Co
 	if err != nil {
 		return model.ConnectionBundle{}, fmt.Errorf("hash Hysteria password: %w", err)
 	}
-	title := subscriptions.ConfigName(node, connection.Name)
-	issued := subscriptions.NewIssuedConfig(config, connection.ID, password, title)
-	return model.ConnectionBundle{Connection: connection, Hysteria2Material: &model.Hysteria2ConnectionMaterial{Password: password, PasswordHash: string(passwordHash)}, Configs: []model.IssuedConfig{issued}}, nil
+	return model.ConnectionBundle{Connection: connection, Hysteria2Material: &model.Hysteria2ConnectionMaterial{Password: password, PasswordHash: string(passwordHash)}}, nil
 }

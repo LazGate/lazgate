@@ -50,7 +50,7 @@ func testMasqueradeFileSets(t *testing.T, raw *SQLStore) {
 	expected := c.ConfigVersionMS
 	c.ConfigVersionMS++
 	c.MasqueradeFileSetID = testHash("new")
-	if err = st.UpdateHysteria2NodeConfig(c, expected, nil, nil); err != nil {
+	if err = st.UpdateHysteria2NodeConfig(c, expected, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = raw.exec(`update hysteria_masquerade_filesets set created_at_ms=0`); err != nil {

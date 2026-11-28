@@ -63,3 +63,17 @@ func completeNodeConfig() model.AmneziaWGNodeConfig {
 		H1: "100", H2: "200", H3: "300", H4: "400", I1: "<r 11>", I2: "<r 22>", I3: "<r 33>", I4: "<r 44>", I5: "<r 55>",
 	}
 }
+
+func TestNativeAWGTrimsValidatedMaterial(t *testing.T) {
+	c := completeNodeConfig()
+	c.ServerPublicKey = "  server-public  "
+	out, err := RenderClientConf(c, model.AmneziaWGConnectionMaterial{ClientPrivateKey: "  private  ", PresharedKey: "  psk  ", AssignedIPv4: "10.8.1.2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"PrivateKey = private\n", "PublicKey = server-public\n", "PresharedKey = psk\n"} {
+		if !strings.Contains(out, line) {
+			t.Fatal("validated whitespace not normalized")
+		}
+	}
+}

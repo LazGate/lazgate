@@ -7,6 +7,7 @@ import (
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
 	"laz/internal/server/common/storageerrors"
+	"laz/internal/server/subscriptions"
 	"net/netip"
 	"strings"
 	"testing"
@@ -78,14 +79,14 @@ func fixture(t *testing.T) (*store.SecureStore, model.AmneziaWGNodeConfig, model
 	if err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := st.CreateConnectionBundle(model.ConnectionBundle{ExpectedNodeConfigVersionMS: config.ConfigVersionMS, Connection: model.Connection{UserID: user.ID, NodeID: node.ID, Name: "Phone", Protocol: model.ProtocolAmneziaWG}, AmneziaWGMaterial: &model.AmneziaWGConnectionMaterial{ClientPrivateKey: "client-private", ClientPublicKey: "client-public", PresharedKey: "psk", AssignedIPv4: "10.8.1.2"}, Configs: []model.IssuedConfig{{Kind: model.ConfigAmneziaConf, Name: "Phone", Config: "old", Slug: "awg-conf"}}})
+	bundle, err := st.CreateConnectionBundle(model.ConnectionBundle{ExpectedNodeConfigVersionMS: config.ConfigVersionMS, Connection: model.Connection{UserID: user.ID, NodeID: node.ID, Name: "Phone", Protocol: model.ProtocolAmneziaWG}, AmneziaWGMaterial: &model.AmneziaWGConnectionMaterial{ClientPrivateKey: "client-private", ClientPublicKey: "client-public", PresharedKey: "psk", AssignedIPv4: "10.8.1.2"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return st, config, bundle.Connection
 }
 
-func TestPublishReissuesProfilesAndTracksAppliedRevision(t *testing.T) {
+func TestPublishUpdatesDynamicExportsAndTracksAppliedRevision(t *testing.T) {
 	st, c, connection := fixture(t)
 	version := c.ConfigVersionMS
 	c.H1 = "100-200"
@@ -113,23 +114,14 @@ func TestPublishReissuesProfilesAndTracksAppliedRevision(t *testing.T) {
 	if loaded.H1 != c.H1 || loaded.HeaderProtectionKey != c.HeaderProtectionKey || loaded.ListenPort != 51900 {
 		t.Fatal("configuration changed in storage")
 	}
-	var found bool
-	configs, err := st.ListIssuedConfigs()
+	exported, err := subscriptions.NewExporter(st).Build(connection.UserID, connection.ID, "amnezia-conf", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, issued := range configs {
-		if issued.ConnectionID == connection.ID {
-			found = true
-			for _, value := range []string{"I1 = <r 2><b 0x0100>", "H1 = 100-200", "DNS = 9.9.9.9", "Endpoint = vpn.example.com:51900", "PersistentKeepalive = 0", "RekeyTimeout = 3-7"} {
-				if !strings.Contains(issued.Config, value) {
-					t.Fatalf("missing %s", value)
-				}
-			}
+	for _, value := range []string{"I1 = <r 2><b 0x0100>", "H1 = 100-200", "DNS = 9.9.9.9", "Endpoint = vpn.example.com:51900", "PersistentKeepalive = 0", "RekeyTimeout = 3-7"} {
+		if !strings.Contains(exported.Body, value) {
+			t.Fatalf("missing %s", value)
 		}
-	}
-	if !found {
-		t.Fatal("missing issued configuration")
 	}
 	if err := st.SetAmneziaWGConfigResult(c.NodeID, version, util.UUID{}); err != nil {
 		t.Fatal(err)

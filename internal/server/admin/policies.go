@@ -10,10 +10,11 @@ import (
 )
 
 type PolicyInput struct {
-	Name  string
-	Nodes []util.UUID
-	Limit int
-	Users []util.UUID
+	AllNodes bool
+	Name     string
+	Nodes    []util.UUID
+	Limit    int
+	Users    []util.UUID
 }
 
 func SavePolicy(st PolicyStore, id util.UUID, input PolicyInput) (model.PolicyTag, error) {
@@ -26,6 +27,9 @@ func SavePolicy(st PolicyStore, id util.UUID, input PolicyInput) (model.PolicyTa
 	}
 	if len(input.Users) > 10000 || len(input.Nodes) > 1000 {
 		return model.PolicyTag{}, apperrors.Failure{Kind: apperrors.Invalid, Message: "Слишком много пользователей или серверов"}
+	}
+	if input.AllNodes {
+		input.Nodes = nil
 	}
 	input.Users = UniqueIDs(input.Users)
 	input.Nodes = UniqueIDs(input.Nodes)
@@ -44,7 +48,7 @@ func SavePolicy(st PolicyStore, id util.UUID, input PolicyInput) (model.PolicyTa
 			return model.PolicyTag{}, apperrors.Failure{Kind: apperrors.Invalid, Message: "Выбранный пользователь удалён или не найден"}
 		}
 	}
-	return st.SaveAccessPolicy(model.PolicyTag{ID: id, Name: input.Name, AllowedNodeIDs: input.Nodes, ConnectionLimit: input.Limit}, input.Users)
+	return st.SaveAccessPolicy(model.PolicyTag{AllNodes: input.AllNodes, ID: id, Name: input.Name, AllowedNodeIDs: input.Nodes, ConnectionLimit: input.Limit}, input.Users)
 }
 func UniqueIDs(ids []util.UUID) []util.UUID {
 	out := []util.UUID{}

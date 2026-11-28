@@ -14,7 +14,7 @@ type ValidationError = apperrors.ValidationError
 
 type ConnectionCreator interface {
 	SelectEnrollmentNodes(nodeIDs []util.UUID) ([]model.Node, error)
-	CreateEnrollmentConnection(ctx context.Context, node model.Node, user model.User, name string) (connections.ConnectionResult, error)
+	CreateEnrollmentConnection(ctx context.Context, node model.Node, user model.User, name string, groupID util.UUID) (connections.ConnectionResult, error)
 }
 
 type UserStore interface {
@@ -62,7 +62,10 @@ func (input EnrollmentInput) Validate() error {
 	if err := model.ValidateName("username", input.Username); err != nil {
 		return err
 	}
-	return model.ValidateName("connection_name", input.ConnectionName)
+	if len(input.NodeIDs) > 0 {
+		return model.ValidateName("connection_name", input.ConnectionName)
+	}
+	return nil
 }
 
 type EnrollmentResult struct {
@@ -76,11 +79,10 @@ type EnrollmentResult struct {
 }
 
 type EnrollmentNodeResult struct {
-	Node        model.Node
-	Status      string
-	Connection  model.Connection
-	ConfigCount int
-	Err         error
+	Node       model.Node
+	Status     string
+	Connection model.Connection
+	Err        error
 }
 
 func (s *Users) Enroll(ctx context.Context, input EnrollmentInput) (EnrollmentResult, error) {
@@ -129,14 +131,15 @@ func (s *Users) Enroll(ctx context.Context, input EnrollmentInput) (EnrollmentRe
 		return EnrollmentResult{}, err
 	}
 	result := EnrollmentResult{User: user, NodeCount: len(nodes)}
+	groupID := util.New()
 	for _, node := range nodes {
 		item := EnrollmentNodeResult{Node: node}
-		created, createErr := s.connectionCreator.CreateEnrollmentConnection(ctx, node, user, strings.TrimSpace(input.ConnectionName))
+		created, createErr := s.connectionCreator.CreateEnrollmentConnection(ctx, node, user, strings.TrimSpace(input.ConnectionName), groupID)
 		if createErr != nil {
 			item.Status, item.Err = "error", createErr
 		} else {
 			result.Successes++
-			item.Status, item.Connection, item.ConfigCount = "created", created.Connection, len(created.Configs)
+			item.Status, item.Connection = "created", created.Connection
 		}
 		result.Results = append(result.Results, item)
 	}

@@ -1,9 +1,7 @@
 package store
 
 import (
-	"database/sql"
 	"encoding/base64"
-	"errors"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/common/model"
@@ -49,14 +47,13 @@ func (s *SecureStore) ListMasqueConfigSources(id util.UUID) ([]model.MasqueConfi
 	return items, nil
 }
 
-func (s *SecureStore) UpdateMasqueNodeConfig(c model.MasqueNodeConfig, expected int64, materials []model.MasqueConnectionMaterial, configs []model.IssuedConfig, network *provisioning.NetworkSettings) error {
+func (s *SecureStore) UpdateMasqueNodeConfig(c model.MasqueNodeConfig, expected int64, materials []model.MasqueConnectionMaterial, network *provisioning.NetworkSettings) error {
 	for _, p := range []*string{&c.SettingsJSON, &c.ClientCAKeyPEM} {
 		if err := s.encrypt(p); err != nil {
 			return err
 		}
 	}
 	materials = append([]model.MasqueConnectionMaterial(nil), materials...)
-	configs = append([]model.IssuedConfig(nil), configs...)
 	for n := range materials {
 		m := &materials[n]
 		for _, p := range []*string{&m.Password, &m.CertificatePEM, &m.PrivateKeyPEM} {
@@ -65,15 +62,11 @@ func (s *SecureStore) UpdateMasqueNodeConfig(c model.MasqueNodeConfig, expected 
 			}
 		}
 	}
-	for n := range configs {
-		if err := s.encrypt(&configs[n].Config); err != nil {
-			return err
-		}
-	}
-	return s.inner.UpdateMasqueNodeConfig(c, expected, materials, configs, network)
+
+	return s.inner.UpdateMasqueNodeConfig(c, expected, materials, network)
 }
 
-func (s *SQLStore) UpdateMasqueNodeConfig(c model.MasqueNodeConfig, expected int64, materials []model.MasqueConnectionMaterial, configs []model.IssuedConfig, network *provisioning.NetworkSettings) error {
+func (s *SQLStore) UpdateMasqueNodeConfig(c model.MasqueNodeConfig, expected int64, materials []model.MasqueConnectionMaterial, network *provisioning.NetworkSettings) error {
 	c.UpdatedAt = now()
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -130,24 +123,6 @@ func (s *SQLStore) UpdateMasqueNodeConfig(c model.MasqueNodeConfig, expected int
 			if _, err = tx.Exec(s.rebind(`update connections set desired_version_ms=case when desired_version_ms>=? then desired_version_ms+1 else ? end,updated_at=? where id=?`), s.sqlArgs(c.ConfigVersionMS, c.ConfigVersionMS, ts(c.UpdatedAt), m.ConnectionID)...); err != nil {
 				return err
 			}
-		}
-		if _, err = tx.Exec(s.rebind(`update issued_configs set status=?,updated_at=? where connection_id=?`), s.sqlArgs(model.StatusDeleted, ts(c.UpdatedAt), m.ConnectionID)...); err != nil {
-			return err
-		}
-	}
-	for _, v := range configs {
-		if !ids[v.ConnectionID] {
-			return storageerrors.ErrConflict
-		}
-		var id util.UUID
-		err = tx.QueryRow(s.rebind(`select id from issued_configs where connection_id=? and kind=? and slug=?`), s.sqlArgs(v.ConnectionID, v.Kind, v.Slug)...).Scan(&id)
-		if errors.Is(err, sql.ErrNoRows) {
-			_, err = tx.Exec(s.rebind(`insert into issued_configs(id,connection_id,kind,slug,name,client,content_type,config_encrypted,status,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?)`), s.sqlArgs(util.New(), v.ConnectionID, v.Kind, v.Slug, v.Name, v.Client, v.ContentType, v.Config, model.StatusActive, ts(c.UpdatedAt), ts(c.UpdatedAt))...)
-		} else if err == nil {
-			_, err = tx.Exec(s.rebind(`update issued_configs set name=?,client=?,content_type=?,config_encrypted=?,status=?,updated_at=? where id=?`), s.sqlArgs(v.Name, v.Client, v.ContentType, v.Config, model.StatusActive, ts(c.UpdatedAt), id)...)
-		}
-		if err != nil {
-			return err
 		}
 	}
 	if err = s.saveNodeNetworkSettingsTx(tx, c.NodeID, network); err != nil {

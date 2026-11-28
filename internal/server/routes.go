@@ -22,6 +22,6 @@ func (s *Server) Routes() http.Handler {
 	publicapp.New(publicConfig).Mount(router)
 	s.AdminApp().Mount(router)
 	s.ClientApp().Mount(router)
-	subscriptionweb.New(subscriptionweb.Config{Store: s.store, Subscriptions: s.subscriptions, RateLimits: s.rateLimits}).Mount(router)
+	subscriptionweb.New(subscriptionweb.Config{AbsoluteURL: publicapp.AbsoluteURL(s.publicBaseURL), Store: s.store, RateLimits: s.rateLimits}).Mount(router)
 	return router
 }

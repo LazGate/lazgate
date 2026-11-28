@@ -12,7 +12,7 @@ async function mount(language: 'en' | 'ru', owner = true) {
   const item: Problem = { id: 'problem', kind: 'background', subject: 'telemetry_cleanup', detail: 'disk full', state: 'active', first_ms: 1, last_ms: 2, count: 3, closed_ms: 0, closed_by: '', resolution: '' };
   const session = createAdminSession('/admin');
   session.principal.value = { identity_id: 'admin', name: 'Admin', role: owner ? 'owner' : 'viewer', permissions: [] };
-  const json = vi.spyOn(session, 'json').mockImplementation(async (path, options) => {
+  const json = vi.spyOn(session, 'json').mockImplementation(async (_path, options) => {
     if (options?.method === 'POST') return {} as never;
     return { items: [item], has_more: false } as never;
   });

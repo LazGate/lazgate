@@ -49,6 +49,7 @@ func (s *Service) SetTransport(v transportstore.Store) {
 }
 
 type ConnectionInput struct {
+	GroupID  util.UUID
 	UserID   util.UUID
 	Node     model.Node
 	Protocol model.Protocol
@@ -57,15 +58,14 @@ type ConnectionInput struct {
 
 type ConnectionResult struct {
 	Connection model.Connection
-	Configs    []model.IssuedConfig
 }
 
-func (s *Service) CreateEnrollmentConnection(ctx context.Context, node model.Node, user model.User, name string) (ConnectionResult, error) {
+func (s *Service) CreateEnrollmentConnection(ctx context.Context, node model.Node, user model.User, name string, groupID util.UUID) (ConnectionResult, error) {
 	protocol := EnrollmentProtocolForNode(node)
 	if protocol == "" {
 		return ConnectionResult{}, fmt.Errorf("unsupported node type %s", node.Type)
 	}
-	return s.CreateConnection(ctx, ConnectionInput{UserID: user.ID, Node: node, Protocol: protocol, Name: name})
+	return s.CreateConnection(ctx, ConnectionInput{GroupID: groupID, UserID: user.ID, Node: node, Protocol: protocol, Name: name})
 }
 
 func (s *Service) CreateConnection(ctx context.Context, input ConnectionInput) (ConnectionResult, error) {
@@ -121,6 +121,7 @@ func (s *Service) createConnection(ctx context.Context, input ConnectionInput, i
 	if err != nil {
 		return ConnectionResult{}, err
 	}
+	bundle.GroupID = input.GroupID
 	bundle, err = s.store.CreateConnectionBundle(bundle)
 	if err != nil {
 		return ConnectionResult{}, err
@@ -128,7 +129,7 @@ func (s *Service) createConnection(ctx context.Context, input ConnectionInput, i
 	if err = s.enqueueAuthRefresh(ctx, bundle.Connection); err != nil {
 		return ConnectionResult{}, err
 	}
-	return ConnectionResult{Connection: bundle.Connection, Configs: bundle.Configs}, nil
+	return ConnectionResult{Connection: bundle.Connection}, nil
 }
 
 func (s *Service) SetConnectionStatus(ctx context.Context, connection model.Connection, node model.Node, desired model.ConnectionStatus, _ string) (model.Connection, error) {

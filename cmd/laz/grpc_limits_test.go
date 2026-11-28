@@ -101,19 +101,16 @@ func testGRPCTelemetry[R any](t *testing.T, agentType string, nodeType model.Nod
 	if err != nil {
 		t.Fatal(err)
 	}
-	bundle := model.ConnectionBundle{Connection: model.Connection{UserID: u.ID, NodeID: node.ID, Name: "test", Protocol: model.ProtocolHysteria2}, Hysteria2Material: &model.Hysteria2ConnectionMaterial{Password: "test-password", PasswordHash: "test-hash"}, Configs: []model.IssuedConfig{{Kind: model.ConfigHy2URI, Name: "test", Config: "hy2://test"}}}
+	bundle := model.ConnectionBundle{Connection: model.Connection{UserID: u.ID, NodeID: node.ID, Name: "test", Protocol: model.ProtocolHysteria2}, Hysteria2Material: &model.Hysteria2ConnectionMaterial{Password: "test-password", PasswordHash: "test-hash"}}
 	if agentType == "amneziawg" {
 		bundle.Connection.Protocol = model.ProtocolAmneziaWG
 		bundle.Hysteria2Material = nil
 		bundle.AmneziaWGMaterial = &model.AmneziaWGConnectionMaterial{ClientPublicKey: "public", ClientPrivateKey: "private", PresharedKey: "psk", AssignedIPv4: "10.8.1.2"}
-		bundle.Configs[0].Kind = model.ConfigAmneziaConf
 	}
 	if agentType == "masque" {
 		bundle.Connection.Protocol = model.ProtocolMasque
 		bundle.Hysteria2Material = nil
 		bundle.MasqueMaterial = &model.MasqueConnectionMaterial{Password: "test-password", PasswordHash: "test-hash"}
-		bundle.Configs[0].Kind = "masque"
-		bundle.Configs[0].Config = "test-masque-config"
 	}
 	bundle, err = st.CreateConnectionBundle(bundle)
 	if err != nil {

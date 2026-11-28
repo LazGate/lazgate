@@ -9,8 +9,8 @@ import (
 	"go4.org/netipx"
 
 	"laz/internal/common/util"
-	"laz/internal/server/agent/provisioning"
 	nativeawg "laz/internal/server/agent/amnezia/config"
+	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/common/model"
 	profiles "laz/internal/server/subscriptions"
 )
@@ -18,7 +18,7 @@ import (
 type Store interface {
 	GetAmneziaWGNodeConfig(util.UUID) (model.AmneziaWGNodeConfig, error)
 	ListAmneziaWGConnectionMaterials(util.UUID) ([]model.AmneziaWGConnectionMaterial, error)
-	UpdateAmneziaWGNodeConfig(model.AmneziaWGNodeConfig, int64, []model.IssuedConfig, *provisioning.NetworkSettings) error
+	UpdateAmneziaWGNodeConfig(model.AmneziaWGNodeConfig, int64, int, *provisioning.NetworkSettings) error
 }
 
 type ValidationError struct{ Message string }
@@ -60,7 +60,7 @@ func Candidate(st Store, config model.AmneziaWGNodeConfig, expected int64) (mode
 	if err != nil {
 		return config, err
 	}
-	if _, err := issuedConfigs(st, config); err != nil {
+	if _, err := validatedMaterialCount(st, config); err != nil {
 		return config, err
 	}
 	config.ConfigVersionMS = max(time.Now().UnixMilli(), expected+1)
@@ -69,24 +69,24 @@ func Candidate(st Store, config model.AmneziaWGNodeConfig, expected int64) (mode
 	return config, nil
 }
 
-func issuedConfigs(st Store, config model.AmneziaWGNodeConfig) ([]model.IssuedConfig, error) {
+func validatedMaterialCount(st Store, config model.AmneziaWGNodeConfig) (int, error) {
 	materials, err := st.ListAmneziaWGConnectionMaterials(config.NodeID)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	issued, err := profiles.Amnezia(config, materials)
+	err = profiles.ValidateAmneziaAddresses(config, materials)
 	if err != nil {
-		return nil, ValidationError{err.Error()}
+		return 0, ValidationError{err.Error()}
 	}
-	return issued, nil
+	return len(materials), nil
 }
 
 func Publish(st Store, config model.AmneziaWGNodeConfig, expected int64, network *provisioning.NetworkSettings) error {
-	issued, err := issuedConfigs(st, config)
+	count, err := validatedMaterialCount(st, config)
 	if err != nil {
 		return err
 	}
-	return st.UpdateAmneziaWGNodeConfig(config, expected, issued, network)
+	return st.UpdateAmneziaWGNodeConfig(config, expected, count, network)
 }
 
 func Routes(mode, ipv4, ipv6Mode, ipv6 string) (string, error) {

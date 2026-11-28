@@ -304,20 +304,17 @@ func populate(root string, perNode int) {
 			native := ""
 			if node.Type == model.NodeTypeNativeHy2 {
 				b.Connection.Protocol = model.ProtocolHysteria2
-				b.Configs = []model.IssuedConfig{{Kind: model.ConfigHy2URI, Name: "loadtest", Config: "hysteria2://test-only"}}
 				password := fmt.Sprintf("test-only-%s-%d", user.ID, j)
 				hash := sha256.Sum256([]byte(password))
 				b.Hysteria2Material = &model.Hysteria2ConnectionMaterial{Password: password, PasswordHash: hex.EncodeToString(hash[:])}
 			} else if node.Type == model.NodeTypeNativeMasque {
 				b.Connection.Protocol = model.ProtocolMasque
-				b.Configs = []model.IssuedConfig{{Kind: model.ConfigMasqueJSON, Name: "loadtest", Config: "{}"}}
 				password := fmt.Sprintf("test-only-%s-%d", user.ID, j)
 				hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
 				check(err)
 				b.MasqueMaterial = &model.MasqueConnectionMaterial{Password: password, PasswordHash: string(hash)}
 			} else {
 				b.Connection.Protocol = model.ProtocolAmneziaWG
-				b.Configs = []model.IssuedConfig{{Kind: model.ConfigAmneziaConf, Name: "loadtest", Config: "[Interface]\n# load simulation"}}
 				private, public, err := nativeawg.GenerateKeyPair()
 				check(err)
 				psk, _, err := nativeawg.GenerateKeyPair()
