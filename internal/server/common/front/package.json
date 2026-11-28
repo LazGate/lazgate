@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",
-    "@lucide/vue": "^1.69.0",
+    "@lucide/vue": "^1.80.0",
     "echarts": "^6.1.0",
     "element-plus": "^2.14.7",
     "ipaddr.js": "^2.5.0",
