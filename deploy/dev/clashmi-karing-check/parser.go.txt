@@ -1,0 +1,3 @@
+package main
+import("fmt";"os";"github.com/metacubex/mihomo/config";_ "github.com/metacubex/mihomo/hub/executor";rc "github.com/metacubex/mihomo/rules/common")
+func main(){rc.HookProxyGroup=func(s string)string{return s};for _,p:=range os.Args[1:]{b,e:=os.ReadFile(p);if e==nil{_,e=config.Parse(b)};if e!=nil{fmt.Fprintln(os.Stderr,p,e);os.Exit(1)};fmt.Println(p,"OK")}}

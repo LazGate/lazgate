@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { APIError } from '@shared/api';
 import { uiText } from '@shared/uiText';
 import { computed, inject, onMounted, onUnmounted, ref } from 'vue';
 import { ElAlert, ElButton, ElMessage, ElSkeleton } from 'element-plus';
@@ -6,46 +7,67 @@ import { CopyDocument, Download, Link } from '@element-plus/icons-vue';
 import { useI18n } from '@shared/i18n';
 import { ClientUIError, useClientError } from './localization';
 import { clientContext } from './context';
-import type { ClientConfig } from './model';
-const props = defineProps<{ config?: ClientConfig; profile?: string; connectionID: string }>();
+import type { ClientRepresentation, RepresentationExport } from './model';
+const props = defineProps<{ representation: ClientRepresentation; profile?: string; connectionID: string; groupID?: string; protocol?: string }>();
 const session = inject(clientContext)!; const { t } = useI18n();
 const { error, errorText } = useClientError(t);
-const url = ref(''), images = ref<string[]>([]), loading = ref(false);
-const copyFailed = ref(false);
+const result = ref<RepresentationExport>(), images = ref<string[]>([]), loading = ref(false), copyFailed = ref(false);
 const urls: string[] = []; const controller = new AbortController();
-const fileType = computed(() => props.config?.kind === 'apple_relay' ? { extension: 'mobileconfig', mime: 'application/x-apple-aspen-config' } : props.config?.kind === 'masque_json' ? { extension: 'json', mime: 'application/json' } : props.config?.kind === 'amnezia_conf' ? { extension: 'conf', mime: 'text/plain;charset=utf-8' } : undefined);
+const extension = computed(() => props.representation.kind === 'apple_relay' ? 'mobileconfig' : ['masque_json', 'singbox_json', 'xray_json'].includes(props.representation.kind) ? 'json' : props.representation.kind === 'mihomo_yaml' ? 'yaml' : props.representation.kind === 'hy2_uri' ? 'txt' : 'conf');
+const value = computed(() => result.value?.subscription_url || result.value?.body || '');
+function revokeImages() { urls.splice(0).forEach(url => URL.revokeObjectURL(url)); images.value = [] }
 async function load() {
-  loading.value = true; error.value = ''; copyFailed.value = false;
+  loading.value = true; error.value = ''; copyFailed.value = false; result.value = undefined; revokeImages();
   try {
-    if (props.config && ['apple_relay', 'masque_json'].includes(props.config.kind)) return;
-    const base = session.strong.value ? '/session' : '';
-    let reference: { kind: string; id: string };
-    if (props.config) { const importURL = props.config.import_url || ''; if (importURL && !importURL.startsWith('vpn://')) throw new ClientUIError("Invalid import URL"); url.value = importURL; reference = { kind: 'config', id: props.config.id } }
-    else { const data = await session.json<{ url: string; id: string }>(`${base}/hp-link`, { method: 'POST', body: { ...(!base ? { token: session.token } : {}), connection_id: props.connectionID, profile: props.profile }, signal: controller.signal }); if (!data.url?.startsWith('happ://')) throw new ClientUIError("Invalid subscription URL"); url.value = data.url; reference = { kind: 'hp_link', id: data.id } }
-    const response = await session.response(`${base}/qr`, { method: 'POST', body: { ...(!base ? { token: session.token } : {}), ...reference }, signal: controller.signal });
-    if (response.headers.get('Content-Type')?.includes('application/json')) { const data = await response.json(); if (!Array.isArray(data.items) || data.items.some((s: unknown) => typeof s !== 'string' || !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(s))) throw new ClientUIError("Invalid QR code"); images.value = data.items }
-    else { if (!response.headers.get('Content-Type')?.startsWith('image/png')) throw new ClientUIError("Invalid QR code"); const blob = await response.blob(); if (controller.signal.aborted) return; const objectURL = URL.createObjectURL(blob); urls.push(objectURL); images.value = [objectURL] }
-  } catch (reason) { if (!controller.signal.aborted) error.value = reason }
+    const path = `${session.strong.value ? '/session' : ''}/representation`;
+    const body = { ...(props.groupID ? { group_id: props.groupID, protocol: props.protocol } : { connection_id: props.connectionID }), representation: props.representation.id, ...(props.representation.routing ? { profile: props.profile } : {}) };
+    const data = await session.json<RepresentationExport>(path, { method: 'POST', body, signal: controller.signal });
+    if (controller.signal.aborted) return;
+    if (!data.body?.trim()) throw new ClientUIError('Configuration is empty');
+    const scheme = ({ 'amnezia-conf': 'vpn', 'happ-subscription': 'happ', 'hiddify-subscription': 'hiddify', 'hiddify-awg': 'hiddify', 'v2box-subscription': 'v2box', 'v2box-config': 'v2box', 'clash-mi-config': 'clashmi', 'karing-config': 'karing' } as Record<string, string>)[props.representation.id];
+    if (data.import_url && (!scheme || !data.import_url.startsWith(`${scheme}://`))) throw new ClientUIError('Invalid import URL');
+    result.value = data;
+    if (!props.representation.qr) return;
+    const response = await session.response(`${path}/qr`, { method: 'POST', body, signal: controller.signal });
+    if (response.headers.get('Content-Type')?.includes('application/json')) {
+      const data = await response.json();
+      if (controller.signal.aborted) return;
+      if (!Array.isArray(data.items) || data.items.some((s: unknown) => typeof s !== 'string' || !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(s))) throw new ClientUIError('Invalid QR code');
+      images.value = data.items;
+    } else {
+      if (!response.headers.get('Content-Type')?.startsWith('image/png')) throw new ClientUIError('Invalid QR code');
+      const blob = await response.blob(); if (controller.signal.aborted) return;
+      const url = URL.createObjectURL(blob); urls.push(url); images.value = [url];
+    }
+  } catch (reason) { if (!controller.signal.aborted) error.value = reason instanceof APIError && reason.status === 400 && reason.detail ? new ClientUIError(reason.detail) : reason }
   finally { loading.value = false }
 }
-async function copy() { copyFailed.value = false; try { await navigator.clipboard.writeText(url.value || props.config?.config || ''); ElMessage.info(t("Copied")) } catch { error.value = ''; copyFailed.value = true } }
+async function copy() { copyFailed.value = false; try { await navigator.clipboard.writeText(value.value); ElMessage.info(t('Copied')) } catch { copyFailed.value = true } }
 function download() {
-  if (!props.config || !fileType.value) return;
-  if (props.config.kind === 'apple_relay') {
-    const a = document.createElement('a');
-    a.href = `/client/v1${session.strong.value ? '/session' : ''}/configs/${encodeURIComponent(props.config.id)}/download`;
-    a.click();
-    return;
+  if (!result.value) return;
+  if (props.representation.kind === 'apple_relay') {
+    const query = props.representation.routing && props.profile ? `?${new URLSearchParams({ profile: props.profile })}` : '';
+    const a = document.createElement('a'); a.href = `/client/v1${session.strong.value ? '/session' : ''}/representations/${encodeURIComponent(props.connectionID)}/${encodeURIComponent(props.representation.id)}/download${query}`; a.click(); return;
   }
-  const objectURL = URL.createObjectURL(new Blob([props.config.config], { type: fileType.value.mime }));
-  const a = document.createElement('a'); a.href = objectURL;
-  a.download = `${props.config.name.replace(/[^a-zA-Z0-9_.-]+/g, '-') || 'vpn'}.${fileType.value.extension}`;
-  a.click(); setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
+  const url = URL.createObjectURL(new Blob([result.value.body], { type: result.value.content_type }));
+  const a = document.createElement('a'); a.href = url; a.download = `vpn.${extension.value}`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-onMounted(load); onUnmounted(() => { controller.abort(); urls.forEach(url => URL.revokeObjectURL(url)); url.value = ''; images.value = [] });
+onMounted(load); onUnmounted(() => { controller.abort(); revokeImages(); result.value = undefined });
 </script>
 <template>
   <ElAlert v-if="error || copyFailed" :title="copyFailed ? t('Could not copy. Select and copy the link manually.') : errorText" type="error" :closable="false" show-icon class="form-error" />
-  <ElSkeleton v-if="loading" :rows="3" animated />
-  <div v-else class="client-config-details"><div class="client-config-actions"><ElButton v-if="url" tag="a" :href="url" :icon="Link">{{ uiText("Open") }}</ElButton><ElButton :icon="CopyDocument" :disabled="!url && !config" @click="copy">{{ config?.import_url ? uiText("Copy vpn://") : uiText("Copy") }}</ElButton><ElButton v-if="fileType" :icon="Download" @click="download">{{ fileType.extension === 'conf' ? uiText("Download .conf") : `${uiText("Download")} .${fileType.extension}` }}</ElButton><ElButton v-if="error" @click="load">{{ uiText("Retry") }}</ElButton></div><div class="client-qr-series"><img v-for="(image, index) in images" :key="image" :src="image" class="client-qr" :alt="`QR ${index + 1}`" width="348" height="348"></div></div>
+  <ElSkeleton v-if="loading" :rows="3" />
+  <div v-else class="client-config-details">
+    <ElAlert v-if="groupID && result?.notice" :title="uiText(result.notice)" type="info" :closable="false" class="form-notice" />
+    <div class="client-config-actions">
+      <ElButton v-if="result?.import_url" tag="a" :href="result.import_url" :icon="Link">{{ uiText('Open') }}</ElButton>
+      <ElButton :icon="CopyDocument" :disabled="!result" @click="copy">{{ uiText('Copy') }}</ElButton>
+      <ElButton v-if="representation.download" :disabled="!result" :icon="Download" @click="download">{{ uiText('Download') }} .{{ extension }}</ElButton>
+      <ElButton v-if="error" @click="load">{{ uiText('Retry') }}</ElButton>
+    </div>
+    <pre v-if="copyFailed" class="manual-copy" tabindex="0">{{ value }}</pre>
+    <div class="client-qr-series"><img v-for="(image, index) in images" :key="image" :src="image" class="client-qr" :alt="`QR ${index + 1}`" width="348" height="348"></div>
+  </div>
 </template>
+<style scoped>.manual-copy { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }</style>

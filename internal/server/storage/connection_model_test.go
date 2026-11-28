@@ -20,8 +20,8 @@ func TestConnectionDataModelSchema(t *testing.T) {
 	expected := []string{
 		"users", "nodes", "node_instances", "agent_installations",
 		"connections", "hysteria2_node_configs", "hysteria2_connection_materials",
-		"amneziawg_node_configs", "amneziawg_connection_materials", "issued_configs",
-		"user_portal_tokens", "connection_subscription_tokens", "short_links",
+		"amneziawg_node_configs", "amneziawg_connection_materials", "connection_representation_data",
+		"user_portal_tokens", "connection_subscription_tokens", "connection_group_tokens",
 		"node_runtime", "node_online_connections", "usage_records", "connection_usage_totals",
 	}
 	for _, table := range expected {
@@ -62,7 +62,7 @@ func TestOutgoingIPv6ConfigRoundTrip(t *testing.T) {
 		t.Fatal(config, err)
 	}
 	config.ConfigVersionMS = 2
-	if err := st.UpdateAmneziaWGNodeConfig(config, 1, nil, nil); err != nil {
+	if err := st.UpdateAmneziaWGNodeConfig(config, 1, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	config, err = st.GetAmneziaWGNodeConfig(node.ID)
@@ -82,7 +82,6 @@ func TestConnectionLifecycleAndHysteriaProjection(t *testing.T) {
 	bundle, err := st.CreateConnectionBundle(model.ConnectionBundle{
 		Connection:        model.Connection{UserID: user.ID, NodeID: node.ID, Name: "Phone", Protocol: model.ProtocolHysteria2},
 		Hysteria2Material: &model.Hysteria2ConnectionMaterial{Password: "secret-password", PasswordHash: "secret-password-hash"},
-		Configs:           []model.IssuedConfig{{Kind: model.ConfigHy2URI, Name: "Phone", Config: "hysteria2://secret-password@hy.example:443"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -129,15 +128,6 @@ func TestConnectionLifecycleAndHysteriaProjection(t *testing.T) {
 	if _, err = st.FinalizeConnectionsForAuthSnapshot(node.ID, user.ID, deleted.DesiredVersionMS); err != nil {
 		t.Fatal(err)
 	}
-	issued, err := st.ListIssuedConfigs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, cfg := range issued {
-		if cfg.ConnectionID == connection.ID && cfg.Status != model.StatusDeleted {
-			t.Fatalf("deleted connection config remains active: %+v", cfg)
-		}
-	}
 }
 
 func TestAmneziaWGProjectionUsesConnectionIdentity(t *testing.T) {
@@ -152,7 +142,6 @@ func TestAmneziaWGProjectionUsesConnectionIdentity(t *testing.T) {
 		AmneziaWGMaterial: &model.AmneziaWGConnectionMaterial{
 			ClientPublicKey: "client-public", ClientPrivateKey: "client-private", PresharedKey: "psk", AssignedIPv4: "10.8.1.2",
 		},
-		Configs: []model.IssuedConfig{{Kind: model.ConfigAmneziaConf, Name: "TV", Config: "[Interface]\nPrivateKey = client-private"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -175,14 +164,12 @@ func TestConnectionBundleEnforcesProtocolMaterial(t *testing.T) {
 	h2 := mustCreateNode(t, st, model.NodeTypeNativeHy2, "bundle-h2")
 	if _, err := st.CreateConnectionBundle(model.ConnectionBundle{
 		Connection: model.Connection{UserID: user.ID, NodeID: h2.ID, Name: "Broken", Protocol: model.ProtocolHysteria2},
-		Configs:    []model.IssuedConfig{{Kind: model.ConfigHy2URI, Name: "Broken", Config: "hy2://broken"}},
 	}); err == nil {
 		t.Fatal("native Hysteria2 bundle without material must be rejected")
 	}
 	if _, err := st.CreateConnectionBundle(model.ConnectionBundle{
 		Connection:        model.Connection{UserID: user.ID, NodeID: h2.ID, Name: "Missing hash", Protocol: model.ProtocolHysteria2},
 		Hysteria2Material: &model.Hysteria2ConnectionMaterial{Password: "secret"},
-		Configs:           []model.IssuedConfig{{Kind: model.ConfigHy2URI, Name: "Missing hash", Config: "hy2://broken"}},
 	}); err == nil {
 		t.Fatal("native Hysteria2 bundle without password hash must be rejected")
 	}
@@ -321,7 +308,6 @@ func TestSensitiveConnectionDataEncryptedAtRest(t *testing.T) {
 		AmneziaWGMaterial: &model.AmneziaWGConnectionMaterial{
 			ClientPublicKey: "awg-client-public", ClientPrivateKey: "awg-client-private", PresharedKey: "awg-psk", AssignedIPv4: "10.8.1.2",
 		},
-		Configs: []model.IssuedConfig{{Kind: model.ConfigAmneziaConf, Name: "Secure AWG", Config: "PrivateKey = awg-client-private"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -329,7 +315,6 @@ func TestSensitiveConnectionDataEncryptedAtRest(t *testing.T) {
 	bundle, err := wrapped.CreateConnectionBundle(model.ConnectionBundle{
 		Connection:        model.Connection{UserID: user.ID, NodeID: node.ID, Name: "Secure", Protocol: model.ProtocolHysteria2},
 		Hysteria2Material: &model.Hysteria2ConnectionMaterial{Password: "vpn-secret", PasswordHash: "vpn-secret-hash"},
-		Configs:           []model.IssuedConfig{{Kind: model.ConfigHy2URI, Name: "Secure", Config: "hysteria2://vpn-secret@secure.example"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -342,7 +327,7 @@ func TestSensitiveConnectionDataEncryptedAtRest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if portal.Token != testToken("portal-secret") || subscription.Token != testToken("subscription-secret") || bundle.Hysteria2Material.Password != "vpn-secret" || bundle.Hysteria2Material.PasswordHash != "vpn-secret-hash" || bundle.Configs[0].Config == "" {
+	if portal.Token != testToken("portal-secret") || subscription.Token != testToken("subscription-secret") || bundle.Hysteria2Material.Password != "vpn-secret" || bundle.Hysteria2Material.PasswordHash != "vpn-secret-hash" {
 		t.Fatal("secure store did not return plaintext values")
 	}
 
@@ -356,7 +341,6 @@ func TestSensitiveConnectionDataEncryptedAtRest(t *testing.T) {
 	if err = raw.queryRow(`select password_hash from hysteria2_connection_materials where connection_id = ?`, bundle.Connection.ID).Scan(&storedPasswordHash); err != nil || storedPasswordHash != "vpn-secret-hash" {
 		t.Fatalf("unexpected stored Hysteria password hash: %q, %v", storedPasswordHash, err)
 	}
-	assertEncryptedColumn(t, raw, `select config_encrypted from issued_configs where connection_id = ?`, "hysteria2://vpn-secret@secure.example", bundle.Connection.ID)
 	assertEncryptedColumn(t, raw, `select token_encrypted from user_portal_tokens where id = ?`, "portal-secret", portal.ID)
 	assertEncryptedColumn(t, raw, `select token_encrypted from connection_subscription_tokens where id = ?`, "subscription-secret", subscription.ID)
 }
@@ -408,7 +392,6 @@ func testHysteriaBundle(userID, nodeID util.UUID, name string) model.ConnectionB
 	return model.ConnectionBundle{
 		Connection:        model.Connection{UserID: userID, NodeID: nodeID, Name: name, Protocol: model.ProtocolHysteria2},
 		Hysteria2Material: &model.Hysteria2ConnectionMaterial{Password: "password-" + name, PasswordHash: "password-hash-" + name},
-		Configs:           []model.IssuedConfig{{Kind: model.ConfigHy2URI, Name: name, Config: "hy2://" + name}},
 	}
 }
 

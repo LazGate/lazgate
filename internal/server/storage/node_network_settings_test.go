@@ -35,7 +35,7 @@ func TestNetworkPreferencesCommitWithVPNSettings(t *testing.T) {
 				version = c.ConfigVersionMS
 				c.ConfigVersionMS++
 				c.EndpointHost = "new.example.com"
-				update = func(expected int64) error { return st.UpdateHysteria2NodeConfig(c, expected, nil, next) }
+				update = func(expected int64) error { return st.UpdateHysteria2NodeConfig(c, expected, next) }
 			} else {
 				c, e := st.CreateAmneziaWGNodeConfig(model.AmneziaWGNodeConfig{NodeID: node.ID, EndpointHost: "old.example.com"})
 				if e != nil {
@@ -44,7 +44,7 @@ func TestNetworkPreferencesCommitWithVPNSettings(t *testing.T) {
 				version = c.ConfigVersionMS
 				c.ConfigVersionMS++
 				c.EndpointHost = "new.example.com"
-				update = func(expected int64) error { return st.UpdateAmneziaWGNodeConfig(c, expected, nil, next) }
+				update = func(expected int64) error { return st.UpdateAmneziaWGNodeConfig(c, expected, 0, next) }
 			}
 			if err = update(version + 100); err == nil {
 				t.Fatal("expected rejected update")

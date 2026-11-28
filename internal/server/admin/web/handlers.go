@@ -426,7 +426,6 @@ func (a *App) enrollments(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		result["connection"] = ConnectionItem(item.Connection)
-		result["config_count"] = item.ConfigCount
 		results = append(results, result)
 	}
 
@@ -1092,6 +1091,7 @@ func enrollmentEventMessage(user model.User, results []adminauthsvc.EnrollmentNo
 
 func (a *App) provisionAccess(w http.ResponseWriter, r *http.Request) {
 	var input struct {
+		GroupID  util.UUID      `json:"group_id"`
 		UserID   util.UUID      `json:"user_id"`
 		NodeID   util.UUID      `json:"node_id"`
 		Name     string         `json:"name"`
@@ -1117,6 +1117,7 @@ func (a *App) provisionAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := a.connections.CreateConnection(r.Context(), connections.ConnectionInput{
+		GroupID:  input.GroupID,
 		UserID:   input.UserID,
 		Node:     node,
 		Protocol: input.Protocol,
@@ -1138,7 +1139,7 @@ func (a *App) provisionAccess(w http.ResponseWriter, r *http.Request) {
 		Action:     "connections.provision",
 		EntityType: "connection",
 		EntityID:   result.Connection.ID,
-		Details:    map[string]any{"user_id": result.Connection.UserID, "node_id": result.Connection.NodeID, "name": result.Connection.Name, "protocol": result.Connection.Protocol, "config_count": len(result.Configs)},
+		Details:    map[string]any{"user_id": result.Connection.UserID, "node_id": result.Connection.NodeID, "name": result.Connection.Name, "protocol": result.Connection.Protocol},
 	})
 	userName := a.userEventLabel(result.Connection.UserID)
 	nodeName := a.nodeEventLabel(result.Connection.NodeID)
@@ -1151,7 +1152,6 @@ func (a *App) provisionAccess(w http.ResponseWriter, r *http.Request) {
 		PayloadJSON: jsonString(map[string]any{"user_id": result.Connection.UserID, "user_name": userName, "connection_id": result.Connection.ID, "connection_name": result.Connection.Name, "node_id": result.Connection.NodeID, "node_name": nodeName}),
 	})
 	httpx.JSON(w, http.StatusCreated, map[string]any{
-		"connection":   ConnectionItem(result.Connection),
-		"config_count": len(result.Configs),
+		"connection": ConnectionItem(result.Connection),
 	})
 }

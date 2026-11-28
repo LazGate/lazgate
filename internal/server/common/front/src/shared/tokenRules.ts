@@ -1,4 +1,4 @@
-import { uiLanguage, uiText } from './uiText';
+import { uiText } from './uiText';
 export type Token = { kind: 'value'; value: string } | { kind: 'range'; from: string; to: string } | { kind: 'special'; value: string };
 export interface TokenRules {
   normalize: (input: string) => string | undefined;

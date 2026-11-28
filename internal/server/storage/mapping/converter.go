@@ -14,10 +14,6 @@ type Converter interface {
 	// goverter:useUnderlyingTypeMethods
 	UserModel(record.User) model.User
 	// goverter:useUnderlyingTypeMethods
-	IssuedConfigModel(record.IssuedConfig) model.IssuedConfig
-	// goverter:useUnderlyingTypeMethods
-	ConfigProfileModel(record.ConfigProfile) model.ConfigProfile
-	// goverter:useUnderlyingTypeMethods
 	// goverter:ignore TokenEncrypted
 	UserPortalTokenRecord(model.UserPortalToken) record.UserPortalToken
 	// goverter:useUnderlyingTypeMethods

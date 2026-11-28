@@ -10,14 +10,13 @@ import (
 	"howett.net/plist"
 	masqueconfig "laz/internal/common/protocol/masque/config"
 	"laz/internal/server/common/pki"
-	"laz/internal/common/security/token"
+	"laz/internal/server/common/routing"
+
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
 )
 
-// Masque emits one Apple relay (HTTP/3 with HTTP/2 fallback), never a chain of
-// listeners. Additional listener addresses are exported separately for Basic.
-func Masque(c model.MasqueNodeConfig, m model.MasqueConnectionMaterial, title string) ([]model.IssuedConfig, error) {
+func MasqueRepresentation(c model.MasqueNodeConfig, m model.MasqueConnectionMaterial, title string, data model.AppleRepresentationData, representation string, profile model.ClientProfile) ([]model.ConfigExport, error) {
 	s, err := masqueconfig.Decode([]byte(c.SettingsJSON))
 	if err != nil {
 		return nil, err
@@ -28,12 +27,15 @@ func Masque(c model.MasqueNodeConfig, m model.MasqueConnectionMaterial, title st
 	if m.ConnectionID.IsZero() {
 		return nil, errors.New("MASQUE connection ID is required")
 	}
-	var configs []model.IssuedConfig
-	if s.AuthMode == masqueconfig.Basic {
-		if m.Password == "" {
-			return nil, errors.New("MASQUE password is missing")
-		}
+	if s.AuthMode == masqueconfig.Basic && m.Password == "" {
+		return nil, CompatibilityError("MASQUE credentials are missing")
+	}
+	var configs []model.ConfigExport
+	if s.AuthMode == masqueconfig.Basic && representation != "apple-relay" {
 		for _, l := range s.Listeners {
+			if representation != "masque-"+string(l.Transport)+"-"+strconv.Itoa(l.Port) {
+				continue
+			}
 			body := struct {
 				Name      string                 `json:"name"`
 				Endpoint  string                 `json:"endpoint"`
@@ -45,11 +47,23 @@ func Masque(c model.MasqueNodeConfig, m model.MasqueConnectionMaterial, title st
 			if err != nil {
 				return nil, err
 			}
-			configs = append(configs, model.IssuedConfig{ConnectionID: m.ConnectionID, Kind: model.ConfigMasqueJSON, Slug: "masque-" + string(l.Transport) + "-" + strconv.Itoa(l.Port), Name: title, Client: "masque", ContentType: "application/json", Config: string(raw)})
+			configs = append(configs, model.ConfigExport{ConnectionID: m.ConnectionID, Kind: model.ConfigMasqueJSON, Slug: "masque-" + string(l.Transport) + "-" + strconv.Itoa(l.Port), Name: title, Client: "masque", ContentType: "application/json", Config: string(raw)})
 		}
 	}
-	if !s.TCP.Enabled || !s.UDP.Enabled {
+	if !s.TCP.Enabled || !s.UDP.Enabled || representation != "apple-relay" {
 		return configs, nil
+	}
+	var domains routing.AppleDomains
+	payloadID := m.ConnectionID
+	if !profile.ID.IsZero() {
+		domains, err = routing.AppleRelay(profile.Config)
+		if err != nil {
+			return nil, CompatibilityError(err.Error())
+		}
+		payloadID = m.ConnectionID.Derive("apple-profile-" + profile.ID.String())
+		data.ProfileUUID = payloadID.Derive("apple-profile").String()
+		data.RelayUUID = payloadID.Derive("apple-relay").String()
+		data.IdentityUUID = payloadID.Derive("apple-identity").String()
 	}
 	relay := map[string]any{}
 	for _, l := range s.Listeners {
@@ -65,33 +79,41 @@ func Masque(c model.MasqueNodeConfig, m model.MasqueConnectionMaterial, title st
 	if s.AuthMode == masqueconfig.Basic {
 		relay["AdditionalHTTPHeaderFields"] = map[string]string{"Proxy-Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte(m.ConnectionID.String()+":"+m.Password))}
 	} else {
-		password, err := token.New()
+		if data.Password == "" {
+			return nil, errors.New("Apple packaging password is missing")
+		}
+		identity, err := pki.PKCS12(pki.Identity{CertificatePEM: m.CertificatePEM, PrivateKeyPEM: m.PrivateKeyPEM}, c.ClientCAPEM, data.Password)
 		if err != nil {
 			return nil, err
 		}
-		identity, err := pki.PKCS12(pki.Identity{CertificatePEM: m.CertificatePEM, PrivateKeyPEM: m.PrivateKeyPEM}, c.ClientCAPEM, password.String())
-		if err != nil {
-			return nil, err
-		}
-		certificate := applePayload("com.apple.security.pkcs12", title, m.ConnectionID, "identity")
-		certificate["PayloadContent"], certificate["Password"] = identity, password.String()
+		certificate := applePayload("com.apple.security.pkcs12", title, payloadID, "identity", data.IdentityUUID)
+		certificate["PayloadContent"], certificate["Password"] = identity, data.Password
 		relay["PayloadCertificateUUID"] = certificate["PayloadUUID"]
 		payloads = append(payloads, certificate)
 	}
-	network := applePayload("com.apple.relay.managed", title, m.ConnectionID, "relay")
+	network := applePayload("com.apple.relay.managed", title, payloadID, "relay", data.RelayUUID)
 	network["Relays"] = []any{relay}
+	network["UIToggleEnabled"] = true
+	for key, values := range map[string][]string{"MatchDomains": domains.MatchDomains, "MatchFQDNs": domains.MatchFQDNs, "ExcludedDomains": domains.ExcludedDomains, "ExcludedFQDNs": domains.ExcludedFQDNs} {
+		if len(values) > 0 {
+			network[key] = values
+		}
+	}
 	// Do not pin the public TLS key: ACME renewal must not invalidate profiles.
 	payloads = append(payloads, network)
-	profile := applePayload("Configuration", title, m.ConnectionID, "profile")
-	profile["PayloadContent"] = payloads
-	raw, err := plist.MarshalIndent(profile, plist.XMLFormat, "  ")
+	configuration := applePayload("Configuration", title, payloadID, "profile", data.ProfileUUID)
+	configuration["PayloadContent"] = payloads
+	raw, err := plist.MarshalIndent(configuration, plist.XMLFormat, "  ")
 	if err != nil {
 		return nil, err
 	}
-	configs = append(configs, model.IssuedConfig{ConnectionID: m.ConnectionID, Kind: model.ConfigAppleRelay, Slug: "apple-relay", Name: title, Client: "apple-relay", ContentType: "application/x-apple-aspen-config", Config: string(raw)})
+	configs = append(configs, model.ConfigExport{ConnectionID: m.ConnectionID, Kind: model.ConfigAppleRelay, Slug: "apple-relay", Name: title, Client: "apple-relay", ContentType: "application/x-apple-aspen-config", Config: string(raw)})
 	return configs, nil
 }
 
-func applePayload(kind, title string, id util.UUID, suffix string) map[string]any {
-	return map[string]any{"PayloadType": kind, "PayloadVersion": 1, "PayloadUUID": util.New().String(), "PayloadIdentifier": "app.lazgate.relay." + id.String() + "." + suffix, "PayloadDisplayName": title}
+func applePayload(kind, title string, id util.UUID, suffix string, stableID string) map[string]any {
+	if stableID == "" {
+		stableID = id.Derive("apple-" + suffix).String()
+	}
+	return map[string]any{"PayloadType": kind, "PayloadVersion": 1, "PayloadUUID": stableID, "PayloadIdentifier": "app.lazgate.relay." + id.String() + "." + suffix, "PayloadDisplayName": title}
 }

@@ -17,6 +17,7 @@ const session = inject(adminContext)!;
 const { t } = useI18n();
 const policy = ref<{
     name: string;
+    all_nodes: boolean;
     connection_limit: number;
     nodes: { id: string; name: string }[];
   }>(),
@@ -51,12 +52,13 @@ onUnmounted(() => controller.abort());
             : policy.connection_limit
         }}</ElDescriptionsItem>
         <ElDescriptionsItem :label="uiText('Available servers')"
-          ><div v-for="node in policy.nodes" :key="node.id">
+          ><span v-if="policy.all_nodes">{{ uiText('All current and future servers') }}</span>
+          <template v-else><div v-for="node in policy.nodes" :key="node.id">
             {{ node.name }}
           </div>
           <span v-if="!policy.nodes.length"
             >{{ uiText("No allowed servers") }}</span
-          ></ElDescriptionsItem
+          ></template></ElDescriptionsItem
         >
       </ElDescriptions></template
     >

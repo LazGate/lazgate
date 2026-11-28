@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { uiText, uiLanguage } from '@shared/uiText';
+import { uiText } from '@shared/uiText';
 import { ref, watch } from 'vue';
 import { ElInputNumber, ElOption, ElSelect } from 'element-plus';
 import { bandwidthUnits, durationUnits, formatQuantity, parseQuantity, type QuantityKind } from './quantity';

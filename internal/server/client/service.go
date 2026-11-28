@@ -26,7 +26,7 @@ type Store interface {
 }
 
 type ConnectionManager interface {
-	CreateEnrollmentConnection(ctx context.Context, node model.Node, user model.User, name string) (connections.ConnectionResult, error)
+	CreateEnrollmentConnection(ctx context.Context, node model.Node, user model.User, name string, groupID util.UUID) (connections.ConnectionResult, error)
 	DeleteConnection(ctx context.Context, connection model.Connection, node model.Node) (model.Connection, error)
 }
 
@@ -48,11 +48,10 @@ type CreateConnectionResult struct {
 }
 
 type ConnectionResult struct {
-	Node        model.Node
-	Connection  model.Connection
-	ConfigCount int
-	Status      string
-	Err         error
+	Node       model.Node
+	Connection model.Connection
+	Status     string
+	Err        error
 }
 
 func (s *Service) CreateConnections(ctx context.Context, input CreateConnectionInput) (CreateConnectionResult, error) {
@@ -79,13 +78,14 @@ func (s *Service) CreateConnections(ctx context.Context, input CreateConnectionI
 		return CreateConnectionResult{}, err
 	}
 	result := CreateConnectionResult{Results: make([]ConnectionResult, 0, len(nodes))}
+	groupID := util.New()
 	for _, node := range nodes {
 		item := ConnectionResult{Node: node, Status: "created"}
-		created, createErr := s.manager.CreateEnrollmentConnection(ctx, node, user, name)
+		created, createErr := s.manager.CreateEnrollmentConnection(ctx, node, user, name, groupID)
 		if createErr != nil {
 			item.Status, item.Err, result.Partial = "error", createErr, true
 		} else {
-			item.Connection, item.ConfigCount = created.Connection, len(created.Configs)
+			item.Connection = created.Connection
 		}
 		result.Results = append(result.Results, item)
 	}

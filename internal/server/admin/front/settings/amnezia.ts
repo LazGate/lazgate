@@ -1,4 +1,4 @@
-import { uiText, uiLanguage } from '@shared/uiText';
+import { uiText } from '@shared/uiText';
 import { domain, ip, type Section, type SettingsModel } from './model';
 const ipv6Allowed=(d:SettingsModel)=>d.network ? d.network.outgoing_ipv6!=='off' : d.outgoing_ipv6!=='off'&&d.outgoing_ipv6!==false;
 

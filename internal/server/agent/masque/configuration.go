@@ -12,7 +12,6 @@ import (
 	"laz/internal/server/agent/operations"
 	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/common/model"
-	"laz/internal/server/subscriptions"
 	"time"
 )
 
@@ -20,7 +19,7 @@ type SettingsStore interface {
 	GetNode(util.UUID) (model.Node, error)
 	GetMasqueNodeConfig(util.UUID) (model.MasqueNodeConfig, error)
 	ListMasqueConfigSources(util.UUID) ([]model.MasqueConfigSource, error)
-	UpdateMasqueNodeConfig(model.MasqueNodeConfig, int64, []model.MasqueConnectionMaterial, []model.IssuedConfig, *provisioning.NetworkSettings) error
+	UpdateMasqueNodeConfig(model.MasqueNodeConfig, int64, []model.MasqueConnectionMaterial, *provisioning.NetworkSettings) error
 }
 type SettingsOperation struct {
 	Store       SettingsStore
@@ -75,12 +74,8 @@ func (s SettingsOperation) Publish(p operations.SettingsUpdate) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	node, err := s.Store.GetNode(p.NodeID)
-	if err != nil {
-		return "", err
-	}
 	materials := make([]model.MasqueConnectionMaterial, 0, len(sources))
-	configs := []model.IssuedConfig{}
+
 	for _, source := range sources {
 		m := source.Material
 		if before.AuthMode != after.AuthMode {
@@ -89,15 +84,7 @@ func (s SettingsOperation) Publish(p operations.SettingsUpdate) (string, error) 
 				return "", err
 			}
 		}
-		issued, e := subscriptions.Masque(c, m, subscriptions.ConfigName(node, source.Name))
-		if e != nil {
-			return "", e
-		}
-		if len(issued) == 0 {
-			return "Выбранные параметры не поддерживаются клиентскими профилями", nil
-		}
 		materials = append(materials, m)
-		configs = append(configs, issued...)
 	}
-	return "", s.Store.UpdateMasqueNodeConfig(c, p.PreviousMasque.ConfigVersionMS, materials, configs, p.Network)
+	return "", s.Store.UpdateMasqueNodeConfig(c, p.PreviousMasque.ConfigVersionMS, materials, p.Network)
 }

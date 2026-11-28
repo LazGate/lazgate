@@ -1,7 +1,7 @@
--- Initial schema for clean installations only.
+-- Initial schema for clean installations.
 -- +goose Up
 -- +goose StatementBegin
-CREATE TABLE admin_invites (
+CREATE TABLE IF NOT EXISTS admin_invites (
   id {{uuid "id"}} not null primary key,
   token_hash {{binary32 "token_hash"}} not null unique,
   code_hash text not null,
@@ -18,7 +18,7 @@ CREATE TABLE admin_invites (
   updated_at text not null
 );
 
-CREATE TABLE admin_profiles (
+CREATE TABLE IF NOT EXISTS admin_profiles (
   id {{uuid "id"}} not null primary key,
   identity_id {{uuid "identity_id"}} not null unique,
   role text not null,
@@ -27,7 +27,7 @@ CREATE TABLE admin_profiles (
   updated_at text not null
 );
 
-CREATE TABLE auth_credentials (
+CREATE TABLE IF NOT EXISTS auth_credentials (
   id {{uuid "id"}} not null primary key,
   identity_id {{uuid "identity_id"}} not null,
   type text not null,
@@ -39,7 +39,7 @@ CREATE TABLE auth_credentials (
   updated_at text not null
 );
 
-CREATE TABLE auth_identities (
+CREATE TABLE IF NOT EXISTS auth_identities (
   id {{uuid "id"}} not null primary key,
   kind text not null,
   login text not null,
@@ -52,7 +52,7 @@ CREATE TABLE auth_identities (
   updated_at text not null
 );
 
-CREATE TABLE auth_recovery_codes (
+CREATE TABLE IF NOT EXISTS auth_recovery_codes (
   id {{uuid "id"}} not null primary key,
   identity_id {{uuid "identity_id"}} not null,
   code_hash {{binary32 "code_hash"}} not null,
@@ -62,7 +62,7 @@ CREATE TABLE auth_recovery_codes (
   updated_at text not null
 );
 
-CREATE TABLE auth_refresh_tokens (
+CREATE TABLE IF NOT EXISTS auth_refresh_tokens (
   id {{uuid "id"}} not null primary key,
   token_hash {{binary32 "token_hash"}} not null unique,
   session_id {{uuid "session_id"}} not null,
@@ -77,7 +77,7 @@ CREATE TABLE auth_refresh_tokens (
   updated_at text not null
 );
 
-CREATE TABLE auth_sessions (
+CREATE TABLE IF NOT EXISTS auth_sessions (
   id {{uuid "id"}} not null primary key,
   identity_id {{uuid "identity_id"}} not null,
   user_id {{uuid "user_id"}},
@@ -94,60 +94,64 @@ CREATE TABLE auth_sessions (
   updated_at text not null
 );
 
-CREATE UNIQUE INDEX auth_credentials_identity_type_unique_active
+CREATE TABLE IF NOT EXISTS "user_preferences" (
+    identity_id {{uuid "identity_id"}} NOT NULL PRIMARY KEY REFERENCES auth_identities(id) ON DELETE CASCADE,
+    language TEXT NOT NULL DEFAULT 'system' CHECK (language IN ('ru', 'en', 'system')),
+    theme TEXT NOT NULL DEFAULT 'system' CHECK (theme IN ('light', 'dark', 'system'))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS auth_credentials_identity_type_unique_active
 on auth_credentials(identity_id, type)
 where status != 'deleted';
 
-CREATE UNIQUE INDEX auth_identities_admin_login_unique_active
+CREATE UNIQUE INDEX IF NOT EXISTS auth_identities_admin_login_unique_active
 on auth_identities(login)
 where kind = 'admin' and status = 'active';
 
-CREATE INDEX idx_admin_invites_invited_by
+CREATE INDEX IF NOT EXISTS idx_admin_invites_invited_by
 on admin_invites(invited_by_identity_id, status);
 
-CREATE INDEX idx_admin_invites_status_expires
+CREATE INDEX IF NOT EXISTS idx_admin_invites_status_expires
 on admin_invites(status, expires_at);
 
-CREATE INDEX idx_auth_credentials_identity
+CREATE INDEX IF NOT EXISTS idx_auth_credentials_identity
 on auth_credentials(identity_id);
 
-CREATE INDEX idx_auth_identities_user_login_user
+CREATE INDEX IF NOT EXISTS idx_auth_identities_user_login_user
 on auth_identities(kind, login, user_id);
 
-CREATE INDEX idx_auth_recovery_codes_identity
+CREATE INDEX IF NOT EXISTS idx_auth_recovery_codes_identity
 on auth_recovery_codes(identity_id, status);
 
-CREATE INDEX idx_auth_refresh_tokens_family_status
+CREATE INDEX IF NOT EXISTS idx_auth_refresh_tokens_family_status
 on auth_refresh_tokens(family_id, status);
 
-CREATE INDEX idx_auth_refresh_tokens_session_status
+CREATE INDEX IF NOT EXISTS idx_auth_refresh_tokens_session_status
 on auth_refresh_tokens(session_id, status);
 
-CREATE INDEX idx_auth_sessions_identity_status
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_identity_status
 on auth_sessions(identity_id, status);
 
-CREATE INDEX idx_auth_sessions_presence
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_presence
 on auth_sessions(identity_id, status, online_until);
+
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_cleanup_expiry ON auth_sessions(coalesce(refresh_expires_at, expires_at));
+
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_cleanup_absolute ON auth_sessions(refresh_absolute_until);
+
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_cleanup_revoked ON auth_sessions(updated_at) WHERE status = 'deleted';
+
+
 -- +goose StatementEnd
 
 -- +goose Down
 -- +goose StatementBegin
-DROP INDEX IF EXISTS "idx_auth_sessions_presence";
-DROP INDEX IF EXISTS "idx_auth_sessions_identity_status";
-DROP INDEX IF EXISTS "idx_auth_refresh_tokens_session_status";
-DROP INDEX IF EXISTS "idx_auth_refresh_tokens_family_status";
-DROP INDEX IF EXISTS "idx_auth_recovery_codes_identity";
-DROP INDEX IF EXISTS "idx_auth_identities_user_login_user";
-DROP INDEX IF EXISTS "idx_auth_credentials_identity";
-DROP INDEX IF EXISTS "idx_admin_invites_status_expires";
-DROP INDEX IF EXISTS "idx_admin_invites_invited_by";
-DROP INDEX IF EXISTS "auth_identities_admin_login_unique_active";
-DROP INDEX IF EXISTS "auth_credentials_identity_type_unique_active";
-DROP TABLE IF EXISTS "auth_sessions";
-DROP TABLE IF EXISTS "auth_refresh_tokens";
-DROP TABLE IF EXISTS "auth_recovery_codes";
-DROP TABLE IF EXISTS "auth_identities";
-DROP TABLE IF EXISTS "auth_credentials";
-DROP TABLE IF EXISTS "admin_profiles";
-DROP TABLE IF EXISTS "admin_invites";
+DROP TABLE "user_preferences";
+DROP TABLE "auth_sessions";
+DROP TABLE "auth_refresh_tokens";
+DROP TABLE "auth_recovery_codes";
+DROP TABLE "auth_identities";
+DROP TABLE "auth_credentials";
+DROP TABLE "admin_profiles";
+DROP TABLE "admin_invites";
 -- +goose StatementEnd

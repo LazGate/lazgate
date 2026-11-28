@@ -8,9 +8,9 @@ import (
 
 	"howett.net/plist"
 	masqueconfig "laz/internal/common/protocol/masque/config"
-	"laz/internal/server/common/pki"
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
+	"laz/internal/server/common/pki"
 	pkcs12 "software.sslmate.com/src/go-pkcs12"
 )
 
@@ -39,15 +39,11 @@ func TestMasqueAppleRelay(t *testing.T) {
 				config.ClientCAPEM = ca.CertificatePEM
 				material.CertificatePEM, material.PrivateKeyPEM = identity.CertificatePEM, identity.PrivateKeyPEM
 			}
-			configs, err := Masque(config, material, "Phone")
+			configs, err := MasqueRepresentation(config, material, "Phone", model.AppleRepresentationData{Password: "test-packaging-password"}, "apple-relay", model.ClientProfile{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := 3
-			if mode == masqueconfig.ClientCertificate {
-				want = 1
-			}
-			if len(configs) != want {
+			if len(configs) != 1 {
 				t.Fatalf("exports: %d", len(configs))
 			}
 			apple := configs[len(configs)-1]
@@ -77,7 +73,11 @@ func TestMasqueAppleRelay(t *testing.T) {
 					t.Fatal("wrong credentials")
 				}
 				var upstream map[string]string
-				if err := json.Unmarshal([]byte(configs[0].Config), &upstream); err != nil {
+				basic, err := MasqueRepresentation(config, material, "Phone", model.AppleRepresentationData{}, "masque-http3-443", model.ClientProfile{})
+				if err != nil || len(basic) != 1 {
+					t.Fatalf("basic export: %v, %v", basic, err)
+				}
+				if err := json.Unmarshal([]byte(basic[0].Config), &upstream); err != nil {
 					t.Fatal(err)
 				}
 				if upstream["username"] != material.ConnectionID.String() || upstream["transport"] != "http3" {

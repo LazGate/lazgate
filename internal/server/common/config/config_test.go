@@ -57,7 +57,7 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	limits := cfg.RateLimits()
 	if !limits.Enabled || limits.ConnectPerMinute != 30 || limits.VerifyPerMinute != 10 ||
-		limits.QRPerMinute != 10 || limits.HPLinkPerMinute != 10 ||
+		limits.QRPerMinute != 10 ||
 		limits.PasswordSetupPerMinute != 5 || limits.AdminLoginPerMinute != 5 ||
 		limits.UserLoginPerMinute != 5 || limits.RecoveryPerMinute != 5 {
 		t.Fatalf("unexpected rate limits %#v", limits)
@@ -81,7 +81,6 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("LAZ_RATE_LIMIT_CONNECT_PER_MINUTE", "31")
 	t.Setenv("LAZ_RATE_LIMIT_VERIFY_PER_MINUTE", "11")
 	t.Setenv("LAZ_RATE_LIMIT_QR_PER_MINUTE", "12")
-	t.Setenv("LAZ_RATE_LIMIT_HP_LINK_PER_MINUTE", "13")
 	t.Setenv("LAZ_RATE_LIMIT_PASSWORD_SETUP_PER_MINUTE", "6")
 	t.Setenv("LAZ_RATE_LIMIT_ADMIN_LOGIN_PER_MINUTE", "7")
 	t.Setenv("LAZ_RATE_LIMIT_USER_LOGIN_PER_MINUTE", "8")
@@ -103,7 +102,7 @@ func TestLoadOverrides(t *testing.T) {
 	}
 	limits := cfg.RateLimits()
 	if limits.Enabled || limits.ConnectPerMinute != 31 || limits.VerifyPerMinute != 11 ||
-		limits.QRPerMinute != 12 || limits.HPLinkPerMinute != 13 ||
+		limits.QRPerMinute != 12 ||
 		limits.PasswordSetupPerMinute != 6 || limits.AdminLoginPerMinute != 7 ||
 		limits.UserLoginPerMinute != 8 || limits.RecoveryPerMinute != 9 {
 		t.Fatalf("unexpected rate limits %#v", limits)

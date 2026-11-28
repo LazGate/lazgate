@@ -105,3 +105,29 @@ func TestUnsupportedDialectRejected(t *testing.T) {
 		t.Fatal("unsupported dialect accepted")
 	}
 }
+
+func TestNextMigrationPreservesData(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	files := fstest.MapFS{"sql/00001_initial.sql": {Data: []byte("-- +goose Up\ncreate table items (id integer primary key);\n-- +goose Down\ndrop table items;\n")}}
+	apply := func() {
+		t.Helper()
+		if err := migrations.Apply(db, files, "sql", persistence.DialectSQLite); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply()
+	if _, err := db.Exec("insert into items(id) values(42)"); err != nil {
+		t.Fatal(err)
+	}
+	files["sql/00002_name.sql"] = &fstest.MapFile{Data: []byte("-- +goose Up\nalter table items add column name text not null default 'saved';\n-- +goose Down\nalter table items drop column name;\n")}
+	apply()
+	apply()
+	var name string
+	if err := db.QueryRow("select name from items where id = 42").Scan(&name); err != nil || name != "saved" {
+		t.Fatalf("data after migration: name=%q err=%v", name, err)
+	}
+}

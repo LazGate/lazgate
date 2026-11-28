@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { webcrypto } from 'node:crypto';
 import { createClientSession } from './session';
+import type { ClientSummary } from './model';
 
 let session: ReturnType<typeof createClientSession> | undefined;
 afterEach(() => { session?.stop(); session = undefined; localStorage.clear(); vi.unstubAllGlobals() });
@@ -14,6 +15,47 @@ function setup() {
   vi.stubGlobal('crypto', webcrypto);
   vi.stubGlobal('EventSource', class { close() {} addEventListener() {} });
 }
+it.each([
+  ['/representation', false, 401, 'invalid lite cookie'],
+  ['/representation/qr', false, 403, 'csrf token required'],
+  ['/session/representation', true, 403, 'strong session and csrf required'],
+  ['/session/representation/qr', true, 401, 'strong session required'],
+])('returns to authorization after %s rejects the session', async (path, strong, status, detail) => {
+  setup();
+  const fetch = vi.fn(async (url: string) => url.endsWith('/configs')
+    ? new Response(JSON.stringify({ challenge, pow_difficulty: 18 }))
+    : new Response(JSON.stringify({ error: detail }), { status }));
+  vi.stubGlobal('fetch', fetch);
+  session = createClientSession('portal');
+  session.summary.value = { user: { id: 'user' } } as ClientSummary;
+  session.strong.value = strong;
+  await expect(session.response(path, { method: 'POST' })).rejects.toMatchObject({ status });
+  expect(session.summary.value).toBeUndefined();
+  expect(session.strong.value).toBe(false);
+  expect(session.challenge.value).toEqual(challenge);
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/configs'))).toHaveLength(1);
+});
+it.each([403, 500])('does not sign out on an ordinary %s error', async status => {
+  setup();
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'forbidden' }), { status })));
+  session = createClientSession('portal');
+  session.summary.value = { user: { id: 'user' } } as ClientSummary;
+  session.strong.value = true;
+  await expect(session.response('/session/connections')).rejects.toMatchObject({ status });
+  expect(session.summary.value?.user.id).toBe('user');
+  expect(session.strong.value).toBe(true);
+});
+it('fetches one challenge for simultaneous expired requests', async () => {
+  setup();
+  const fetch = vi.fn(async (url: string) => url.endsWith('/configs')
+    ? new Response(JSON.stringify({ challenge, pow_difficulty: 18 }))
+    : new Response('{}', { status: 401 }));
+  vi.stubGlobal('fetch', fetch);
+  session = createClientSession('portal');
+  session.summary.value = { user: { id: 'user' } } as ClientSummary;
+  await Promise.allSettled([session.response('/representation'), session.response('/representation/qr')]);
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/configs'))).toHaveLength(1);
+});
 it('restores a cookie session and gets fresh CSRF without storing credentials', async () => {
   setup(); await marker('portal', 'user');
   const fetch = vi.fn().mockImplementation(async (url: string) => new Response(JSON.stringify(url.endsWith('/session/configs') ? { user: { id: 'user' }, connections: [], csrf_token: 'fresh-csrf' } : url.endsWith('/configs') ? { challenge, pow_difficulty: 18 } : {})));

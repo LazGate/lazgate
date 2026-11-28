@@ -1,0 +1,100 @@
+package web
+
+import (
+	"encoding/json"
+	"fmt"
+	"github.com/go-chi/chi/v5"
+	"laz/internal/common/util"
+	"laz/internal/server/common/model"
+	storage "laz/internal/server/storage"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestGroupSubscriptionAccess(t *testing.T) {
+	raw, err := storage.OpenSQLite(t.TempDir() + "/group.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	st, err := storage.WrapSecrets(raw, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := st.CreateUser(model.User{Username: "group-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	groupID := util.New()
+	ids := []util.UUID{}
+	for i := 0; i < 2; i++ {
+		node, e := st.CreateNode(model.Node{Name: fmt.Sprintf("Main%d", i), Type: model.NodeTypeNativeHy2})
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = st.CreateHysteria2NodeConfig(model.Hysteria2NodeConfig{NodeID: node.ID, EndpointHost: "vpn.example", EndpointPort: 443}); e != nil {
+			t.Fatal(e)
+		}
+		bundle, e := st.CreateConnectionBundle(model.ConnectionBundle{GroupID: groupID, Connection: model.Connection{UserID: user.ID, NodeID: node.ID, Protocol: model.ProtocolHysteria2, Name: "Phone"}, Hysteria2Material: &model.Hysteria2ConnectionMaterial{Password: "secret", PasswordHash: "hash"}})
+		if e != nil {
+			t.Fatal(e)
+		}
+		ids = append(ids, bundle.Connection.ID)
+	}
+	token, err := st.ConnectionGroupToken(groupID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := chi.NewRouter()
+	New(Config{Store: st}).Mount(router)
+	request := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w
+	}
+	prefix := "/export-group/" + token.String() + "?protocol=hysteria2&"
+	w := request(prefix + "client=happ&representation=happ-subscription&profile=all")
+	if w.Code != 200 || strings.Count(w.Body.String(), "hysteria2://")+strings.Count(w.Body.String(), "hy2://") != 2 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("group export failed", w.Code, w.Body.String())
+	}
+	if w = request("/export/" + token.String() + "?client=happ&representation=happ-subscription"); w.Code == 200 {
+		t.Fatal("group token accepted as individual token")
+	}
+	w = request(prefix + "client=karing&representation=karing-config&profile=blocked-tg")
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var config struct {
+		Route struct {
+			RuleSet []struct {
+				URL string `json:"url"`
+			} `json:"rule_set"`
+		} `json:"route"`
+	}
+	if err = json.Unmarshal(w.Body.Bytes(), &config); err != nil {
+		t.Fatal(err)
+	}
+	if len(config.Route.RuleSet) == 0 {
+		t.Fatal("rules missing")
+	}
+	ruleURL := config.Route.RuleSet[0].URL
+	if w = request(ruleURL); w.Code != 200 {
+		t.Fatal("remote group rules unavailable", w.Code, w.Body.String())
+	}
+	if _, err = st.UpdateConnectionDesiredStatus(ids[0], model.ConnectionStatusDeleted); err != nil {
+		t.Fatal(err)
+	}
+	w = request(prefix + "client=happ&representation=happ-subscription&profile=all")
+	if w.Code != 200 || strings.Contains(w.Body.String(), ids[0].String()) || !strings.Contains(w.Body.String(), ids[1].String()) {
+		t.Fatal("deleted credentials exported")
+	}
+	if _, err = st.UpdateUserStatus(user.ID, model.UserStatusHeld); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{prefix + "client=happ&representation=happ-subscription&profile=all", ruleURL} {
+		if w = request(path); w.Code == 200 {
+			t.Fatal("blocked user has access")
+		}
+	}
+}

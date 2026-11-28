@@ -31,12 +31,3 @@ type ConnectionSubscriptionToken struct {
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }
-
-type ShortLink struct {
-	ID                  accesstoken.Token
-	SubscriptionTokenID util.UUID
-	Profile             string
-	EncryptedURL        string
-	Status              Status
-	CreatedAt           time.Time
-}

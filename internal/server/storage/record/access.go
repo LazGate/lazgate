@@ -7,6 +7,7 @@ import (
 )
 
 type PolicyTag struct {
+	AllNodes        bool
 	ID              util.UUID
 	Slug            string
 	Name            string

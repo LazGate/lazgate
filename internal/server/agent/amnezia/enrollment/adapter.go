@@ -7,7 +7,6 @@ import (
 	"laz/internal/common/util"
 	nativeawg "laz/internal/server/agent/amnezia/config"
 	"laz/internal/server/common/model"
-	"laz/internal/server/subscriptions"
 )
 
 type Store interface {
@@ -41,13 +40,7 @@ func (a Adapter) Prepare(node model.Node, connection model.Connection) (model.Co
 		return model.ConnectionBundle{}, err
 	}
 	material := model.AmneziaWGConnectionMaterial{ConnectionID: connection.ID, NodeID: connection.NodeID, ClientPublicKey: publicKey, ClientPrivateKey: privateKey, PresharedKey: psk, AssignedIPv4: assigned}
-	conf, err := subscriptions.RenderClientConf(config, material)
-	if err != nil {
-		return model.ConnectionBundle{}, err
-	}
-	title := subscriptions.ConfigName(node, connection.Name)
-	issued := subscriptions.NewIssuedAmneziaConf(connection.ID, title, conf)
-	return model.ConnectionBundle{ExpectedNodeConfigVersionMS: config.ConfigVersionMS, Connection: connection, AmneziaWGMaterial: &material, Configs: []model.IssuedConfig{issued}}, nil
+	return model.ConnectionBundle{ExpectedNodeConfigVersionMS: config.ConfigVersionMS, Connection: connection, AmneziaWGMaterial: &material}, nil
 }
 
 func nextAvailableIPv4(config model.AmneziaWGNodeConfig, materials []string) (string, error) {

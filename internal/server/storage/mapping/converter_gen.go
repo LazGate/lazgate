@@ -23,21 +23,6 @@ func (c *ConverterImpl) AuditLogModel(source record.AuditLog) model.AuditLog {
 	modelAuditLog.CreatedAt = c.timeTimeToTimeTime(source.CreatedAt)
 	return modelAuditLog
 }
-func (c *ConverterImpl) ConfigProfileModel(source record.ConfigProfile) model.ConfigProfile {
-	var modelConfigProfile model.ConfigProfile
-	modelConfigProfile.ID = c.utilUUIDToUtilUUID(source.ID)
-	modelConfigProfile.Protocol = model.Protocol(source.Protocol)
-	modelConfigProfile.Kind = model.ConfigKind(source.Kind)
-	modelConfigProfile.Slug = source.Slug
-	modelConfigProfile.Name = source.Name
-	modelConfigProfile.Client = source.Client
-	modelConfigProfile.ContentType = source.ContentType
-	modelConfigProfile.ConfigTemplate = source.ConfigTemplate
-	modelConfigProfile.Status = model.Status(source.Status)
-	modelConfigProfile.CreatedAt = c.timeTimeToTimeTime(source.CreatedAt)
-	modelConfigProfile.UpdatedAt = c.timeTimeToTimeTime(source.UpdatedAt)
-	return modelConfigProfile
-}
 func (c *ConverterImpl) ConnectionSubscriptionTokenModel(source record.ConnectionSubscriptionToken) model.ConnectionSubscriptionToken {
 	var modelConnectionSubscriptionToken model.ConnectionSubscriptionToken
 	modelConnectionSubscriptionToken.ID = c.utilUUIDToUtilUUID(source.ID)
@@ -62,23 +47,9 @@ func (c *ConverterImpl) ConnectionSubscriptionTokenRecord(source model.Connectio
 	recordConnectionSubscriptionToken.UpdatedAt = c.timeTimeToTimeTime(source.UpdatedAt)
 	return recordConnectionSubscriptionToken
 }
-func (c *ConverterImpl) IssuedConfigModel(source record.IssuedConfig) model.IssuedConfig {
-	var modelIssuedConfig model.IssuedConfig
-	modelIssuedConfig.ID = c.utilUUIDToUtilUUID(source.ID)
-	modelIssuedConfig.ConnectionID = c.utilUUIDToUtilUUID(source.ConnectionID)
-	modelIssuedConfig.Kind = model.ConfigKind(source.Kind)
-	modelIssuedConfig.Slug = source.Slug
-	modelIssuedConfig.Name = source.Name
-	modelIssuedConfig.Client = source.Client
-	modelIssuedConfig.ContentType = source.ContentType
-	modelIssuedConfig.Config = source.Config
-	modelIssuedConfig.Status = model.Status(source.Status)
-	modelIssuedConfig.CreatedAt = c.timeTimeToTimeTime(source.CreatedAt)
-	modelIssuedConfig.UpdatedAt = c.timeTimeToTimeTime(source.UpdatedAt)
-	return modelIssuedConfig
-}
 func (c *ConverterImpl) PolicyTagModel(source record.PolicyTag) model.PolicyTag {
 	var modelPolicyTag model.PolicyTag
+	modelPolicyTag.AllNodes = source.AllNodes
 	modelPolicyTag.ID = c.utilUUIDToUtilUUID(source.ID)
 	modelPolicyTag.Slug = source.Slug
 	modelPolicyTag.Name = source.Name

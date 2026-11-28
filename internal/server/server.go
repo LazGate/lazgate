@@ -33,7 +33,6 @@ import (
 	"laz/internal/server/common/tasks"
 	clienttokens "laz/internal/server/common/tokens"
 	"laz/internal/server/common/web/ratelimit"
-	subscriptionssvc "laz/internal/server/subscriptions"
 )
 
 type Server struct {
@@ -49,7 +48,6 @@ type Server struct {
 	transport           transportstore.Store
 	users               *adminauthsvc.Users
 	connections         *connections.Service
-	subscriptions       *subscriptionssvc.Service
 	audit               *auditsvc.Recorder
 	clientSelfService   *clientselfservice.Service
 	clientTokens        *clienttokens.Service
@@ -241,7 +239,6 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 		transport:         transport,
 		users:             adminauthsvc.NewUsers(st, connectionService),
 		connections:       connectionService,
-		subscriptions:     subscriptionssvc.New(st),
 		audit:             auditsvc.New(st),
 		clientSelfService: clientselfservice.New(st, connectionService),
 		clientTokens:      clienttokens.New(st),

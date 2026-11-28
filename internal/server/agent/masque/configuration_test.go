@@ -50,11 +50,7 @@ func TestPublishAuthenticationAndProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	profiles, err := subscriptions.Masque(c, m, "Phone")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bundle, err := st.CreateConnectionBundle(model.ConnectionBundle{ExpectedNodeConfigVersionMS: c.ConfigVersionMS, Connection: model.Connection{ID: id, Name: "Phone", UserID: user.ID, NodeID: node.ID, Protocol: model.ProtocolMasque}, MasqueMaterial: &m, Configs: profiles})
+	bundle, err := st.CreateConnectionBundle(model.ConnectionBundle{ExpectedNodeConfigVersionMS: c.ConfigVersionMS, Connection: model.Connection{ID: id, Name: "Phone", UserID: user.ID, NodeID: node.ID, Protocol: model.ProtocolMasque}, MasqueMaterial: &m})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,18 +100,24 @@ func TestPublishAuthenticationAndProfiles(t *testing.T) {
 		if err != nil || stored.SettingsJSON != c.SettingsJSON || stored.ClientCAKeyPEM != ca.PrivateKeyPEM {
 			t.Fatal(stored, err)
 		}
-		issued, err := st.ListIssuedConfigs()
+		catalog, err := subscriptions.Representations(model.ProtocolMasque, stored.SettingsJSON)
 		if err != nil {
 			t.Fatal(err)
 		}
 		active := map[model.ConfigKind]int{}
-		for _, profile := range issued {
-			if profile.Status == model.StatusActive {
-				active[profile.Kind]++
+		for _, choice := range catalog {
+			connection, e := st.GetConnection(sources[0].Material.ConnectionID)
+			if e != nil {
+				t.Fatal(e)
 			}
+			exported, e := subscriptions.NewExporter(st).Build(connection.UserID, connection.ID, choice.ID, "")
+			if e != nil || exported.Body == "" {
+				t.Fatal("export failed", e)
+			}
+			active[choice.Kind]++
 		}
 		if active[model.ConfigAppleRelay] != 1 || (active[model.ConfigMasqueJSON] == 1) != (mode == cfg.Basic) {
-			t.Fatal("incorrect active profile set", active)
+			t.Fatal("incorrect available profile set", active)
 		}
 	}
 }

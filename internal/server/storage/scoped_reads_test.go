@@ -63,11 +63,11 @@ func testScopedReads(t *testing.T, s *SQLStore) {
 		t.Fatal(err)
 	}
 	summary, err := secure.Summary(a.ID)
-	if err != nil || len(summary.Connections) != 1 || len(summary.Configs) != 1 || summary.Configs[0].ConnectionID != ca.Connection.ID {
+	if err != nil || len(summary.Connections) != 1 || summary.Connections[0].Connection.ID != ca.Connection.ID {
 		t.Fatalf("summary: %+v %v", summary, err)
 	}
 	// A corrupt secret belonging to another entity must not affect a scoped read.
-	if _, err = s.exec(`update issued_configs set config_encrypted='invalid' where connection_id=?`, cb.Connection.ID); err != nil {
+	if _, err = s.exec(`update hysteria2_connection_materials set password_encrypted='invalid' where connection_id=?`, cb.Connection.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = secure.Summary(a.ID); err != nil {

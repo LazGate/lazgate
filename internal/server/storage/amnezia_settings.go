@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-// Update the desired configuration and all issued client profiles atomically.
-func (s *SQLStore) UpdateAmneziaWGNodeConfig(v model.AmneziaWGNodeConfig, expected int64, configs []model.IssuedConfig, network *provisioning.NetworkSettings) error {
+// Update desired settings after verifying the validated address set is current.
+func (s *SQLStore) UpdateAmneziaWGNodeConfig(v model.AmneziaWGNodeConfig, expected int64, expectedMaterialCount int, network *provisioning.NetworkSettings) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -42,13 +42,8 @@ func (s *SQLStore) UpdateAmneziaWGNodeConfig(v model.AmneziaWGNodeConfig, expect
 	if err := tx.QueryRow(s.rebind(`select count(*) from amneziawg_connection_materials where node_id = ?`), s.sqlArgs(v.NodeID)...).Scan(&materialCount); err != nil {
 		return err
 	}
-	if materialCount != len(configs) {
+	if materialCount != expectedMaterialCount {
 		return storageerrors.ErrConflict
-	}
-	for _, c := range configs {
-		if _, err = tx.Exec(s.rebind(`update issued_configs set config_encrypted = ?, updated_at = ? where connection_id = ? and kind = ? and status != ?`), s.sqlArgs(c.Config, ts(v.UpdatedAt), c.ConnectionID, model.ConfigAmneziaConf, model.StatusDeleted)...); err != nil {
-			return err
-		}
 	}
 	if _, err = tx.Exec(s.rebind(`update connections set desired_version_ms = case when desired_version_ms >= ? then desired_version_ms + 1 else ? end, updated_at = ? where node_id = ? and desired_status != ?`), s.sqlArgs(v.ConfigVersionMS, v.ConfigVersionMS, ts(v.UpdatedAt), v.NodeID, model.ConnectionStatusDeleted)...); err != nil {
 		return err

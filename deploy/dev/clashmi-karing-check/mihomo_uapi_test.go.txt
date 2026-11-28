@@ -1,0 +1,42 @@
+package outbound
+
+import (
+ "context"
+ "encoding/base64"
+ "encoding/hex"
+ "fmt"
+ "os"
+ "path/filepath"
+ "strings"
+ "testing"
+ "github.com/metacubex/mihomo/common/structure"
+ "go.yaml.in/yaml/v3"
+)
+
+func TestLazGateAWGUAPI(t *testing.T) {
+ paths,err:=filepath.Glob(filepath.Join(os.Getenv("LAZ_CLIENT_FIXTURE_DIR"),"clash-mi-matrix-*.yaml"));if err!=nil||len(paths)==0{t.Fatal("missing fixtures",err)}
+ for _,path:=range paths {t.Run(filepath.Base(path),func(t *testing.T){
+  b,err:=os.ReadFile(path);if err!=nil{t.Fatal(err)}
+  var c struct{Proxies []map[string]any `yaml:"proxies"`};if err=yaml.Unmarshal(b,&c);err!=nil{t.Fatal(err)}
+  p:=c.Proxies[0];peer:=p["peers"].([]any)[0].(map[string]any);peer["server"]="127.0.0.1";peer["port"]=51999
+  var opt WireGuardOption
+  decoder:=structure.NewDecoder(structure.Option{TagName:"proxy",WeaklyTypedInput:true,KeyReplacer:structure.DefaultKeyReplacer})
+  if err=decoder.Decode(p,&opt);err!=nil{t.Fatal(err)}
+  w,err:=NewWireGuard(opt);if err!=nil{t.Fatal(err)};defer w.Close()
+  if err=w.init0(context.Background());err!=nil{t.Fatal(err)}
+  device,ok:=w.device.(interface{IpcGet()(string,error)});if !ok{t.Fatal("not an inspectable AWG device")}
+  text,err:=device.IpcGet();if err!=nil{t.Fatal(err)}
+  fields:=map[string]string{};for _,line:=range strings.Split(text,"\n"){pair:=strings.SplitN(line,"=",2);if len(pair)==2{fields[pair[0]]=pair[1]}}
+  awg:=p["amnezia-wg-option"].(map[string]any)
+  for name,value:=range awg {
+   if name=="version"{continue};key:=strings.ReplaceAll(name,"-","_");want:=fmt.Sprint(value)
+   if name=="header-protection-key"{data,_:=base64.StdEncoding.DecodeString(want);want=hex.EncodeToString(data)}
+   if value==false {if fields[key]!="false"&&fields[key]!="0"&&fields[key]!=""{t.Errorf("%s: unexpected true",name)};continue}
+   if value==true {if fields[key]!="true"&&fields[key]!="1"{t.Errorf("%s: true lost",name)};continue}
+   if want=="0"&&fields[key]=="" {continue} // IpcGet omits zero device ranges.
+   if fields[key]!=want {t.Errorf("%s: got %q want %q",name,fields[key],want)}
+  }
+  for key,value:=range map[string]any{"private_key":p["private-key"],"public_key":peer["public-key"],"preshared_key":peer["pre-shared-key"]}{data,_:=base64.StdEncoding.DecodeString(value.(string));if key=="private_key" {data[0]&=248;data[31]&=127;data[31]|=64};if fields[key]!=hex.EncodeToString(data){t.Errorf("%s lost",key)}}
+  if !(p["persistent-keepalive"]==0&&fields["persistent_keepalive_interval"]=="")&&fields["persistent_keepalive_interval"]!=fmt.Sprint(p["persistent-keepalive"]){t.Error("keepalive lost")}
+ })}
+}

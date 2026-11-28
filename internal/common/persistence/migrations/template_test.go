@@ -181,7 +181,7 @@ func testFreshStores(t *testing.T, db *sql.DB, dialect persistence.Dialect) {
 		{"users", "id", "uuid"}, {"user_activity", "user_id", "uuid"}, {"usage_records", "request_id", "uuid"}, {"vpn_state_intervals", "id", "uuid"},
 		{"auth_sessions", "user_id", "uuid"}, {"auth_sessions", "token_hash", "binary32"}, {"auth_sessions", "refresh_token_hash", "binary32"},
 		{"auth_recovery_codes", "code_hash", "binary32"}, {"agent_installations", "certificate_fingerprint_sha256", "binary32"},
-		{"short_links", "id", "binary32"}, {"user_portal_tokens", "token_encrypted", "text"},
+		{"connection_group_tokens", "token_hash", "binary32"}, {"user_portal_tokens", "token_encrypted", "text"},
 		{"hysteria_masquerade_filesets", "id", "binary32"},
 		{"hysteria2_node_configs", "masquerade_fileset_id", "binary32"},
 		{"hysteria2_node_configs", "applied_masquerade_fileset_id", "binary32"},
@@ -215,7 +215,7 @@ func testFreshStores(t *testing.T, db *sql.DB, dialect persistence.Dialect) {
 		}
 	}
 	var count int
-	if err := db.QueryRow("select count(*) from config_profiles").Scan(&count); err != nil || count != 3 {
+	if err := db.QueryRow("select count(*) from client_profiles").Scan(&count); err != nil || count != 18 {
 		t.Fatalf("seed profiles: %d %v", count, err)
 	}
 }

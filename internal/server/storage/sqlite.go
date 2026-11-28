@@ -198,60 +198,6 @@ func (s *SQLStore) UpdateUserStatus(id util.UUID, status model.UserStatus) (mode
 	return s.GetUser(id)
 }
 
-func (s *SQLStore) CreateIssuedConfig(c model.IssuedConfig) (model.IssuedConfig, error) {
-	t := now()
-	c.ID = NewID("cfg")
-	c.Status = model.StatusActive
-	c.CreatedAt = t
-	c.UpdatedAt = t
-	_, err := s.exec(`insert into issued_configs(id, connection_id, kind, slug, name, client, content_type, config_encrypted, status, created_at, updated_at) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.ID, c.ConnectionID, c.Kind, c.Slug, c.Name, c.Client, c.ContentType, c.Config, c.Status, ts(c.CreatedAt), ts(c.UpdatedAt))
-	return c, err
-}
-
-func (s *SQLStore) ListIssuedConfigs() ([]model.IssuedConfig, error) {
-	rows, err := s.query(`select id, connection_id, kind, slug, name, client, content_type, config_encrypted, status, created_at, updated_at from issued_configs order by created_at`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.IssuedConfig{}
-	for rows.Next() {
-		c, err := scanConfig(rows)
-		if err == nil {
-			out = append(out, c)
-		}
-	}
-	return out, rows.Err()
-}
-
-func (s *SQLStore) CreateConfigProfile(p model.ConfigProfile) (model.ConfigProfile, error) {
-	t := now()
-	p.ID = NewID("prf")
-	p.Status = model.StatusActive
-	p.CreatedAt = t
-	p.UpdatedAt = t
-	_, err := s.exec(`insert into config_profiles(id, protocol, kind, slug, name, client, content_type, config_template, status, created_at, updated_at) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ID, p.Protocol, p.Kind, p.Slug, p.Name, p.Client, p.ContentType, p.ConfigTemplate, p.Status, ts(p.CreatedAt), ts(p.UpdatedAt))
-	return p, err
-}
-
-func (s *SQLStore) ListConfigProfiles() []model.ConfigProfile {
-	rows, err := s.query(`select id, protocol, kind, slug, name, client, content_type, config_template, status, created_at, updated_at from config_profiles order by protocol, slug`)
-	if err != nil {
-		return []model.ConfigProfile{}
-	}
-	defer rows.Close()
-	out := []model.ConfigProfile{}
-	for rows.Next() {
-		p, err := scanProfile(rows)
-		if err == nil {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
 func isUniqueConstraintError(err error) bool {
 	if err == nil {
 		return false
@@ -691,13 +637,13 @@ func (s *SQLStore) CreatePolicyTag(tag model.PolicyTag) (model.PolicyTag, error)
 	if err != nil {
 		return model.PolicyTag{}, err
 	}
-	_, err = s.exec(`insert into policy_tags(id, slug, name, allowed_node_ids, connection_limit, status, created_at, updated_at) values(?, ?, ?, ?, ?, ?, ?, ?)`,
-		tag.ID, tag.Slug, tag.Name, string(allowed), tag.ConnectionLimit, tag.Status, ts(tag.CreatedAt), ts(tag.UpdatedAt))
+	_, err = s.exec(`insert into policy_tags(id, slug, name, allowed_node_ids, connection_limit, status, created_at, updated_at, all_nodes) values(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		tag.ID, tag.Slug, tag.Name, string(allowed), tag.ConnectionLimit, tag.Status, ts(tag.CreatedAt), ts(tag.UpdatedAt), boolInt(tag.AllNodes))
 	return tag, err
 }
 
 func (s *SQLStore) ListPolicyTags() []model.PolicyTag {
-	rows, err := s.query(`select id, slug, name, allowed_node_ids, connection_limit, status, created_at, updated_at from policy_tags order by slug`)
+	rows, err := s.query(`select id, slug, name, allowed_node_ids, connection_limit, status, created_at, updated_at, all_nodes from policy_tags order by slug`)
 	if err != nil {
 		return []model.PolicyTag{}
 	}
@@ -707,6 +653,34 @@ func (s *SQLStore) ListPolicyTags() []model.PolicyTag {
 		tag, err := scanPolicyTag(rows)
 		if err == nil {
 			out = append(out, tag)
+		}
+	}
+	rows.Close()
+	needsNodes := false
+	for _, tag := range out {
+		needsNodes = needsNodes || tag.AllNodes
+	}
+	if needsNodes {
+		nodeRows, err := s.query("select id from nodes where status in ('active','maintenance')")
+		if err != nil {
+			return []model.PolicyTag{}
+		}
+		defer nodeRows.Close()
+		ids := []util.UUID{}
+		for nodeRows.Next() {
+			var id util.UUID
+			if err := nodeRows.Scan(&id); err != nil {
+				return []model.PolicyTag{}
+			}
+			ids = append(ids, id)
+		}
+		if nodeRows.Err() != nil {
+			return []model.PolicyTag{}
+		}
+		for i := range out {
+			if out[i].AllNodes {
+				out[i].AllowedNodeIDs = append([]util.UUID{}, ids...)
+			}
 		}
 	}
 	return out
@@ -775,24 +749,6 @@ func scanUser(row scanner) (model.User, error) {
 	u.CreatedAt = parseTS(created)
 	u.UpdatedAt = parseTS(updated)
 	return userModel(u), convertErr(err)
-}
-
-func scanConfig(row scanner) (model.IssuedConfig, error) {
-	var c record.IssuedConfig
-	var created, updated string
-	err := row.Scan(&c.ID, &c.ConnectionID, &c.Kind, &c.Slug, &c.Name, &c.Client, &c.ContentType, &c.Config, &c.Status, &created, &updated)
-	c.CreatedAt = parseTS(created)
-	c.UpdatedAt = parseTS(updated)
-	return issuedConfigModel(c), convertErr(err)
-}
-
-func scanProfile(row scanner) (model.ConfigProfile, error) {
-	var p record.ConfigProfile
-	var created, updated string
-	err := row.Scan(&p.ID, &p.Protocol, &p.Kind, &p.Slug, &p.Name, &p.Client, &p.ContentType, &p.ConfigTemplate, &p.Status, &created, &updated)
-	p.CreatedAt = parseTS(created)
-	p.UpdatedAt = parseTS(updated)
-	return configProfileModel(p), convertErr(err)
 }
 
 func scanAuthIdentity(row scanner) (model.AuthIdentity, error) {
@@ -1020,7 +976,7 @@ func scanPolicyTag(row scanner) (model.PolicyTag, error) {
 	var tag record.PolicyTag
 	var allowed string
 	var created, updated string
-	err := row.Scan(&tag.ID, &tag.Slug, &tag.Name, &allowed, &tag.ConnectionLimit, &tag.Status, &created, &updated)
+	err := row.Scan(&tag.ID, &tag.Slug, &tag.Name, &allowed, &tag.ConnectionLimit, &tag.Status, &created, &updated, &tag.AllNodes)
 	_ = json.Unmarshal([]byte(allowed), &tag.AllowedNodeIDs)
 	tag.CreatedAt = parseTS(created)
 	tag.UpdatedAt = parseTS(updated)

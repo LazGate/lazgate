@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { message } from '@shared/uiText';
 
-import { uiText, uiLanguage } from '@shared/uiText';
+import { uiText } from '@shared/uiText';
 import { passwordInputAttributes } from '@shared/passwordInput';
 import { regionOptions } from '@shared/region';
 import { computed, inject, onUnmounted, ref, watch } from 'vue';

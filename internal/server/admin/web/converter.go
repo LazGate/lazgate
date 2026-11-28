@@ -20,11 +20,9 @@ type Converter interface {
 	// goverter:ignoreMissing
 	ToConnection(model.Connection) Connection
 	// goverter:ignoreMissing
-	ToIssuedConfig(model.IssuedConfig) IssuedConfig
-	ToIssuedConfigs([]model.IssuedConfig) []IssuedConfig
 	// goverter:ignoreMissing
-	ToConfigProfile(model.ConfigProfile) ConfigProfile
-	ToConfigProfiles([]model.ConfigProfile) []ConfigProfile
+	ToConfigProfile(model.ClientProfile) ConfigProfile
+	ToConfigProfiles([]model.ClientProfile) []ConfigProfile
 	// goverter:ignoreMissing
 	ToUserPortalToken(model.UserPortalToken) UserPortalToken
 	ToUserPortalTokens([]model.UserPortalToken) []UserPortalToken

@@ -27,7 +27,6 @@ func TestAuthRefreshFinalizesConnectionOnlyAfterAppliedAck(t *testing.T) {
 	bundle, err := st.CreateConnectionBundle(model.ConnectionBundle{
 		Connection:        model.Connection{UserID: user.ID, NodeID: node.ID, Name: "Phone", Protocol: model.ProtocolHysteria2},
 		Hysteria2Material: &model.Hysteria2ConnectionMaterial{Password: "secret", PasswordHash: "secret-hash"},
-		Configs:           []model.IssuedConfig{{Kind: model.ConfigHy2URI, Name: "Phone", Config: "hy2://secret@example"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +93,7 @@ func TestAuthRefreshStoredCompletionDoesNotContactAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := st.CreateConnectionBundle(model.ConnectionBundle{Connection: model.Connection{UserID: u.ID, NodeID: n.ID, Name: "Phone", Protocol: model.ProtocolHysteria2}, Hysteria2Material: &model.Hysteria2ConnectionMaterial{Password: "test", PasswordHash: "test"}, Configs: []model.IssuedConfig{{Kind: model.ConfigHy2URI, Name: "Phone", Config: "hy2://test@example.com"}}})
+	b, err := st.CreateConnectionBundle(model.ConnectionBundle{Connection: model.Connection{UserID: u.ID, NodeID: n.ID, Name: "Phone", Protocol: model.ProtocolHysteria2}, Hysteria2Material: &model.Hysteria2ConnectionMaterial{Password: "test", PasswordHash: "test"}})
 	if err != nil {
 		t.Fatal(err)
 	}

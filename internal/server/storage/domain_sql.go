@@ -13,7 +13,6 @@ import (
 
 	masqueprotocol "laz/internal/common/protocol/masque"
 
-	accesstoken "laz/internal/common/security/token"
 	"laz/internal/common/util"
 
 	agentprotocol "laz/internal/server/agent/common"
@@ -341,6 +340,22 @@ func (s *SQLStore) CreateConnectionBundle(bundle model.ConnectionBundle) (model.
 		}
 		return model.ConnectionBundle{}, err
 	}
+	if bundle.GroupID.IsZero() {
+		bundle.GroupID = v.ID
+	}
+	if _, err = tx.Exec(s.rebind(`insert into connection_groups(id,user_id,name,created_at) values(?,?,?,?) on conflict(id) do nothing`), s.sqlArgs(bundle.GroupID, v.UserID, v.Name, ts(t))...); err != nil {
+		return model.ConnectionBundle{}, err
+	}
+	var owner util.UUID
+	if err = tx.QueryRow(s.rebind(`select user_id from connection_groups where id=?`), s.sqlArgs(bundle.GroupID)...).Scan(&owner); err != nil {
+		return model.ConnectionBundle{}, err
+	}
+	if owner != v.UserID {
+		return model.ConnectionBundle{}, storageerrors.ErrConflict
+	}
+	if _, err = tx.Exec(s.rebind(`insert into connection_group_members(connection_id,group_id) values(?,?)`), s.sqlArgs(v.ID, bundle.GroupID)...); err != nil {
+		return model.ConnectionBundle{}, err
+	}
 	bundle.Connection = v
 	if bundle.MasqueMaterial != nil {
 		material := *bundle.MasqueMaterial
@@ -369,14 +384,7 @@ func (s *SQLStore) CreateConnectionBundle(bundle model.ConnectionBundle) (model.
 		}
 		bundle.AmneziaWGMaterial = &material
 	}
-	for i := range bundle.Configs {
-		config := &bundle.Configs[i]
-		config.ID, config.ConnectionID, config.Status = NewID("cfg"), v.ID, model.StatusActive
-		config.CreatedAt, config.UpdatedAt = t, t
-		if _, err = tx.Exec(s.rebind(`insert into issued_configs(id, connection_id, kind, slug, name, client, content_type, config_encrypted, status, created_at, updated_at) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), s.sqlArgs(config.ID, config.ConnectionID, config.Kind, config.Slug, config.Name, config.Client, config.ContentType, config.Config, config.Status, ts(t), ts(t))...); err != nil {
-			return model.ConnectionBundle{}, err
-		}
-	}
+
 	if err = tx.Commit(); err != nil {
 		return model.ConnectionBundle{}, err
 	}
@@ -385,14 +393,7 @@ func (s *SQLStore) CreateConnectionBundle(bundle model.ConnectionBundle) (model.
 
 func validateConnectionBundle(node model.Node, bundle model.ConnectionBundle) error {
 	connection := bundle.Connection
-	if len(bundle.Configs) == 0 {
-		return errors.New("connection requires at least one issued config")
-	}
-	for _, config := range bundle.Configs {
-		if config.Kind == "" || strings.TrimSpace(config.Name) == "" || strings.TrimSpace(config.Config) == "" {
-			return errors.New("issued config kind, name and content are required")
-		}
-	}
+
 	switch node.Type {
 	case model.NodeTypeNativeMasque:
 		if connection.Protocol != model.ProtocolMasque || bundle.MasqueMaterial == nil || bundle.Hysteria2Material != nil || bundle.AmneziaWGMaterial != nil {
@@ -494,9 +495,7 @@ func (s *SQLStore) FinalizeConnectionsForAuthSnapshot(nodeID util.UUID, userID u
 		v.AppliedStatus = v.DesiredStatus
 		v.AppliedVersionMS = v.DesiredVersionMS
 		if v.DesiredStatus == model.ConnectionStatusDeleted {
-			if _, err = tx.Exec(s.rebind(`update issued_configs set status = ?, updated_at = ? where connection_id = ? and status != ?`), s.sqlArgs(model.StatusDeleted, ts(now()), v.ID, model.StatusDeleted)...); err != nil {
-				return nil, err
-			}
+
 		}
 	}
 	if err = tx.Commit(); err != nil {
@@ -842,76 +841,13 @@ func (s *SQLStore) TouchConnectionSubscriptionToken(id util.UUID) error {
 
 const connectionSubscriptionTokenSelect = `select id, connection_id, token_encrypted, token_hash, status, expires_at, last_used_at, created_at, updated_at from connection_subscription_tokens`
 
-func (s *SQLStore) CreateShortLink(v model.ShortLink) (model.ShortLink, error) {
-	if v.ID.IsZero() {
-		var err error
-		v.ID, err = accesstoken.New()
-		if err != nil {
-			return model.ShortLink{}, err
-		}
-	}
-	if v.Status == "" {
-		v.Status = model.StatusActive
-	}
-	v.CreatedAt = now()
-	_, err := s.exec(`insert into short_links(id, subscription_token_id, profile, encrypted_url, status, created_at) values(?, ?, ?, ?, ?, ?)`, v.ID, v.SubscriptionTokenID, v.Profile, v.EncryptedURL, v.Status, ts(v.CreatedAt))
-	return v, err
-}
-
-func (s *SQLStore) GetShortLink(id accesstoken.Token) (model.ShortLink, error) {
-	return scanShortLink(s.queryRow(shortLinkSelect+` where id = ?`, id))
-}
-
-func (s *SQLStore) GetShortLinkByTokenProfile(tokenID util.UUID, profile string) (model.ShortLink, error) {
-	return scanShortLink(s.queryRow(shortLinkSelect+` where subscription_token_id = ? and profile = ?`, tokenID, profile))
-}
-
-const shortLinkSelect = `select id, subscription_token_id, profile, encrypted_url, status, created_at from short_links`
-
 func (s *SQLStore) Summary(userID util.UUID) (model.UserSummary, error) {
-	user, err := s.GetUser(userID)
+	summary, err := s.SummaryMetadata(userID)
 	if err != nil {
-		return model.UserSummary{}, err
+		return summary, err
 	}
-	connections, err := s.UserConnections(userID)
-	if err != nil {
-		return model.UserSummary{}, err
-	}
-	var configs []model.IssuedConfig
-	rows, err := s.query(`select id,connection_id,kind,slug,name,client,content_type,config_encrypted,status,created_at,updated_at from issued_configs where connection_id in (select id from connections where user_id=?) order by created_at,id`, userID)
-	if err != nil {
-		return model.UserSummary{}, err
-	}
-	for rows.Next() {
-		config, err := scanConfig(rows)
-		if err != nil {
-			rows.Close()
-			return model.UserSummary{}, err
-		}
-		configs = append(configs, config)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return model.UserSummary{}, err
-	}
-	var profiles []model.ConfigProfile
-	rows, err = s.query(`select id,protocol,kind,slug,name,client,content_type,config_template,status,created_at,updated_at from config_profiles where status='active' and protocol in (select protocol from connections where user_id=? and desired_status<>'deleted') order by protocol,slug`, userID)
-	if err != nil {
-		return model.UserSummary{}, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		profile, err := scanProfile(rows)
-		if err != nil {
-			return model.UserSummary{}, err
-		}
-		profiles = append(profiles, profile)
-	}
-	if err := rows.Err(); err != nil {
-		return model.UserSummary{}, err
-	}
-	return model.UserSummary{User: user, Connections: connections, Configs: configs, Profiles: profiles, Generated: now()}, nil
+	summary.Profiles, err = s.ListClientProfiles("")
+	return summary, err
 }
 
 func scanNode(row scanner) (model.Node, error) {
@@ -1012,12 +948,4 @@ func (s *SQLStore) scanConnectionSubscriptionToken(row scanner) (model.Connectio
 	result := connectionSubscriptionTokenModel(v)
 	result.Token, err = s.decryptToken(v.TokenEncrypted)
 	return result, err
-}
-
-func scanShortLink(row scanner) (model.ShortLink, error) {
-	var v model.ShortLink
-	var created string
-	err := row.Scan(&v.ID, &v.SubscriptionTokenID, &v.Profile, &v.EncryptedURL, &v.Status, &created)
-	v.CreatedAt = parseTS(created)
-	return v, convertErr(err)
 }

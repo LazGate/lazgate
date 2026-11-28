@@ -73,21 +73,20 @@ func (c *ConverterImpl) ToAuditLogs(source []model.AuditLog) []AuditLog {
 	}
 	return webAuditLogList
 }
-func (c *ConverterImpl) ToConfigProfile(source model.ConfigProfile) ConfigProfile {
+func (c *ConverterImpl) ToConfigProfile(source model.ClientProfile) ConfigProfile {
 	var webConfigProfile ConfigProfile
+	webConfigProfile.GroupID = c.utilUUIDToUtilUUID(source.GroupID)
+	webConfigProfile.Client = source.Client
 	webConfigProfile.ID = c.utilUUIDToUtilUUID(source.ID)
-	webConfigProfile.Protocol = source.Protocol
-	webConfigProfile.Kind = source.Kind
 	webConfigProfile.Slug = source.Slug
 	webConfigProfile.Name = source.Name
-	webConfigProfile.Client = source.Client
-	webConfigProfile.ContentType = source.ContentType
+	webConfigProfile.Description = source.Description
 	webConfigProfile.Status = source.Status
 	webConfigProfile.CreatedAt = c.timeTimeToTimeTime(source.CreatedAt)
 	webConfigProfile.UpdatedAt = c.timeTimeToTimeTime(source.UpdatedAt)
 	return webConfigProfile
 }
-func (c *ConverterImpl) ToConfigProfiles(source []model.ConfigProfile) []ConfigProfile {
+func (c *ConverterImpl) ToConfigProfiles(source []model.ClientProfile) []ConfigProfile {
 	var webConfigProfileList []ConfigProfile
 	if source != nil {
 		webConfigProfileList = make([]ConfigProfile, len(source))
@@ -113,30 +112,6 @@ func (c *ConverterImpl) ToConnection(source model.Connection) Connection {
 	webConnection.CreatedAt = c.timeTimeToTimeTime(source.CreatedAt)
 	webConnection.UpdatedAt = c.timeTimeToTimeTime(source.UpdatedAt)
 	return webConnection
-}
-func (c *ConverterImpl) ToIssuedConfig(source model.IssuedConfig) IssuedConfig {
-	var webIssuedConfig IssuedConfig
-	webIssuedConfig.ID = c.utilUUIDToUtilUUID(source.ID)
-	webIssuedConfig.ConnectionID = c.utilUUIDToUtilUUID(source.ConnectionID)
-	webIssuedConfig.Kind = source.Kind
-	webIssuedConfig.Slug = source.Slug
-	webIssuedConfig.Name = source.Name
-	webIssuedConfig.Client = source.Client
-	webIssuedConfig.ContentType = source.ContentType
-	webIssuedConfig.Status = source.Status
-	webIssuedConfig.CreatedAt = c.timeTimeToTimeTime(source.CreatedAt)
-	webIssuedConfig.UpdatedAt = c.timeTimeToTimeTime(source.UpdatedAt)
-	return webIssuedConfig
-}
-func (c *ConverterImpl) ToIssuedConfigs(source []model.IssuedConfig) []IssuedConfig {
-	var webIssuedConfigList []IssuedConfig
-	if source != nil {
-		webIssuedConfigList = make([]IssuedConfig, len(source))
-		for i := 0; i < len(source); i++ {
-			webIssuedConfigList[i] = c.ToIssuedConfig(source[i])
-		}
-	}
-	return webIssuedConfigList
 }
 func (c *ConverterImpl) ToNode(source model.Node) Node {
 	var webNode Node

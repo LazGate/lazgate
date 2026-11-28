@@ -50,3 +50,27 @@ it.each([0, 2, 3])('uses assigned nodes and remaining capacity with %i existing 
   expect(document.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(used===3);
  }finally{app.unmount();host.remove()}
 });
+
+it('does not select servers after choosing a policy and submits a user without connections', async () => {
+  const json = vi.fn(async (path: string, _options?: { body?: unknown }) => path === '/access-policies/choices'
+    ? { items: [{ id: 'p', name: 'Basic', allowed_node_ids: ['node'], connection_limit: 1 }] }
+    : { user: { id: 'user' }, results: [] });
+  const host = document.createElement('div'); document.body.append(host);
+  const app = createApp(() => h(UserDialog, { nodes: [{ id: 'node', name: 'Main', type: 'native_hysteria', status: 'active' }] }));
+  app.use(createAppI18n('en')); app.provide(adminContext, { json } as unknown as AdminSession); app.mount(host);
+  try {
+    await vi.waitFor(() => expect(document.querySelector('.el-select.is-disabled')).toBeNull());
+    (document.querySelector('.el-select__wrapper') as HTMLElement).click();
+    await vi.waitFor(() => expect([...document.querySelectorAll('.el-select-dropdown__item')].some(item => item.textContent === 'Basic')).toBe(true));
+    ([...document.querySelectorAll('.el-select-dropdown__item')].find(item => item.textContent === 'Basic') as HTMLElement).click();
+    await vi.waitFor(() => expect(document.querySelectorAll('.node-option-list input')).toHaveLength(1));
+    expect(document.querySelector<HTMLInputElement>('.node-option-list input')?.checked).toBe(false);
+    expect(document.querySelector<HTMLInputElement>('input[name="connection_name"]')?.disabled).toBe(true);
+    const name = document.querySelector<HTMLInputElement>('input[name="display_name"]')!;
+    name.value = 'John'; name.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(json.mock.calls.some(([path]) => path === '/enrollments')).toBe(true));
+    expect(json.mock.calls.find(([path]) => path === '/enrollments')?.[1]?.body).toMatchObject({ node_ids: [], connection_name: '', policy_ids: ['p'] });
+  } finally { app.unmount(); host.remove(); uiLanguage.value = 'ru' }
+});

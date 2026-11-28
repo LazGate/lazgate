@@ -194,11 +194,11 @@ func ValidateIPv4Address(label string, value string) (string, error) {
 func ValidateDNS(value string) (string, error) {
 	entries := splitCSV(value)
 	if len(entries) == 0 {
-		return "", fmt.Errorf("amneziawg DNS requires at least one IPv4 address")
+		return "", fmt.Errorf("amneziawg DNS requires at least one IP address")
 	}
 	for _, entry := range entries {
-		if _, err := ValidateIPv4Address("DNS entry", entry); err != nil {
-			return "", err
+		if ip := net.ParseIP(entry); ip == nil {
+			return "", fmt.Errorf("amneziawg DNS entry must be an IP address")
 		}
 	}
 	return strings.Join(entries, ", "), nil

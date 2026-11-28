@@ -32,7 +32,6 @@ func TestSyncSQLFiltersBeforePagination(t *testing.T) {
 			for i := range ids {
 				ids[i] = util.MustParse(fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1))
 				b := model.ConnectionBundle{Connection: model.Connection{ID: ids[i], NodeID: n.ID, UserID: u.ID, Protocol: kind, Name: fmt.Sprint(i)}}
-				b.Configs = []model.IssuedConfig{{Kind: "test", Name: "sync", Config: "test"}}
 				switch kind {
 				case model.ProtocolHysteria2:
 					b.Hysteria2Material = &model.Hysteria2ConnectionMaterial{PasswordHash: "hash", Password: "secret"}

@@ -14,7 +14,7 @@ import { validPassword, type Session } from './service';
 
 const context = inject(authContext)!;
 const route = useRoute();
-const { t, locale } = useI18n();
+const { t } = useI18n();
 async function saveLocalPreferences(preferences: UserPreferences) { saveBrowserPreferences(preferences) }
 const invitation = computed(() => route.name === 'invite');
 const fields = reactive({ login: '', password: '', confirmation: '', code: '', displayName: '' });

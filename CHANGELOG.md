@@ -1,0 +1,79 @@
+# Changelog
+
+[English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
+
+## 0.1.1
+
+### Breaking Changes
+
+**A clean installation is required. Existing server and agent databases cannot
+be upgraded to this version.** With no active users, this release intentionally
+removes backward compatibility instead of maintaining an upgrade path from 0.1.0.
+
+- Historical migrations are consolidated into initial schemas for clean
+  installations. The migration mechanism remains available for future changes.
+- Stored configuration exports and the old routing-profile model are replaced
+  by exports generated on demand and independent client profiles grouped by purpose.
+- Legacy Happ short links, encrypted URLs and subscription routes `/c/`, `/hp/`
+  and `/sub/` are removed. Import new configurations and subscription URLs after
+  the clean installation; previous credentials and links are not carried over.
+
+### Added
+
+- Hysteria2 exports for Hiddify, sing-box, V2Box, Clash Mi and Karing, alongside
+  Happ and a plain Hysteria2 connection URI.
+- AmneziaWG exports for Hiddify, Clash Mi and Karing, with compatibility checks
+  for server parameters and routing support where the client can represent it.
+- Independent All, Telegram and Social AI routing profiles for supported clients,
+  including domain-based Apple Network Relay profiles.
+- Persistent connection groups and multi-server subscriptions, including combined
+  Hysteria2 and AmneziaWG subscriptions for compatible clients.
+- Application website, store and download links, plus Apple Network Relay import
+  and usage instructions.
+- Default `Free` access policy: all current and future VPN servers and unlimited
+  connections. Assignment to users remains explicit. The all-servers option is
+  also available in the policy editor.
+- Reproducible client compatibility checks in the local development tools.
+- Bilingual changelogs and release descriptions generated from the matching
+  version, issue templates, Dependabot updates and tests for pull requests.
+
+### Changed
+
+- The user page selects a group, protocol, connection set, application and routing
+  profile. All connections is offered first; applications have a predefined order
+  that prioritizes routing support.
+- Client exports use current server settings and shared connection credentials;
+  choosing another application does not create a new connection.
+- Happ subscriptions use ordinary URLs without URL encryption.
+- Creating a user selects no VPN servers by default. Creating a user without
+  selected servers does not create a connection.
+
+### Fixed
+
+- Expired sessions redirect configuration and QR requests to authentication
+  instead of leaving the user on a retry screen.
+- Incompatible client settings show specific explanations, including Hiddify,
+  instead of silently hiding the application.
+- Removed unused API handlers, frontend imports and arguments, and duplicate
+  export processing.
+
+## 0.1.0
+
+Initial public release. Experimental software: stability has been assessed in
+test environments, not established through broad production use.
+
+- Self-hosted management of Hysteria2, AmneziaWG 3.1 and MASQUE servers.
+- Browser and console installation, guided VPN setup and editing, operation
+  progress, rollback, maintenance mode and an operation journal.
+- User administration, access policies and a personal `/client/` workspace for
+  creating and managing device connections.
+- Hysteria2 subscriptions for Happ, AmneziaVPN configurations, MASQUE JSON and
+  Apple Network Relay profiles with password or client-certificate authentication.
+- Cascades: Hysteria2 to Hysteria2, AmneziaWG to AmneziaWG, and MASQUE to AmneziaWG,
+  with routing rules and separate transit traffic accounting.
+- IPv4/IPv6 configuration, server IP changes and dynamic DNS providers.
+- Traffic statistics, downtime timelines, external availability monitoring,
+  diagnostics, audit and administrator notifications.
+- Local buffering of statistics during management-server outages.
+- English and Russian interfaces, light/dark/system themes, SQLite and PostgreSQL
+  server storage, and a local Docker development environment.

@@ -24,7 +24,7 @@ func (c *policyCreator) SelectEnrollmentNodes(ids []util.UUID) ([]model.Node, er
 	}
 	return nodes, nil
 }
-func (c *policyCreator) CreateEnrollmentConnection(context.Context, model.Node, model.User, string) (connections.ConnectionResult, error) {
+func (c *policyCreator) CreateEnrollmentConnection(context.Context, model.Node, model.User, string, util.UUID) (connections.ConnectionResult, error) {
 	c.calls++
 	return connections.ConnectionResult{}, nil
 }
@@ -37,6 +37,7 @@ func TestEnrollmentPolicyLimits(t *testing.T) {
 		fail   bool
 	}{
 		{"no-policy", 0, false, nil, false},
+		{"policy-without-servers", 2, true, nil, false},
 		{"no-policy-node", 0, false, []util.UUID{userTestUUID("one")}, true},
 		{"allowed", 1, true, []util.UUID{userTestUUID("one")}, false},
 		{"over-limit", 1, true, []util.UUID{userTestUUID("one"), userTestUUID("two")}, true},
@@ -64,6 +65,9 @@ func TestEnrollmentPolicyLimits(t *testing.T) {
 			creator := &policyCreator{}
 			service := NewUsers(st, creator)
 			input := EnrollmentInput{Username: "test", ConnectionName: "Phone", NodeIDs: tc.nodes}
+			if len(tc.nodes) == 0 {
+				input.ConnectionName = ""
+			}
 			if tc.policy {
 				input.PolicyIDs = []util.UUID{tag.ID}
 			}
@@ -85,6 +89,12 @@ func TestEnrollmentPolicyLimits(t *testing.T) {
 			}
 			if result.User.ID.IsZero() {
 				t.Fatal("user missing")
+			}
+			if len(tc.nodes) == 0 {
+				groups, e := st.ConnectionGroups(result.User.ID)
+				if e != nil || len(groups) != 0 || len(result.Summary.Connections) != 0 {
+					t.Fatal("empty enrollment created connections or groups", e)
+				}
 			}
 		})
 	}

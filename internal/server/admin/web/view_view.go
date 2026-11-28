@@ -47,33 +47,20 @@ type ConnectionSummary struct {
 type UserSummary struct {
 	User        User                `json:"user"`
 	Connections []ConnectionSummary `json:"connections"`
-	Configs     []IssuedConfig      `json:"configs"`
 	Profiles    []ConfigProfile     `json:"profiles"`
 	Generated   time.Time           `json:"generated_at"`
 }
-type IssuedConfig struct {
-	ID           util.UUID        `json:"id"`
-	ConnectionID util.UUID        `json:"connection_id"`
-	Kind         model.ConfigKind `json:"kind"`
-	Slug         string           `json:"slug,omitempty"`
-	Name         string           `json:"name"`
-	Client       string           `json:"client,omitempty"`
-	ContentType  string           `json:"content_type,omitempty"`
-	Status       model.Status     `json:"status"`
-	CreatedAt    time.Time        `json:"created_at"`
-	UpdatedAt    time.Time        `json:"updated_at"`
-}
+
 type ConfigProfile struct {
-	ID          util.UUID        `json:"id"`
-	Protocol    model.Protocol   `json:"protocol"`
-	Kind        model.ConfigKind `json:"kind"`
-	Slug        string           `json:"slug"`
-	Name        string           `json:"name"`
-	Client      string           `json:"client,omitempty"`
-	ContentType string           `json:"content_type,omitempty"`
-	Status      model.Status     `json:"status"`
-	CreatedAt   time.Time        `json:"created_at"`
-	UpdatedAt   time.Time        `json:"updated_at"`
+	GroupID     util.UUID    `json:"group_id"`
+	Client      string       `json:"client"`
+	ID          util.UUID    `json:"id"`
+	Slug        string       `json:"slug"`
+	Name        string       `json:"name"`
+	Description string       `json:"description"`
+	Status      model.Status `json:"status"`
+	CreatedAt   time.Time    `json:"created_at"`
+	UpdatedAt   time.Time    `json:"updated_at"`
 }
 type UserPortalToken struct {
 	ID         util.UUID    `json:"id"`
@@ -130,11 +117,10 @@ func ConnectionSummaries(v []model.ConnectionSummary) []ConnectionSummary {
 	return out
 }
 func Summary(v model.UserSummary) UserSummary {
-	return UserSummary{User: UserItem(v.User), Connections: ConnectionSummaries(v.Connections), Configs: IssuedConfigs(v.Configs), Profiles: ConfigProfiles(v.Profiles), Generated: v.Generated}
+	return UserSummary{User: UserItem(v.User), Connections: ConnectionSummaries(v.Connections), Profiles: ConfigProfiles(v.Profiles), Generated: v.Generated}
 }
-func IssuedConfigs(v []model.IssuedConfig) []IssuedConfig { return converter.ToIssuedConfigs(v) }
 
-func ConfigProfiles(v []model.ConfigProfile) []ConfigProfile { return converter.ToConfigProfiles(v) }
+func ConfigProfiles(v []model.ClientProfile) []ConfigProfile { return converter.ToConfigProfiles(v) }
 
 func UserPortalTokens(v []model.UserPortalToken) []UserPortalToken {
 	return converter.ToUserPortalTokens(v)

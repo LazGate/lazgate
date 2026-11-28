@@ -27,6 +27,7 @@ import AppTable from "@shared/AppTable";
 import { adminContext } from "../context";
 import { publicError } from "@shared/error";
 interface Policy {
+  all_nodes: boolean;
   id: string;
   name: string;
   allowed_node_ids: string[];
@@ -54,6 +55,7 @@ const form = ref<FormInstance>();
 const draft = reactive<Policy>({
   id: "",
   name: "",
+  all_nodes: false,
   allowed_node_ids: [],
   connection_limit: 3,
   user_ids: [],
@@ -111,13 +113,15 @@ function edit(policy?: Policy) {
     policy
       ? {
           ...policy,
+          all_nodes: !!policy.all_nodes,
           allowed_node_ids: [...policy.allowed_node_ids],
           user_ids: [...policy.user_ids],
         }
       : {
           id: "",
           name: "",
-          allowed_node_ids: [],
+          all_nodes: false,
+  allowed_node_ids: [],
           connection_limit: 3,
           user_ids: [],
         },
@@ -148,7 +152,8 @@ async function save() {
         method: draft.id ? "PUT" : "POST",
         body: {
           name: draft.name,
-          allowed_node_ids: draft.allowed_node_ids,
+          all_nodes: draft.all_nodes,
+          allowed_node_ids: draft.all_nodes ? [] : draft.allowed_node_ids,
           connection_limit: limit,
           user_ids: draft.user_ids,
         },
@@ -241,7 +246,7 @@ onUnmounted(() => {
     <ElTableColumn prop="name" :label="uiText(message('Name', 'resource'))" min-width="180" />
     <ElTableColumn :label="uiText('Servers')" min-width="200"
       ><template #default="{ row }">{{
-        row.allowed_node_ids
+        row.all_nodes ? uiText('All current and future servers') : row.allowed_node_ids
           .map((id: string) => nodeNames.get(id) || uiText("Deleted server"))
           .join(", ") || uiText("No allowed servers")
       }}</template></ElTableColumn
@@ -309,7 +314,8 @@ onUnmounted(() => {
       <ElFormItem :label="uiText(message('Name', 'resource'))" prop="name"
         ><ElInput v-model="draft.name" maxlength="80"
       /></ElFormItem>
-      <ElFormItem :label="uiText('Available servers')"
+      <ElFormItem><ElCheckbox v-model="draft.all_nodes">{{ uiText('All current and future servers') }}</ElCheckbox></ElFormItem>
+      <ElFormItem v-if="!draft.all_nodes" :label="uiText('Available servers')"
         ><ElSelect
           v-model="draft.allowed_node_ids"
           multiple

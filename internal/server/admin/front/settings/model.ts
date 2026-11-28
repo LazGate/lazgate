@@ -1,4 +1,4 @@
-import { uiText, uiLanguage } from '@shared/uiText';
+import { uiText } from '@shared/uiText';
 import ipaddr from 'ipaddr.js';
 
 // Protocol settings are heterogeneous JSON documents defined by the server API.

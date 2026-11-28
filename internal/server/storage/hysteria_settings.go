@@ -24,7 +24,7 @@ func (s *SQLStore) ListHysteria2ConfigSources(nodeID util.UUID) ([]model.Hysteri
 	return result, rows.Err()
 }
 
-func (s *SQLStore) UpdateHysteria2NodeConfig(c model.Hysteria2NodeConfig, expected int64, configs []model.IssuedConfig, network *provisioning.NetworkSettings) error {
+func (s *SQLStore) UpdateHysteria2NodeConfig(c model.Hysteria2NodeConfig, expected int64, network *provisioning.NetworkSettings) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -40,18 +40,6 @@ func (s *SQLStore) UpdateHysteria2NodeConfig(c model.Hysteria2NodeConfig, expect
 	}
 	if n != 1 {
 		return storageerrors.ErrConflict
-	}
-	var count int
-	if err = tx.QueryRow(s.rebind(`select count(*) from connections where node_id=? and desired_status != ?`), s.sqlArgs(c.NodeID, model.ConnectionStatusDeleted)...).Scan(&count); err != nil {
-		return err
-	}
-	if count != len(configs) {
-		return storageerrors.ErrConflict
-	}
-	for _, v := range configs {
-		if _, err = tx.Exec(s.rebind(`update issued_configs set config_encrypted=?, updated_at=? where connection_id=? and kind=? and status != ?`), s.sqlArgs(v.Config, ts(c.UpdatedAt), v.ConnectionID, model.ConfigHy2URI, model.StatusDeleted)...); err != nil {
-			return err
-		}
 	}
 	if err = s.saveNodeNetworkSettingsTx(tx, c.NodeID, network); err != nil {
 		return err

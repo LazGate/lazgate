@@ -12,7 +12,6 @@ import (
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/common/model"
-	profiles "laz/internal/server/subscriptions"
 )
 
 type Input struct {
@@ -34,7 +33,7 @@ type Store interface {
 	GetHysteriaFileSetManifest(digest.SHA256) (string, error)
 	GetNode(util.UUID) (model.Node, error)
 	GetHysteria2NodeConfig(util.UUID) (model.Hysteria2NodeConfig, error)
-	UpdateHysteria2NodeConfig(model.Hysteria2NodeConfig, int64, []model.IssuedConfig, *provisioning.NetworkSettings) error
+	UpdateHysteria2NodeConfig(model.Hysteria2NodeConfig, int64, *provisioning.NetworkSettings) error
 	ListHysteria2ConfigSources(util.UUID) ([]model.Hysteria2ConfigSource, error)
 }
 
@@ -189,14 +188,5 @@ func Candidate(st Store, c model.Hysteria2NodeConfig, in Input) (model.Hysteria2
 }
 
 func Publish(st Store, c model.Hysteria2NodeConfig, expected int64, network *provisioning.NetworkSettings) error {
-	node, err := st.GetNode(c.NodeID)
-	if err != nil {
-		return err
-	}
-	sources, err := st.ListHysteria2ConfigSources(c.NodeID)
-	if err != nil {
-		return err
-	}
-	issued := profiles.Hysteria(node, c, sources)
-	return st.UpdateHysteria2NodeConfig(c, expected, issued, network)
+	return st.UpdateHysteria2NodeConfig(c, expected, network)
 }

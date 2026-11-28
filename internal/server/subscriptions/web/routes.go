@@ -6,30 +6,33 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/httprate"
+	httpx "laz/internal/server/common/web"
 
 	"laz/internal/server/common/web/ratelimit"
 	subscriptionssvc "laz/internal/server/subscriptions"
 )
 
 type App struct {
-	access        *subscriptionssvc.Access
-	store         Store
-	subscriptions *subscriptionssvc.Service
-	rateLimits    ratelimit.Config
+	absoluteURL func(*http.Request, string) string
+	access      *subscriptionssvc.Access
+	store       Store
+	rateLimits  ratelimit.Config
 }
 type Config struct {
-	Store         Store
-	Subscriptions *subscriptionssvc.Service
-	RateLimits    ratelimit.Config
+	AbsoluteURL func(*http.Request, string) string
+	Store       Store
+	RateLimits  ratelimit.Config
 }
 
 func New(c Config) *App {
-	return &App{access: subscriptionssvc.NewAccess(c.Store), store: c.Store, subscriptions: c.Subscriptions, rateLimits: c.RateLimits.Normalize()}
+	if c.AbsoluteURL == nil {
+		c.AbsoluteURL = httpx.AbsoluteURL("")
+	}
+	return &App{absoluteURL: c.AbsoluteURL, access: subscriptionssvc.NewAccess(c.Store), store: c.Store, rateLimits: c.RateLimits.Normalize()}
 }
 func (a *App) Mount(router chi.Router) {
-	router.With(a.limitByIP(a.rateLimits.SubscriptionsPerMinute)).HandleFunc("/c/*", a.shortSubscription)
-	router.With(a.limitByIP(a.rateLimits.SubscriptionsPerMinute)).HandleFunc("/hp/*", a.hpSubscription)
-	router.With(a.limitByIP(a.rateLimits.SubscriptionsPerMinute)).HandleFunc("/sub/*", a.subscription)
+	router.With(a.limitByIP(a.rateLimits.SubscriptionsPerMinute)).Get("/export-group/*", a.groupRepresentation)
+	router.With(a.limitByIP(a.rateLimits.SubscriptionsPerMinute)).Get("/export/*", a.representation)
 }
 func (a *App) limitByIP(limit int) func(http.Handler) http.Handler {
 	if !a.rateLimits.Enabled {

@@ -1,12 +1,10 @@
 package web
 
 import (
-	"encoding/json"
 	"time"
 
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
-	"laz/internal/server/subscriptions"
 )
 
 type User struct {
@@ -40,28 +38,17 @@ type ConnectionSummary struct {
 	Connection Connection `json:"connection"`
 	Node       Node       `json:"node"`
 }
-type IssuedConfig struct {
-	ID           util.UUID        `json:"id"`
-	ConnectionID util.UUID        `json:"connection_id"`
-	Kind         model.ConfigKind `json:"kind"`
-	Slug         string           `json:"slug,omitempty"`
-	Name         string           `json:"name"`
-	Client       string           `json:"client,omitempty"`
-	ContentType  string           `json:"content_type,omitempty"`
-	Config       string           `json:"config"`
-	ImportURL    string           `json:"import_url,omitempty"`
-	Status       model.Status     `json:"status"`
-}
+
 type ConfigProfile struct {
-	ID          util.UUID        `json:"id"`
-	Protocol    model.Protocol   `json:"protocol"`
-	Kind        model.ConfigKind `json:"kind"`
-	Slug        string           `json:"slug"`
-	Name        string           `json:"name"`
-	Client      string           `json:"client,omitempty"`
-	ContentType string           `json:"content_type,omitempty"`
-	Description string           `json:"description,omitempty"`
-	Status      model.Status     `json:"status"`
+	GroupID     util.UUID    `json:"group_id"`
+	Client      string       `json:"client"`
+	ID          util.UUID    `json:"id"`
+	Slug        string       `json:"slug"`
+	Name        string       `json:"name"`
+	Description string       `json:"description"`
+	Status      model.Status `json:"status"`
+	CreatedAt   time.Time    `json:"created_at"`
+	UpdatedAt   time.Time    `json:"updated_at"`
 }
 type Session struct {
 	ID        util.UUID    `json:"id"`
@@ -88,53 +75,22 @@ func ConnectionItem(v model.Connection) Connection {
 	out.Pending = v.Pending()
 	return out
 }
-func IssuedConfigItem(v model.IssuedConfig) IssuedConfig {
-	out := converter.ToIssuedConfig(v)
-	if v.Kind == model.ConfigAmneziaConf || v.Kind == model.ConfigAmneziaVPN {
-		out.ImportURL, _ = subscriptions.AmneziaImportURL(v)
-	}
-	return out
-}
-func ConfigProfileItem(v model.ConfigProfile) ConfigProfile {
-	out := converter.ToConfigProfile(v)
-	var p struct {
-		Description string `json:"description"`
-	}
-	if json.Unmarshal([]byte(v.ConfigTemplate), &p) == nil {
-		out.Description = p.Description
-	}
-	return out
-}
+func ConfigProfileItem(v model.ClientProfile) ConfigProfile { return converter.ToConfigProfile(v) }
+
 func SessionItem(v model.SessionView) Session { return converter.ToSession(v) }
 func Summary(summary model.UserSummary) map[string]any {
-	return map[string]any{"user": UserItem(summary.User), "connections": ActiveConnections(summary), "configs": ActiveConfigs(summary), "profiles": ActiveProfiles(summary), "generated_at": summary.Generated}
-}
-func ActiveConfigs(summary model.UserSummary) []IssuedConfig {
-	active := map[util.UUID]bool{}
-	for _, v := range activeConnections(summary) {
-		active[v.Connection.ID] = true
-	}
-	out := []IssuedConfig{}
-	for _, v := range summary.Configs {
-		if v.Status == model.StatusActive && active[v.ConnectionID] && v.Kind != model.ConfigHy2URI {
-			out = append(out, IssuedConfigItem(v))
-		}
-	}
-	return out
+	return map[string]any{"user": UserItem(summary.User), "connections": ActiveConnections(summary), "profiles": ActiveProfiles(summary), "generated_at": summary.Generated}
 }
 func ActiveProfiles(summary model.UserSummary) []ConfigProfile {
-	protocols := map[model.Protocol]bool{}
-	for _, v := range activeConnections(summary) {
-		protocols[v.Connection.Protocol] = true
-	}
 	out := []ConfigProfile{}
 	for _, v := range summary.Profiles {
-		if v.Status == model.StatusActive && protocols[v.Protocol] {
+		if v.Status == model.StatusActive {
 			out = append(out, ConfigProfileItem(v))
 		}
 	}
 	return out
 }
+
 func ActiveConnections(summary model.UserSummary) []ConnectionSummary {
 	items := activeConnections(summary)
 	out := make([]ConnectionSummary, len(items))

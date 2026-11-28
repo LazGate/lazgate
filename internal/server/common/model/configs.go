@@ -12,12 +12,16 @@ const (
 	ConfigHy2URI      ConfigKind = "hy2_uri"
 	ConfigAmneziaVPN  ConfigKind = "amnezia_vpn"
 	ConfigAmneziaConf ConfigKind = "amnezia_conf"
+	ConfigMihomoYAML  ConfigKind = "mihomo_yaml"
 	ConfigSingBoxJSON ConfigKind = "singbox_json"
+	ConfigXrayJSON    ConfigKind = "xray_json"
 	ConfigMasqueJSON  ConfigKind = "masque_json"
 	ConfigAppleRelay  ConfigKind = "apple_relay"
 )
 
-type IssuedConfig struct {
+// ConfigExport is a transient adapter result and the legacy migration record.
+// It is never persisted by new exports.
+type ConfigExport struct {
 	ID           util.UUID
 	ConnectionID util.UUID
 	Kind         ConfigKind
@@ -29,18 +33,4 @@ type IssuedConfig struct {
 	Status       Status
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
-}
-
-type ConfigProfile struct {
-	ID             util.UUID
-	Protocol       Protocol
-	Kind           ConfigKind
-	Slug           string
-	Name           string
-	Client         string
-	ContentType    string
-	ConfigTemplate string
-	Status         Status
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
 }

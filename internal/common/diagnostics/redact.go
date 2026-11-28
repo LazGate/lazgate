@@ -14,7 +14,7 @@ const Redacted = "<redacted>"
 var secretAssignment = regexp.MustCompile(`(?i)(?:password|passwd|pass[_ -]?hash|password[_ -]?hash|private[_ -]?key|preshared[_ -]?key|pre-shared key|psk|header[_ -]?protection[_ -]?key|(?:secret|encryption|ssh)[_ -]?key|secret|token|authorization|cookie|api[_ -]?key|invite[_ -]?code)["']?\s*[:=]\s*\S`)
 var secretArgument = regexp.MustCompile(`(?i)--(?:password|passwd|token|secret|private-key|preshared-key|api-key)\s+\S|\bBearer\s+\S`)
 var urls = regexp.MustCompile(`(?i)(?:https?|postgres(?:ql)?|hy2|hysteria2|vpn)://[^\s<>"']+`)
-var tokenPath = regexp.MustCompile(`(?i)/(?:client|sub|c|hp)/[a-z0-9_-]{20,}`)
+var tokenPath = regexp.MustCompile(`(?i)/(?:client|sub|c|hp|export|export-group)/[a-z0-9_-]{20,}`)
 
 // Text deliberately suppresses the whole diagnostic when it contains labelled
 // credentials. This handles multiline/JSON dumps without leaking adjacent values.

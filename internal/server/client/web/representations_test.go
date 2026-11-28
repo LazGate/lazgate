@@ -1,0 +1,174 @@
+package web
+
+import (
+	"encoding/json"
+	"github.com/go-chi/chi/v5"
+	accesstoken "laz/internal/common/security/token"
+	"laz/internal/common/util"
+	clientsvc "laz/internal/server/client"
+	"laz/internal/server/common/model"
+	storage "laz/internal/server/storage"
+	"laz/internal/server/subscriptions"
+	"net/url"
+	"time"
+
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestRepresentationRejectsMalformedConnectionBeforeStorage(t *testing.T) {
+	app := New(Config{})
+	for _, raw := range []string{`{"connection_id":"invalid"}`, `{"connection_id":42}`, `{"connection_id":"00000000-0000-0000-0000-000000000000"}`} {
+		w := httptest.NewRecorder()
+		app.representation(w, httptest.NewRequest(http.MethodPost, "/client/v1/representation", strings.NewReader(raw)))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("got %d", w.Code)
+		}
+	}
+}
+func TestRepresentationRequiresAuthentication(t *testing.T) {
+	app := New(Config{Secret: "test"})
+	for _, path := range []string{"/client/v1/representation", "/client/v1/session/representation"} {
+		w := httptest.NewRecorder()
+		app.representation(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`)))
+		if w.Code != http.StatusUnauthorized && w.Code != http.StatusForbidden {
+			t.Fatalf("got %d", w.Code)
+		}
+	}
+}
+
+func TestPortalSubscriptionBodyDownloadAndQR(t *testing.T) {
+	for _, awg := range []bool{false, true} {
+		t.Run(map[bool]string{false: "HY2", true: "AWG"}[awg], func(t *testing.T) { testPortalSubscriptionBodyDownloadAndQR(t, awg) })
+	}
+}
+func testPortalSubscriptionBodyDownloadAndQR(t *testing.T, awg bool) {
+	raw, err := storage.OpenSQLiteWithAuth(t.TempDir()+"/portal.db", t.TempDir()+"/auth.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	st, err := storage.WrapSecrets(raw, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := st.CreateUser(model.User{Username: "portal-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind := model.NodeTypeNativeHy2
+	if awg {
+		kind = model.NodeTypeNativeAmneziaWG
+	}
+	node, err := st.CreateNode(model.Node{Name: "Сервер", Type: kind})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bundle model.ConnectionBundle
+	if awg {
+		_, err = st.CreateAmneziaWGNodeConfig(model.AmneziaWGNodeConfig{NodeID: node.ID, EndpointHost: "awg.example", EndpointPort: 51820, ServerPublicKey: "test-key", ServerPrivateKey: "test-private", H1: "100", H2: "200", H3: "300", H4: "400", DNS: "1.1.1.1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundle, err = st.CreateConnectionBundle(model.ConnectionBundle{Connection: model.Connection{UserID: user.ID, NodeID: node.ID, Protocol: model.ProtocolAmneziaWG, Name: "Телефон"}, AmneziaWGMaterial: &model.AmneziaWGConnectionMaterial{ClientPrivateKey: "test-private", ClientPublicKey: "test-public", PresharedKey: "test-psk", AssignedIPv4: "10.8.1.2"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if _, err = st.CreateHysteria2NodeConfig(model.Hysteria2NodeConfig{NodeID: node.ID, EndpointHost: "vpn.example", EndpointPort: 443}); err != nil {
+			t.Fatal(err)
+		}
+		bundle, err = st.CreateConnectionBundle(model.ConnectionBundle{Connection: model.Connection{UserID: user.ID, NodeID: node.ID, Protocol: model.ProtocolHysteria2, Name: "Телефон"}, Hysteria2Material: &model.Hysteria2ConnectionMaterial{Password: "test +/@", PasswordHash: "hash"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+	}
+	portal := accesstoken.Token{1}
+	subscription := accesstoken.Token{2}
+	access := accesstoken.Token{3}
+	if _, err = st.CreateUserPortalToken(model.UserPortalToken{UserID: user.ID, Token: portal, TokenHash: portal.Hash()}); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := st.CreateAuthIdentity(model.AuthIdentity{Kind: model.AuthIdentityKindUser, Login: user.Username, UserID: user.ID, Status: model.StatusActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.CreateAuthSession(model.AuthSession{IdentityID: identity.ID, TokenHash: access.Hash(), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	app := New(Config{Store: st, Secret: "test-secret", ConnectAssets: http.NotFoundHandler(), AbsoluteURL: func(_ *http.Request, path string) string { return "https://portal.example" + path }, GetOrCreateSubscriptionToken: func(id util.UUID, _ time.Time) (accesstoken.Token, model.ConnectionSubscriptionToken, error) {
+		return subscription, model.ConnectionSubscriptionToken{ConnectionID: id}, nil
+	}})
+	router := chi.NewRouter()
+	app.Mount(router)
+	for _, strong := range []bool{false, true} {
+		cookieResponse := httptest.NewRecorder()
+		cookieRequest := httptest.NewRequest("GET", "https://portal.example/client/", nil)
+		prefix := "/client/v1"
+		csrf := ""
+		if strong {
+			prefix += "/session"
+			csrf = app.issueStrongCookie(cookieResponse, cookieRequest, clientsvc.StrongTokens{Access: access})
+		} else {
+			csrf = app.issueLiteCookie(cookieResponse, cookieRequest, portal)
+		}
+		request := func(method, path, body string, withCSRF bool) *httptest.ResponseRecorder {
+			r := httptest.NewRequest(method, "https://portal.example"+path, strings.NewReader(body))
+			for _, cookie := range cookieResponse.Result().Cookies() {
+				r.AddCookie(cookie)
+			}
+			if withCSRF {
+				r.Header.Set("X-CSRF-Token", csrf)
+			}
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Origin", "https://portal.example")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, r)
+			return w
+		}
+		ids := []string{"sing-box-config", "hiddify-subscription", "v2box-subscription", "v2box-config", "clash-mi-config", "karing-config"}
+		if awg {
+			ids = []string{"hiddify-awg"}
+		}
+		for _, id := range ids {
+			profile := ""
+			if id == "sing-box-config" || id == "v2box-config" || id == "clash-mi-config" || id == "karing-config" {
+				profile = "blocked-tg"
+			}
+			body, _ := json.Marshal(map[string]string{"connection_id": bundle.Connection.ID.String(), "representation": id, "profile": profile})
+			w := request("POST", prefix+"/representation", string(body), true)
+			if w.Code != 200 {
+				t.Fatalf("export strong=%v: %d %s", strong, w.Code, w.Body.String())
+			}
+			var result subscriptions.Export
+			if err = json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if result.SubscriptionURL == "" || result.Body == result.SubscriptionURL {
+				t.Fatal("URL/body conflated")
+			}
+			u, _ := url.Parse(result.SubscriptionURL)
+			if u.Query().Get("profile") != profile || strings.Contains(result.SubscriptionURL, portal.String()) {
+				t.Fatal("profile mismatch or portal token leaked")
+			}
+			file := request("GET", prefix+"/representations/"+bundle.Connection.ID.String()+"/"+id+"/download?profile="+profile, "", false)
+			if file.Code != 200 || file.Body.String() != result.Body || file.Header().Get("Content-Type") != result.ContentType || file.Header().Get("Cache-Control") != "no-store" {
+				t.Fatal("download differs from selected profile", file.Code)
+			}
+			qr := request("POST", prefix+"/representation/qr", string(body), true)
+			if qr.Code != 200 || qr.Header().Get("Content-Type") != "image/png" {
+				t.Fatal("QR generation failed", qr.Code)
+			}
+			if got := request("POST", prefix+"/representation", string(body), false); got.Code == 200 {
+				t.Fatal("CSRF bypass")
+			}
+			missing := request("GET", prefix+"/representations/"+bundle.Connection.ID.String()+"/"+id+"/download?profile=missing", "", false)
+			if missing.Code != 400 {
+				t.Fatal("download ignored invalid profile")
+			}
+		}
+	}
+}

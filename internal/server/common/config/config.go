@@ -40,7 +40,6 @@ type Config struct {
 	RateLimitConnectPerMinute       int  `env:"LAZ_RATE_LIMIT_CONNECT_PER_MINUTE" envDefault:"30"`
 	RateLimitVerifyPerMinute        int  `env:"LAZ_RATE_LIMIT_VERIFY_PER_MINUTE" envDefault:"10"`
 	RateLimitQRPerMinute            int  `env:"LAZ_RATE_LIMIT_QR_PER_MINUTE" envDefault:"10"`
-	RateLimitHPLinkPerMinute        int  `env:"LAZ_RATE_LIMIT_HP_LINK_PER_MINUTE" envDefault:"10"`
 	RateLimitPasswordSetupPerMinute int  `env:"LAZ_RATE_LIMIT_PASSWORD_SETUP_PER_MINUTE" envDefault:"5"`
 	RateLimitAdminLoginPerMinute    int  `env:"LAZ_RATE_LIMIT_ADMIN_LOGIN_PER_MINUTE" envDefault:"5"`
 	RateLimitUserLoginPerMinute     int  `env:"LAZ_RATE_LIMIT_USER_LOGIN_PER_MINUTE" envDefault:"5"`
@@ -55,7 +54,6 @@ func (c Config) RateLimits() ratelimit.Config {
 		ConnectPerMinute:       c.RateLimitConnectPerMinute,
 		VerifyPerMinute:        c.RateLimitVerifyPerMinute,
 		QRPerMinute:            c.RateLimitQRPerMinute,
-		HPLinkPerMinute:        c.RateLimitHPLinkPerMinute,
 		PasswordSetupPerMinute: c.RateLimitPasswordSetupPerMinute,
 		AdminLoginPerMinute:    c.RateLimitAdminLoginPerMinute,
 		UserLoginPerMinute:     c.RateLimitUserLoginPerMinute,
