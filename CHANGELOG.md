@@ -2,6 +2,24 @@
 
 [English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
 
+## 0.1.2
+
+### Changed
+
+- The browser installer now has four stages: Settings, Confirmation, Checks and
+  Installation. Confirmation lists the applications, services, system accounts,
+  files and packages that will be installed.
+- Server checks have a dedicated stage with results, retry and back navigation.
+  Installation starts only after checks pass and the user explicitly confirms it.
+- Updated English and Russian installation and user-page guides, screenshots
+  and README installation links.
+
+### Fixed
+
+- Installer form validation after loading initial settings and preservation of
+  the selected stage during background state updates.
+- Installation stage markers retain their circular shape on narrow screens.
+
 ## 0.1.1
 
 ### Breaking Changes

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
 
-it('sends every installer setting with numeric types and safely previews HTML', async () => {
+it('reviews settings before checks, hides raw HTML and requires successful checks before installing', async () => {
   const root = resolve(process.cwd(), '../../../installer/web');
   const original = document.body.innerHTML;
   const defaults = JSON.parse(readFileSync(resolve(root, '../defaults.json'), 'utf8'));
@@ -12,11 +12,12 @@ it('sends every installer setting with numeric types and safely previews HTML', 
   document.body.innerHTML = parsed.body.innerHTML;
   const w = window;
   const requests: {path: string; body: Record<string, unknown>}[] = [];
+  let failChecks = false;
   vi.stubGlobal('fetch', async (path: string, options: RequestInit) => {
     if(path === '/api/state')return {ok:true,text:async()=>JSON.stringify({status:'draft',release:'v1.2.3',config:defaults,steps:[]})} as Response;
     const body = JSON.parse(String(options.body));
     requests.push({path, body});
-    return { ok: true, text: async () => JSON.stringify({checks:[],fields:{},config:{...body,domain:'203-0-113-1.sslip.io'}}) } as Response;
+    return { ok: true, text: async () => JSON.stringify({checks:[{name:'Settings',level:failChecks?'error':'ok',message:failChecks?'TCP port 443 is occupied.':'Settings are valid.'}],fields:{},config:{...body,domain:'203-0-113-1.sslip.io'}}) } as Response;
   });
   localStorage.setItem('lazgate-installer-language', 'ru');
   try {
@@ -24,6 +25,7 @@ it('sends every installer setting with numeric types and safely previews HTML', 
     new Function(readFileSync(resolve(root, 'app.js'), 'utf8'))();
     await vi.advanceTimersByTimeAsync(0);
     const form = w.document.querySelector('form')!;
+    expect(form.checkValidity()).toBe(true);
     const set = (name: string, value: string) => { (form.elements.namedItem(name) as HTMLInputElement).value = value; };
     set('name', 'Мой VPN'); set('blank_page_html', '<h1>Private</h1>');
     set('telemetry_retention_days', '7'); set('availability_retention_days', '45');
@@ -32,11 +34,41 @@ it('sends every installer setting with numeric types and safely previews HTML', 
     expect(w.document.querySelector('#threshold')!.textContent).toContain('120 сек.');
     form.dispatchEvent(new w.Event('submit', {bubbles:true,cancelable:true}));
     await vi.advanceTimersByTimeAsync(0);
+    expect(requests).toHaveLength(0);
+    expect(document.querySelector<HTMLElement>('#review')!.hidden).toBe(false);
+    expect(document.querySelector<HTMLElement>('#verification')!.hidden).toBe(true);
+    expect(w.document.querySelector('#summary')!.textContent).toContain('Собственная заглушка');
+    expect(w.document.querySelector('#summary')!.textContent).not.toContain('<h1>Private</h1>');
+    document.querySelector<HTMLButtonElement>('#check')!.click();
+    await vi.advanceTimersByTimeAsync(0);
     expect(requests[0]).toEqual({path:'/api/check',body:{domain:'auto',name:'Мой VPN',timezone:'UTC',blank_page_html:'<h1>Private</h1>',telemetry_retention_days:7,availability_retention_days:45,traffic_retention_days:60,telemetry_interval_seconds:120,heartbeat_interval_seconds:40}});
-    expect(w.document.querySelector('#summary')!.textContent).toContain('<h1>Private</h1>');
+    expect(document.querySelector<HTMLElement>('#verification')!.hidden).toBe(false);
+    expect(document.querySelector<HTMLButtonElement>('#start')!.disabled).toBe(false);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(form.hidden).toBe(true);
+    expect(document.querySelector<HTMLElement>('#verification')!.hidden).toBe(false);
     expect(w.document.querySelector('#summary h1')).toBeNull();
     expect(form.elements.namedItem('version')).toBeNull();
     expect(w.document.querySelector('#release')!.textContent).toBe('v1.2.3');
     expect(w.document.querySelector('#summary')!.textContent).toContain('203-0-113-1.sslip.io');
+    document.querySelector<HTMLButtonElement>('#checks-back')!.click();
+    expect(document.querySelector<HTMLButtonElement>('#start')!.disabled).toBe(true);
+    document.querySelector<HTMLButtonElement>('#review-back')!.click();
+    expect(form.hidden).toBe(false);
+    failChecks = true;
+    form.dispatchEvent(new w.Event('submit', {bubbles:true,cancelable:true}));
+    document.querySelector<HTMLButtonElement>('#check')!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector('#checks')!.textContent).toContain('TCP port 443 is occupied.');
+    expect(document.querySelector<HTMLButtonElement>('#start')!.disabled).toBe(true);
+    document.querySelector<HTMLButtonElement>('#start')!.click();
+    expect(requests.some(r=>r.path==='/api/start')).toBe(false);
+    failChecks = false;
+    document.querySelector<HTMLButtonElement>('#check-again')!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector<HTMLButtonElement>('#start')!.disabled).toBe(false);
+    document.querySelector<HTMLButtonElement>('#start')!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requests.at(-1)!.path).toBe('/api/start');
   } finally { vi.clearAllTimers(); vi.useRealTimers(); sessionStorage.removeItem('lazgate-installer-session'); localStorage.removeItem('lazgate-installer-language'); document.body.innerHTML = original; vi.unstubAllGlobals(); }
 });

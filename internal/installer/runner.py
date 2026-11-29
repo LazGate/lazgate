@@ -164,20 +164,25 @@ class Operation:
         c, fields = validate(raw)
         if fields:
             return dict(config=c, fields=fields, checks=[])
-        checks = []
+        checks = [dict(name='Settings', level='ok', message='Settings are valid.')]
+        current = 'Public address'
         try:
             if c['domain'] == 'auto':
                 r = subprocess.run(['curl', '--proto', '=https', '--proto-redir', '=https', '-4fsS', '--connect-timeout', '10', '--max-time', '20', 'https://api.ipify.org'], capture_output=True, text=True, check=True)
                 c['domain'] = str(ipaddress.IPv4Address(r.stdout.strip())).replace('.', '-') + '.sslip.io'
+                checks.append(dict(name=current, level='ok', message=c['domain']))
+            current = 'Free disk space'
             for path in (self.directory, Path('/opt')):
                 disk = os.statvfs(path)
                 if disk.f_bavail * disk.f_frsize < 512 * 1024 * 1024:
                     raise ValueError('Нужно не менее 512 МиБ свободного места')
+            checks.append(dict(name=current, level='ok', message='At least 512 MiB is available in the installer directory and /opt.'))
+            current = 'System readiness'
             self.phase('preflight', c)
-            checks.append(dict(name='Права, каталоги, сервисы и порты', level='ok', message='Готово'))
+            checks.append(dict(name=current, level='ok', message='Permissions, directories, service accounts, systemd services and required TCP ports passed validation.'))
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             reason = str(exc) if isinstance(exc, ValueError) else 'Не удалось выполнить проверку VPS или определить IPv4'
-            checks.append(dict(name='Права, каталоги, сервисы и порты', level='error', message=reason))
+            checks.append(dict(name=current, level='error', message=reason))
         return dict(config=c, fields={}, checks=checks)
 
     def confirm(self, raw):

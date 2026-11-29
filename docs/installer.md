@@ -32,20 +32,54 @@ Follow the SSH prompts. The launcher starts a small installer on the target
 server and establishes an SSH tunnel. Open the URL it prints. The installer is
 accessible through the SSH tunnel without opening a public port.
 
-Enter the public address, service name and timezone. If server checks detect
-a problem, the wizard displays it before installation. Expand
-settings when you need to override defaults. Settings editable after installation
-already have defaults; the timezone is fixed at initial installation because it
-defines statistics buckets. The language and theme selectors are at the top right.
+The wizard has four stages: **Settings → Confirmation → Checks → Installation**.
+The screenshots below show the current interface with demonstration data.
 
-Confirm installation and follow the step list. At completion, use the private
-invitation to create the first owner. Treat this invitation like a password.
+### Settings
 
-![Browser installer, demonstration build](images/en/installer.png)
+Enter the domain, service name and timezone. Leave `auto` in the domain field
+to use an automatically generated address. Data retention and server communication
+settings already have defaults; change them only if needed. The timezone is fixed
+at initial installation because it defines statistics periods.
+The language and theme selectors are at the top right.
+
+![Installer settings](images/en/installer.png)
 
 Field descriptions: [service name](settings.md#general),
 [data retention](settings.md#data-retention), [server communication](settings.md#server-communication)
 and [public page](settings.md#public-page).
+
+### Confirmation
+
+Review your settings and what will be installed: LazGate and Caddy, their system
+services and service accounts, files and required packages. VPN servers are added
+later, from the admin interface. Choose **Back** to change settings or
+**Continue to checks** to check the server. Installation has not started yet.
+
+![Installation confirmation](images/en/installer-confirmation.png)
+
+### Checks
+
+This stage shows the results of settings validation, free-space checks and system
+readiness checks, including permissions, directories, service accounts, services
+and required TCP ports. If a check fails, fix the reported problem and select
+**Check again**, or go back to adjust settings.
+
+**Install** becomes available only after the checks pass. Certificate issuance
+and HTTPS availability are checked during installation itself.
+
+![Server checks before installation](images/en/installer-checks.png)
+
+### Installation
+
+Select **Install** to start. Completed steps receive green checkmarks; the current
+step shows what is happening. If a step fails, the page displays its error and
+offers a retry.
+
+![Installation progress](images/en/installer-progress.png)
+
+After completion, use the private invitation to create the first owner.
+Treat this invitation like a password.
 
 ## Direct Terminal Installation
 

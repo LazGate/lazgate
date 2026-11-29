@@ -9,9 +9,16 @@ for device connections, not just a place to download a configuration.
 
 ![Personal user page](images/en/client.png)
 
+The screenshots use demonstration data: John and the Main, Reserve and Secondary servers.
+
 Set a password or sign in for full access. Within your administrator's access
 policies, you can create named connections on allowed servers and delete your
 existing connections. The page shows the remaining connection allowance.
+
+When creating a connection, enter its name and select one or more servers.
+Connections created together form a group with that name. For example, the Phone
+group can contain connections to Main and Reserve; Laptop can have its own group.
+Each server connection counts toward the allowance.
 
 Use separate connections for different devices, for example Phone and Laptop.
 This lets you delete an old device's connection without replacing credentials
@@ -29,20 +36,31 @@ rights; use full access with a password.
 ![Creating a device connection](images/en/client-create.png)
 
 1. Open the private link and complete the requested login verification.
-2. Choose a connection and a supported client.
-3. Follow the application link if installation is needed.
-4. Import the offered configuration, subscription or profile.
-5. Connect in the VPN application and verify access.
+2. Select a **Connection group**, such as Phone.
+3. Select a **Protocol**. If the group contains both Hysteria2 and AmneziaWG,
+   a combined **Hysteria2+AmneziaWG** option is also available.
+4. Select a specific **Connection**, or **All connections** to include the group's
+   connections for the selected protocol in one subscription.
+5. Select an **Application**. The list contains clients that support the selected
+   combination. Open **About …** for application download links and instructions.
+6. Expand a routing profile under **Subscriptions** or **Configurations**, then
+   open it in the app, copy the link, scan the QR code or download the offered file.
+7. Connect in the VPN application.
 
 Formats vary by protocol and client. A subscription refresh and a one-time file
 import behave differently: imported files generally need to be replaced manually
 when server settings change. Do not send private configurations to unrelated
 online converters.
 
-Hysteria subscriptions provide current configuration when the client refreshes
-them. Supported clients can use the built-in All, Telegram and Social AI routing
-profiles. Profile availability and domain-routing behavior are client-specific;
-these profiles are not promised identically for Amnezia or every MASQUE client.
+Subscriptions provide current configuration when the client refreshes them.
+**All connections** appears when more than one connection matches your selection;
+only applications that can combine them are offered. This does not combine
+connections from different groups.
+
+Routing profiles such as All, Telegram and Social AI appear for applications that
+support them. Their available rules depend on the application; the page shows
+instructions and compatibility restrictions for the selected client. Choosing a
+profile controls traffic routing, not which servers belong to your connection group.
 
 For MASQUE, the page offers formats available for the server settings:
 an Apple system profile (`.mobileconfig`) or JSON for a compatible client.
@@ -80,5 +98,5 @@ automatically.
 continue to work on the VPN node. The page, new downloads and subscription refresh
 need LazGate to be reachable.
 
-**Why is a connection missing?** It may have been blocked/deleted or excluded by
-the selected configuration profile. Ask the administrator to check access.
+**Why is a connection missing?** Check the selected group and protocol first.
+If it is still missing, ask the administrator to check whether it was blocked or deleted.

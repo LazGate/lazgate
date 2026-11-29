@@ -121,8 +121,11 @@ Inspect downloaded scripts before running them. Both paths use the same installa
 engine. Follow the private invitation to register the first owner, then add a VPN
 server and create users.
 
-**[Installation requirements and recovery](docs/installer.md)** ·
-**[Add a VPN server](docs/add-server.md)** · **[Create a cascade](docs/cascades.md)**
+**[Install LazGate](docs/installer.md)**
+
+**[Add a VPN server](docs/add-server.md)**
+
+**[Create a cascade](docs/cascades.md)**
 
 ## Documentation
 
