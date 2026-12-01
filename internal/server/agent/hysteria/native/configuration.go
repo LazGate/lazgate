@@ -2,7 +2,6 @@ package native
 
 import (
 	"context"
-	"fmt"
 
 	"golang.org/x/crypto/ssh"
 
@@ -21,16 +20,8 @@ func (c *Client) ReadSettings(ctx context.Context, conn *ssh.Client) (hy2config.
 }
 
 func (c *Client) WriteConfig(ctx context.Context, conn *ssh.Client, config string) error {
-	script := fmt.Sprintf(`sudo install -d -m 755 /etc/hysteria
-sudo tee %[1]s >/dev/null <<'EOF_CONFIG'
-%[2]s
-EOF_CONFIG
-if id hysteria >/dev/null 2>&1; then
-  sudo chown hysteria:hysteria %[1]s
-  sudo chmod 600 %[1]s
-else
-  sudo chmod 644 %[1]s
-fi`, agentprovisioning.ShellQuote(ConfigPath), config)
+	script := "set -eu\nsudo id hysteria >/dev/null\nsudo install -d -m 750 -o hysteria -g hysteria /etc/hysteria\nsudo -n sh -c " + agentprovisioning.ShellQuote(agentprovisioning.InitialFile(ConfigPath, config+"\n", "600", "hysteria", "hysteria"))
+
 	if _, err := c.runSSH(ctx, conn, script); err != nil {
 
 		return c.SafeError(err)

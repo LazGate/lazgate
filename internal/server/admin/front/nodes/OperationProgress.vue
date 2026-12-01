@@ -3,6 +3,7 @@ import { uiText, uiLanguage } from '@shared/uiText';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { ElAlert } from 'element-plus';
 import { Check, Clock, LoaderCircle, X, Minus } from '@lucide/vue';
+import OperationAction from './OperationAction.vue';
 import { formatDateTime } from '@shared/datetime';
 import { elapsedTime, inProgress, operationReason, operationState, progressSteps, stepDescription, stepName, stepGroup, type Operation, type ProgressStep } from './operationProgress';
 
@@ -45,16 +46,25 @@ const statuses = { success: "Done", active: "In progress", error: "Error", pendi
       <div><h2>{{ uiText("Progress") }}</h2><p class="muted">{{ uiText("Completed {completed} of {total} steps", { completed, total: rows.length }) }}</p></div>
       <span class="elapsed"><Clock aria-hidden="true" />{{ active ? uiText("Elapsed") : uiText("Duration") }} {{ duration }}</span>
     </div>
+    <ElAlert v-if="active && operation.wait_reason" :title="operationReason(operation.wait_reason)" type="info" :closable="false" />
+    <p v-if="active && operation.retry_at_ms" class="muted">{{uiText('Next attempt')}}: {{formatDateTime(operation.retry_at_ms, uiLanguage)}}</p>
     <section v-for="(group, index) in groups" :key="index" class="operation-group">
     <h3 v-if="group.title">{{ group.title }}</h3>
     <ol class="operation-steps" :aria-label="group.title || uiText('Operation steps')">
       <li v-for="row in group.rows" :key="row.type" :class="row.status" :aria-current="row.status === 'active' ? 'step' : undefined">
         <span class="step-marker"><Check v-if="row.status === 'success'" aria-hidden="true" /><Clock v-else-if="row.status === 'deferred'" aria-hidden="true" /><LoaderCircle v-else-if="row.status === 'active'" class="spin" aria-hidden="true" /><X v-else-if="row.status === 'error'" aria-hidden="true" /><Minus v-else-if="row.status === 'skipped'" aria-hidden="true" /><span v-else class="pending-ring" /></span>
-        <div class="step-content"><strong>{{ stepName(row.type) }}</strong><p v-if="row.reason" class="step-reason">{{ operationReason(row.reason) }}</p><p v-else-if="row.status === 'active' && stepDescription(row.type)" class="muted">{{ stepDescription(row.type) }}</p></div>
+        <details class="step-content" :open="row.status === 'active' || row.status === 'error'" @toggle="row.status === 'error' && (($event.target as HTMLDetailsElement).open = true)"><summary><strong>{{ stepName(row.type) }}</strong></summary><p v-if="row.reason" class="step-reason">{{ operationReason(row.reason) }}</p><p v-else-if="row.status === 'active' && stepDescription(row.type)" class="muted">{{ stepDescription(row.type) }}</p>
+          <ul v-if="operation.actions?.some(action => action.step === row.type)" class="execution-actions">
+            <li v-for="action in operation.actions.filter(action => action.step === row.type)" :key="action.id">
+              <OperationAction :action="action" :current="active && action.step === operation.current_step" />
+            </li>
+          </ul>
+        </details>
         <div class="step-meta"><span>{{ row.state === 'expired' ? uiText("Timed out") : row.status === 'active' && operation.state === 'waiting' ? uiText("Awaiting confirmation") : uiText(statuses[row.status]) }}</span><time v-if="row.completed_at_ms" class="muted" :datetime="new Date(row.completed_at_ms).toISOString()">{{ formatDateTime(row.completed_at_ms, uiLanguage) }}</time></div>
       </li>
     </ol>
     </section>
+    <p v-if="operation.actions?.length" class="muted">{{ uiText('The latest 500 actions are retained. Commands without a recorded result may still be running or may have been interrupted. Commands and output are filtered before saving.') }}</p>
     <ElAlert v-if="active" :title="uiText('You can close this page. The operation will continue on the server, and its progress and result will be saved in the operation log.')" type="info" :closable="false" show-icon />
     <ElAlert v-else-if="operation.state === 'restored'" :title="uiText('Changes were not applied. Previous settings were restored; the reason for the failure is shown in the corresponding step.')" type="warning" :closable="false" show-icon />
   </div>
@@ -74,18 +84,23 @@ svg { width: 18px; height: 18px; flex-shrink: 0; }
 .progress-heading p { margin: 4px 0 0; font-size: 13px; }
 .elapsed { display: flex; align-items: center; gap: 8px; color: var(--el-text-color-secondary); font-size: 13px; white-space: nowrap; }
 .operation-steps { padding: 0; margin: 0 0 24px; list-style: none; }
-.operation-steps li { position: relative; display: grid; grid-template-columns: 32px minmax(0,1fr) minmax(100px,auto); gap: 16px; padding: 14px 12px; min-height: 60px; }
-.operation-steps li:not(:last-child)::before { content: ''; position: absolute; left: 27px; top: 40px; bottom: -12px; width: 2px; background: var(--el-border-color); }
-.operation-steps li.success:not(:last-child)::before { background: var(--el-color-success); opacity: .45; }
+.operation-steps > li { position: relative; display: grid; grid-template-columns: 32px minmax(0,1fr) minmax(100px,auto); gap: 16px; padding: 14px 12px; min-height: 60px; }
+.operation-steps > li:not(:last-child)::before { content: ''; position: absolute; left: 27px; top: 40px; bottom: -12px; width: 2px; background: var(--el-border-color); }
+.operation-steps > li.success:not(:last-child)::before { background: var(--el-color-success); opacity: .45; }
 .step-marker { position: relative; display: flex; justify-content: center; align-items: center; width: 32px; height: 28px; }
 .step-marker svg { width: 22px; height: 22px; }
 .pending-ring { width: 15px; height: 15px; border: 1.5px solid var(--el-text-color-placeholder); border-radius: 50%; }
 .success .step-marker, .operation-state.success { color: var(--el-color-success); }
 .active .step-marker, .operation-state.active { color: var(--el-color-primary); }
 .error .step-marker, .error .step-meta, .error .step-reason, .operation-state.error { color: var(--el-color-danger); }
-.skipped .step-marker, .pending .step-meta, .skipped .step-meta { color: var(--el-text-color-secondary); }
-.operation-steps li.active { background: color-mix(in srgb, var(--el-color-primary) 8%, transparent); border-radius: 4px; }
-.step-content strong { display: block; font-weight: 500; line-height: 26px; overflow-wrap: anywhere; }
+.skipped .step-marker, .pending .step-meta { color: var(--el-text-color-placeholder); }
+.execution-actions { padding: 8px 0 0; list-style: none; }
+.execution-actions > li { display: block; min-width: 0; padding: 0; }
+.operation-steps .execution-actions li::before { display: none; }
+.step-meta { color: var(--el-text-color-secondary); }
+.operation-steps > li.active { background: color-mix(in srgb, var(--el-color-primary) 8%, transparent); border-radius: 4px; }
+.step-content summary { cursor: pointer; }
+.step-content strong { display: inline; font-weight: 500; line-height: 26px; overflow-wrap: anywhere; }
 .step-content p { margin: 3px 0 0; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .step-meta { display: grid; align-content: start; gap: 4px; text-align: right; font-size: 13px; line-height: 26px; }
 .step-meta time { font-size: 12px; line-height: 16px; }
@@ -97,8 +112,8 @@ svg { width: 18px; height: 18px; flex-shrink: 0; }
   .operation-summary { gap: 16px 24px; }
   .operation-state { margin-left: 0; width: 100%; }
   .progress-heading { flex-wrap: wrap; }
-  .operation-steps li { grid-template-columns: 28px minmax(0,1fr); gap: 2px 10px; padding: 12px 8px; }
-  .operation-steps li:not(:last-child)::before { left: 21px; }
+  .operation-steps > li { grid-template-columns: 28px minmax(0,1fr); gap: 2px 10px; padding: 12px 8px; }
+  .operation-steps > li:not(:last-child)::before { left: 21px; }
   .step-marker { width: 28px; grid-row: 1 / 3; }
   .step-meta { grid-column: 2; text-align: left; display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; }
 }

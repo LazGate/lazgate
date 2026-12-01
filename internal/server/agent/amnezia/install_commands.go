@@ -28,7 +28,14 @@ func (i *Installer) bootstrapAccess(ctx context.Context, state AWGState, bootstr
 		return &native.ConnectionError{Err: err}
 	}
 	defer conn.Close()
+	run := func(ctx context.Context, script string) (string, error) {
+		return agentprovisioning.RunSSH(ctx, conn, script)
+	}
+	if err := agentprovisioning.PrepareBootstrapAccess(ctx, run); err != nil {
+		return err
+	}
 	client := i.nativeClient(state)
+	defer client.Close()
 	if err := client.CheckRoutes(ctx, conn, state.Input.Subnet); err != nil {
 		return err
 	}

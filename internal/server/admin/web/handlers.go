@@ -527,6 +527,10 @@ func (a *App) hysteria2NodeProvision(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &input) {
 		return
 	}
+	if input.AllowPackageUpgrade == nil {
+		httpx.Error(w, http.StatusBadRequest, "Choose whether to allow system package upgrades")
+		return
+	}
 	if input.DDNS != nil {
 		name, err := a.ddns.InstallationName(r.Context(), input.DDNS)
 		if err != nil {
@@ -551,6 +555,9 @@ func (a *App) hysteria2NodeProvision(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Query().Get("check") == "1" {
 		a.checkHysteriaInstallation(w, r, input)
+		return
+	}
+	if !a.acceptInstallationCheck(w, r, input) {
 		return
 	}
 	if a.nodeInstall == nil {

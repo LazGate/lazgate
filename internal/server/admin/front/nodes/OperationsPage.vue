@@ -54,6 +54,12 @@ async function retryRollback() {
   } catch (cause) { error.value = publicError(cause, t) }
   finally { retrying.value = false }
 }
+async function controlInstallation(action: 'retry-install' | 'cancel-install') {
+ if (!operation.value || retrying.value) return;
+ retrying.value=true;
+ try { await session.json('/nodes/operations/'+encodeURIComponent(operation.value.id)+'/'+action,{method:'POST'}); await load() }
+ catch(cause){ error.value=publicError(cause,t) } finally { retrying.value=false }
+}
 onUnmounted(() => { reloadPending = false; const current = request; request = undefined; current?.abort() });
 </script>
 
@@ -63,6 +69,11 @@ onUnmounted(() => { reloadPending = false; const current = request; request = un
   <ElSkeleton v-else-if="!loaded" :rows="5" animated />
   <section v-else-if="operation">
     <OperationProgress :operation="operation" />
+    <template v-if="operation.kind.endsWith('.install') && session.can('nodes:write')">
+      <ElButton v-if="['failed','expired','cancelled'].includes(operation.state)" :loading="retrying" @click="controlInstallation('retry-install')">{{ uiText('Retry installation step') }}</ElButton>
+      <ElButton v-if="['running','waiting'].includes(operation.state)" :disabled="operation.cancel_requested" :loading="retrying" @click="controlInstallation('cancel-install')">{{ uiText('Cancel installation') }}</ElButton>
+      <ElAlert v-if="operation.cancel_requested && ['running','waiting'].includes(operation.state)" :closable="false" type="info" :title="uiText('Cancellation requested. Waiting for the current action to finish safely.')" />
+    </template>
     <RouterLink v-if="operation.state === 'done' && !/\.uninstall$/.test(operation.kind)" :to="operation.kind==='cascade.update' ? (operation.cascade_id?`/cascades/${operation.cascade_id}`:'/cascades') : `/nodes/${encodeURIComponent(operation.node_id)}`"><ElButton>{{ uiText(operation.kind==='cascade.update'?"Cascades":"Go to server") }}</ElButton></RouterLink>
     <RouterLink v-if="(operation.state === 'restored' || ['failed', 'expired'].includes(operation.state) && ['settings.check','settings.cascade_prepare'].includes(operation.current_step) || ['failed','expired'].includes(operation.state) && (operation.kind.includes('.addresses.') || operation.kind==='cascade.update')) && session.can('nodes:write')" :to="operation.kind==='cascade.update' ? {path:operation.cascade_id?`/cascades/${operation.cascade_id}/edit`:'/cascades/new',query:{retry:operation.id,node_id:operation.node_id}} : operation.kind.includes('.addresses.') ? {path:`/nodes/${encodeURIComponent(operation.node_id)}`,query:{addresses:operation.id}} : { path: `/nodes/${encodeURIComponent(operation.node_id)}/settings`, query: { retry: operation.id } }"><ElButton type="primary">{{ uiText("Fix and retry") }}</ElButton></RouterLink>
     <ElButton v-if="operation.state === 'restore_failed' && session.can('nodes:write')" :loading="retrying" @click="retryRollback">{{ uiText(['cascade.cleanup','settings.cascade_cleanup'].includes(operation.current_step) ? "Retry finalization" : "Retry restore") }}</ElButton>

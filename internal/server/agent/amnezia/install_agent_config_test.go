@@ -6,6 +6,7 @@ import (
 	"laz/internal/common/protocol"
 	"laz/internal/common/util"
 
+	"encoding/base64"
 	"os/exec"
 	"strings"
 	"testing"
@@ -32,11 +33,10 @@ func TestAWGAgentInstallerUsesStructuredConfiguration(t *testing.T) {
 	if strings.Contains(script, "hysteria2:") || strings.Contains(script, "lazgate-hysteria-agent") || strings.Contains(script, "h2-laz-agent") {
 		t.Fatal("AWG installer depends on Hysteria string substitutions")
 	}
-	_, config, ok := strings.Cut(script, "<<'EOF_AGENT_CONFIG'\n")
-	if !ok {
-		t.Fatal("missing agent config")
+	config := input.AgentConfig
+	if !strings.Contains(script, base64.StdEncoding.EncodeToString([]byte(config+"\n"))) {
+		t.Fatal("missing encoded agent config")
 	}
-	config, _, _ = strings.Cut(config, "\nEOF_AGENT_CONFIG")
 	var actual ac.Config
 	if err := yaml.Unmarshal([]byte(config), &actual); err != nil {
 		t.Fatal(err)

@@ -20,10 +20,11 @@ func TestInstallAgentScriptUsesSplitHysteriaArtifact(t *testing.T) {
 
 	want := []string{
 		`agent_asset="lazgate-hysteria-agent-linux-$asset_arch"`,
+		`sudo usermod -a -G hysteria lazgate-hysteria-agent`,
 		`curl -fsSL -o "$tmp/lazgate-hysteria-agent" 'https://example.com/download'/"$agent_asset"`,
 		`grep " $agent_asset$" checksums.txt`,
 		`sudo install -m 755 "$tmp/lazgate-hysteria-agent" /usr/local/bin/lazgate-hysteria-agent`,
-		`ExecStart=/usr/local/bin/lazgate-hysteria-agent --config /etc/lazgate-hysteria-agent/config.yaml`,
+		`/etc/lazgate-hysteria-agent/config.yaml`,
 	}
 	for _, needle := range want {
 		if !strings.Contains(script, needle) {

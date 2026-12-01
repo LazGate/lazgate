@@ -6,16 +6,17 @@ import (
 	masqueconfig "laz/internal/common/protocol/masque/config"
 	"net/http"
 	"net/netip"
+	"strings"
 
 	"laz/internal/server/agent/amnezia"
 	awgnative "laz/internal/server/agent/amnezia/native"
 	"laz/internal/server/agent/hysteria"
+	hynative "laz/internal/server/agent/hysteria/native"
 	"laz/internal/server/agent/masque"
 	masquenative "laz/internal/server/agent/masque/native"
 	"laz/internal/server/agent/preflight"
 	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/common/model"
-	httpx "laz/internal/server/common/web"
 )
 
 func (a *App) installCheckBase(name, host, user, password string, port int) preflight.Installation {
@@ -27,15 +28,18 @@ func (a *App) installCheckBase(name, host, user, password string, port int) pref
 	}
 	p := preflight.Installation{Name: name, SSH: provisioning.SSHConfig{Trust: a.store, Host: host, Port: port, User: user, Password: password}}
 	p.Commands = []preflight.Command{
-		{ID: "privileges", Title: "Права для установки", Script: `test "$(id -u)" = 0 && sudo -n true`, Recommendation: "Укажите root с доступом по SSH. Для установки необходимы права root и работающий sudo."},
+		{ID: "privileges", Title: "Права для установки", Script: `test "$(id -u)" = 0`, Recommendation: "Укажите root с доступом по SSH. Для установки необходимы права root и работающий sudo."},
 		{ID: "systemd", Title: "Система управления службами", Script: "test -d /run/systemd/system && command -v systemctl", Recommendation: "Используйте сервер с запущенным systemd. Обычный контейнер без systemd не подходит."},
-		{ID: "tools", Title: "Необходимые системные команды", Script: "set -eu; for tool in curl sudo ss ip sha256sum; do command -v $tool || { echo $tool; exit 1; }; done", Recommendation: "Установите отсутствующие команды, указанные в причине, и повторите проверку."},
+		{ID: "tools", Title: "Необходимые системные команды", Script: "set -eu; for tool in ss ip; do command -v $tool || { echo $tool; exit 1; }; done", Recommendation: "Установите отсутствующие команды, указанные в причине, и повторите проверку."},
 	}
 	return p
 }
 func (a *App) checkHysteriaInstallation(w http.ResponseWriter, r *http.Request, in hysteria.Hysteria2Request) {
 	p := a.installCheckBase(in.NodeName, in.SSHHost, in.BootstrapUser, in.BootstrapPassword, in.SSHPort)
 	p.IPv6, p.DDNS, p.Certificate = in.OutgoingIPv6, in.DDNS, true
+	p.Domain = in.InstallationDomain()
+	p.Dependencies = append(p.Dependencies, provisioning.CertificateDependencies...)
+	p.Commands = append(p.Commands, preflight.Command{ID: "artifacts", Title: "VPN and agent artifacts", Script: provisioning.ArtifactSources(hynative.ArtifactURL, hynative.ReleaseURL+"/hashes.txt", strings.TrimRight(a.agentDownloadBase, "/")+"/lazgate-hysteria-agent-linux-{arch}"), Recommendation: "Publish the matching LazGate companion artifacts and check HTTPS access; curl is required."})
 	p.Ports = preflight.HysteriaPorts(in.Settings, in.HysteriaPort)
 	validate := func(in hysteria.Hysteria2Request) error {
 		return (hysteria.Hysteria2Command{Request: in, ServerURL: a.publicBaseURL, AgentGRPCTarget: a.agentGRPCTarget, AgentDownloadBase: a.agentDownloadBase}).Validate()
@@ -55,16 +59,23 @@ func (a *App) checkHysteriaInstallation(w http.ResponseWriter, r *http.Request, 
 	p.Commands = append(p.Commands,
 		preflight.Command{ID: "architecture", Title: "Архитектура процессора", Script: `case "$(uname -m)" in x86_64|amd64|aarch64|arm64) ;; *) uname -m; exit 1;; esac`, Recommendation: "Для Hysteria нужен сервер amd64 или arm64."},
 		preflight.Command{ID: "existing", Title: "Отсутствие предыдущей установки Hysteria", Script: "! command -v hysteria && test ! -e /etc/hysteria/config.yaml && test ! -e /etc/lazgate-hysteria-agent && ! id lazgate-hysteria-agent", Recommendation: "На сервере обнаружена предыдущая установка. Используйте редактирование существующего сервера или другой чистый сервер; не удаляйте файлы действующего VPN."})
-	a.writeInstallationCheck(w, r, p)
+	a.writeInstallationCheck(w, r, p, in)
 }
 func (a *App) checkAWGInstallation(w http.ResponseWriter, r *http.Request, in amnezia.AWGRequest) {
 	p := a.installCheckBase(in.NodeName, in.SSHHost, in.BootstrapUser, in.BootstrapPassword, in.SSHPort)
 	p.IPv6, p.DDNS = in.OutgoingIPv6, in.DDNS
+	p.Dependencies = append([]provisioning.Dependency{}, awgnative.Dependencies...)
+	if in.AllowPackageUpgrade != nil && *in.AllowPackageUpgrade {
+		filtered := p.Dependencies[:0]
+		for _, dep := range p.Dependencies {
+			if dep.Package != provisioning.RunningKernelHeaders {
+				filtered = append(filtered, dep)
+			}
+		}
+		p.Dependencies = filtered
+	}
 	// Input.Apply is the same full validator used by installation and editing.
 	preview := func(in amnezia.AWGRequest) (model.AmneziaWGNodeConfig, error) {
-		if !in.AllowPackageUpgrade {
-			return model.AmneziaWGNodeConfig{}, errors.New("Разрешите обновление пакетов ОС и перезагрузки сервера")
-		}
 		if err := in.OutgoingIPv6.Validate(); err != nil {
 			return model.AmneziaWGNodeConfig{}, err
 		}
@@ -99,18 +110,22 @@ func (a *App) checkAWGInstallation(w http.ResponseWriter, r *http.Request, in am
 		return e
 	}
 	labels := map[string][2]string{
-		"package_index": {"Package index", "Could not refresh the package index. Check the repository addresses, DNS and network access in the error details, then retry."},
-		"platform":      {"Операционная система AmneziaWG", "Используйте Ubuntu 24.04 или 26.04, amd64. Установка на другую систему не поддерживается."},
-		"kernel":        {"Ядро Linux", "Обновите ядро до версии 6.7 или новее и перезагрузите сервер перед установкой."},
-		"headers":       {"Заголовки текущего ядра", "Установите пакет linux-headers для запущенной версии ядра. Если пакет недоступен, используйте поддерживаемое ядро Ubuntu и перезагрузите сервер."},
-		"dkms":          {"Пакет DKMS", "Включите стандартные репозитории Ubuntu и обновите индекс пакетов, чтобы пакет dkms был доступен."},
-		"tools":         {"Команды установки AmneziaWG", "Установите отсутствующие команды, указанные в причине, и повторите проверку."},
-		"ufw":           {"Совместимость UFW", "Активный UFW не поддерживается установщиком AmneziaWG. Используйте другой сервер либо сначала перенесите его правила в поддерживаемую конфигурацию firewall; не отключайте защиту вслепую."},
-		"firewalld":     {"Совместимость firewalld", "Активный firewalld не поддерживается установщиком. Сохраните действующую защиту: используйте другой сервер или заранее подготовьте совместимые правила firewall."},
-		"nft":           {"Совместимость таблиц nftables", "Обнаружены сторонние таблицы nftables. Используйте чистый сервер либо согласуйте правила с поддерживаемым firewall. Не удаляйте таблицы работающих служб."},
-		"existing":      {"Отсутствие предыдущей установки AmneziaWG", "На сервере обнаружена предыдущая установка. Используйте редактирование существующего сервера или другой чистый сервер; не удаляйте файлы действующего VPN."},
+
+		"platform":  {"Операционная система AmneziaWG", "Используйте Ubuntu 24.04 или 26.04, amd64. Установка на другую систему не поддерживается."},
+		"kernel":    {"Ядро Linux", "Обновите ядро до версии 6.7 или новее и перезагрузите сервер перед установкой."},
+		"artifacts": {"AmneziaWG artifacts", "Check HTTPS access to the pinned Launchpad packages and kernel compatibility source; curl is required for this check."},
+		"headers":   {"Заголовки текущего ядра", "Установите пакет linux-headers для запущенной версии ядра. Если пакет недоступен, используйте поддерживаемое ядро Ubuntu и перезагрузите сервер."},
+		"dkms":      {"Пакет DKMS", "Включите стандартные репозитории Ubuntu и обновите индекс пакетов, чтобы пакет dkms был доступен."},
+		"tools":     {"Команды установки AmneziaWG", "Установите отсутствующие команды, указанные в причине, и повторите проверку."},
+		"ufw":       {"Совместимость UFW", "Активный UFW не поддерживается установщиком AmneziaWG. Используйте другой сервер либо сначала перенесите его правила в поддерживаемую конфигурацию firewall; не отключайте защиту вслепую."},
+		"firewalld": {"Совместимость firewalld", "Активный firewalld не поддерживается установщиком. Сохраните действующую защиту: используйте другой сервер или заранее подготовьте совместимые правила firewall."},
+		"nft":       {"Совместимость таблиц nftables", "Обнаружены сторонние таблицы nftables. Используйте чистый сервер либо согласуйте правила с поддерживаемым firewall. Не удаляйте таблицы работающих служб."},
+		"existing":  {"Отсутствие предыдущей установки AmneziaWG", "На сервере обнаружена предыдущая установка. Используйте редактирование существующего сервера или другой чистый сервер; не удаляйте файлы действующего VPN."},
 	}
 	for _, check := range awgnative.InstallationChecks(awgnative.InterfaceOptions{ListenPort: config.ListenPort, Subnet: config.ClientIPv4CIDR}) {
+		if in.AllowPackageUpgrade != nil && *in.AllowPackageUpgrade && (check.ID == "kernel" || check.ID == "headers") {
+			continue
+		}
 		if label, ok := labels[check.ID]; ok {
 			observed := ""
 			if check.ID == "platform" {
@@ -122,11 +137,13 @@ func (a *App) checkAWGInstallation(w http.ResponseWriter, r *http.Request, in am
 			p.Commands = append(p.Commands, preflight.Command{ID: "awg:" + check.ID, Title: label[0], Script: "set -eu\n" + observed + check.Script, Recommendation: label[1]})
 		}
 	}
-	a.writeInstallationCheck(w, r, p)
+	a.writeInstallationCheck(w, r, p, in)
 }
 func (a *App) checkMasqueInstallation(w http.ResponseWriter, r *http.Request, in masque.InstallRequest) {
 	p := a.installCheckBase(in.NodeName, in.SSHHost, in.BootstrapUser, in.BootstrapPassword, in.SSHPort)
 	p.IPv6, p.DDNS, p.Certificate = in.OutgoingIPv6, in.DDNS, true
+	p.Dependencies = masquenative.Dependencies
+	p.Commands = append(p.Commands, preflight.Command{ID: "artifacts", Title: "VPN and agent artifacts", Script: provisioning.ArtifactSources("https://github.com/ro-gri/laz-masque-server/releases/download/"+masquenative.Release+"/laz-masque-server-"+masquenative.Release+"-linux-{machine}.tar.gz", strings.TrimRight(a.agentDownloadBase, "/")+"/lazgate-masque-agent-linux-{arch}"), Recommendation: "Check HTTPS access to the pinned MASQUE and LazGate release assets; curl is required."})
 	p.Validate = func() error { return in.Validate() }
 	for i, l := range in.Settings.Listeners {
 		proto := "tcp"
@@ -153,10 +170,10 @@ func (a *App) checkMasqueInstallation(w http.ResponseWriter, r *http.Request, in
 		preflight.Command{ID: "masque-system", Title: "Системные зависимости MASQUE", Script: masquenative.SystemRequirements, Recommendation: "Для MASQUE нужны apt-get, sudo, curl, ss и работающий systemd. Установите отсутствующие команды или выберите совместимую систему."},
 		preflight.Command{ID: "masque-architecture", Title: "Архитектура процессора", Script: masquenative.ArchitectureCheck, Recommendation: "Для MASQUE нужен сервер amd64 или arm64."},
 		preflight.Command{ID: "masque-existing", Title: "Отсутствие предыдущей установки MASQUE", Script: masquenative.ExistingInstallationCheck, Recommendation: "На сервере обнаружена предыдущая установка. Используйте редактирование существующего сервера или другой чистый сервер; не удаляйте файлы действующего VPN."})
-	a.writeInstallationCheck(w, r, p)
+	a.writeInstallationCheck(w, r, p, in)
 }
 
-func (a *App) writeInstallationCheck(w http.ResponseWriter, r *http.Request, p preflight.Installation) {
+func (a *App) writeInstallationCheck(w http.ResponseWriter, r *http.Request, p preflight.Installation, input any) {
 	// Conservatively exclude every saved VPN subnet from numeric suggestions,
 	// including maintained servers whose routes are absent from the live host.
 	for _, n := range a.store.ListNodes() {
@@ -194,5 +211,5 @@ func (a *App) writeInstallationCheck(w http.ResponseWriter, r *http.Request, p p
 			}
 		}
 	}
-	httpx.JSON(w, 200, preflight.CheckInstallation(r.Context(), p, nil))
+	a.saveInstallationCheck(w, r, preflight.CheckInstallation(r.Context(), p, nil), input)
 }

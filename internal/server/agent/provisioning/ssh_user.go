@@ -3,6 +3,8 @@ package provisioning
 import (
 	"errors"
 	"fmt"
+	"golang.org/x/crypto/ssh"
+	"laz/internal/common/util"
 	"regexp"
 	"strings"
 )
@@ -15,6 +17,11 @@ func SSHUserScript(user, publicKey string) (string, error) {
 	}
 	return fmt.Sprintf(`set -eu
 id %[1]s >/dev/null 2>&1 || useradd --system --create-home --home-dir /home/%[1]s --shell /bin/bash %[1]s
+test "$(getent passwd %[1]s | cut -d: -f6)" = /home/%[1]s
+if test -e /home/%[1]s/.ssh/authorized_keys; then
+ test ! -L /home/%[1]s/.ssh/authorized_keys
+ test "$(cat /home/%[1]s/.ssh/authorized_keys)" = %[2]s || { echo 'Management key differs from installation' >&2; exit 1; }
+fi
 install -d -m 700 -o %[1]s -g %[1]s /home/%[1]s/.ssh
 printf '%%s\n' %[2]s > /home/%[1]s/.ssh/authorized_keys
 chown %[1]s:%[1]s /home/%[1]s/.ssh/authorized_keys
@@ -23,4 +30,36 @@ printf '%%s\n' '%[1]s ALL=(root) NOPASSWD:ALL' >/etc/sudoers.d/%[1]s
 chmod 440 /etc/sudoers.d/%[1]s
 visudo -cf /etc/sudoers.d/%[1]s
 `, user, ShellQuote(publicKey)), nil
+}
+
+// OwnBootstrap serializes claims across protocols on a host. The owner marker is
+// created before user mutations so a replay can finish a partially created user.
+func OwnBootstrap(owner util.UUID, namespace, guard, body string) (string, error) {
+	if owner.IsZero() || !regexp.MustCompile(`^[a-z][a-z0-9-]{0,40}$`).MatchString(namespace) {
+		return "", errors.New("invalid bootstrap owner")
+	}
+	return fmt.Sprintf(`set -eu
+install -d -m 700 /var/lib/lazgate-provisioning/owners
+exec 9>/var/lib/lazgate-provisioning/owners/lock
+flock -w 30 9
+marker=/var/lib/lazgate-provisioning/owners/%s
+if test -e "$marker"; then
+ test ! -L "$marker"
+ test "$(cat "$marker")" = %s || { echo 'Resource belongs to another installation' >&2; exit 1; }
+else
+%s
+ printf '%%s\n' %s > "$marker.next"
+ chmod 600 "$marker.next"
+ mv "$marker.next" "$marker"
+fi
+%s
+`, namespace, ShellQuote(owner.String()), guard, ShellQuote(owner.String()), body), nil
+}
+
+func SSHPublicKey(privateKey string) (string, error) {
+	signer, err := ssh.ParsePrivateKey([]byte(privateKey))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))), nil
 }

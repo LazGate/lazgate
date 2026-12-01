@@ -6,7 +6,7 @@ import { passwordInputAttributes } from '@shared/passwordInput';
 import { computed, inject, nextTick, onBeforeUnmount, reactive, ref, toRef, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { useI18n } from '@shared/i18n';
-import { ElAlert, ElButton, ElCheckbox, ElDescriptions, ElDescriptionsItem, ElForm, ElFormItem, ElInput, ElInputNumber, ElOption, ElSelect, ElStep, ElSteps, type FormInstance } from 'element-plus';
+import { ElAlert, ElButton, ElDescriptions, ElDescriptionsItem, ElForm, ElFormItem, ElInput, ElInputNumber, ElOption, ElSelect, ElRadio, ElRadioGroup, ElStep, ElSteps, type FormInstance } from 'element-plus';
 import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue';
 import { adminContext } from '../context';
 import { publicError } from '@shared/error';
@@ -45,7 +45,7 @@ const identity = reactive<Identity>({ node_name: '', region: '', ssh_host: '', s
 const draft = ref(defaults(protocol, JSON.parse(document.getElementById('hysteria-defaults')!.textContent!)));
 draft.value.outgoing_ipv6 ??= 'auto';
 const geo = useCountry(toRef(identity, 'ssh_host'), locale);
-const step = ref(0), active = ref('main'), visited = reactive(new Set<number>()), form = ref<FormInstance>(), pending = ref(false), busy = ref(false), attempted = ref(false), error = ref<string | (() => string)>(''), allowUpgrade = ref(false), confirm = ref(false), leaving = ref(false);
+const step = ref(0), active = ref('main'), visited = reactive(new Set<number>()), form = ref<FormInstance>(), pending = ref(false), busy = ref(false), attempted = ref(false), error = ref<string | (() => string)>(''), allowUpgrade = ref<boolean>(), confirm = ref(false), leaving = ref(false);
 
 const errorMessage = computed(() => typeof error.value === 'function' ? error.value() : uiText(error.value));
 const sections = masque ? masqueSections : awg ? amneziaSections : hysteriaSections;
@@ -60,6 +60,9 @@ const reviewStep = settingStages.length + 1, checkStep = reviewStep + 1, progres
 const stages = ["Server", ...settingStages.map(stage => stage.title), "Confirmation", "Review", "Installation"];
 const checkReport=ref<CheckReport>();
 let checkedBody='';
+const clock = ref(Date.now());
+const checkTimer = setInterval(() => { clock.value = Date.now() }, 1000);
+const checkValid = computed(() => Boolean(checkReport.value?.ok && checkReport.value.check_id && clock.value < Date.parse(checkReport.value.expires_at || '')));
 watch([identity,draft,allowUpgrade],()=>{checkReport.value=undefined;checkedBody='';visited.delete(checkStep)}, {deep:true});
 const currentSettings = computed(() => settingStages[step.value - 1]);
 const sectionIndex = computed(() => sections.findIndex(section => section.id === active.value));
@@ -121,8 +124,8 @@ async function go(index: number) { if (pending.value || busy.value || index === 
 
 async function install(check=false) {
   if (pending.value || !session.can('nodes:write')) return;
+  if (allowUpgrade.value === undefined) { error.value = 'Choose whether to allow system package upgrades'; return }
   if (Object.keys(serverErrors.value).length) { step.value = 0; await nextTick(); await form.value?.validate().catch(() => false); return }
-  if (awg && !allowUpgrade.value) { error.value = "Allow OS package upgrades and server reboots"; return }
   const invalidField = sections.flatMap(section => section.fields).find(field => (!field.when || field.when(draft.value)) && fieldError(field, draft.value));
   const invalidPath = invalidField?.path || Object.keys(errors.value)[0];
   if (invalidPath) { step.value = 1 + settingStages.findIndex(stage => stage.sections.includes(sectionForPath(sections, invalidPath))); await nextTick(); await validate(step.value, true); return }
@@ -138,8 +141,8 @@ async function install(check=false) {
       if(!controller.signal.aborted){checkReport.value=result;if(result.ok){checkedBody=JSON.stringify(body);visited.add(checkStep)}}
       return;
     }
-    if(!checkReport.value?.ok||checkedBody!==JSON.stringify(body)){checkReport.value=undefined;checkedBody='';step.value=reviewStep;error.value="Run checks again for the changed settings";return}
-    const result = await session.json<{ operation_id: string }>(path, { method: 'POST', body, signal: controller.signal });
+    if(!checkValid.value||Date.now()>=Date.parse(checkReport.value?.expires_at || '')||checkedBody!==JSON.stringify(body)){checkReport.value=undefined;checkedBody='';step.value=reviewStep;error.value="Run checks again for the changed settings";return}
+    const result = await session.json<{ operation_id: string }>(path, { method: 'POST', body, installationCheck: checkReport.value!.check_id!, signal: controller.signal });
     if (!result.operation_id) throw Error('Missing installation ID');
     identity.bootstrap_password = ''; draft.value.header_protection_key = ''; if (!masque && draft.value.settings) { draft.value.settings.obfs.password = ''; draft.value.settings.outbounds.forEach((v: { password?: string }) => v.password = '') }
     visited.add(reviewStep); step.value = progressStep;
@@ -149,7 +152,7 @@ async function install(check=false) {
   finally { pending.value = false }
 }
 onBeforeRouteLeave(to => { if (pending.value) { error.value = "Wait for the installation request to complete."; return false } if (!leaving.value && (identity.bootstrap_password || identity.node_name)) { leaveTarget = to.fullPath; confirm.value = true; return false } return true });
-onBeforeUnmount(() => { controller.abort(); identity.bootstrap_password = ''; draft.value = {}; });
+onBeforeUnmount(() => { clearInterval(checkTimer); controller.abort(); identity.bootstrap_password = ''; draft.value = {}; });
 async function leave() { leaving.value = true; await router.push(leaveTarget) }
 </script>
 
@@ -187,17 +190,21 @@ async function leave() { leaving.value = true; await router.push(leaveTarget) }
     </ElForm>
     <section v-else-if="step === reviewStep"><h2>{{ uiText("Review before installation") }}</h2><ElDescriptions :column="1"><ElDescriptionsItem :label="uiText('Server name')">{{ identity.node_name }}</ElDescriptionsItem><ElDescriptionsItem :label="uiText('Region')">{{ geo.countries.value.find(c => c.value === geo.region.value)?.label || uiText("Not specified") }}</ElDescriptionsItem><ElDescriptionsItem label="SSH">{{ identity.bootstrap_user }}@{{ identity.ssh_host }}:{{ identity.ssh_port }}</ElDescriptionsItem><ElDescriptionsItem :label="awg || masque ? uiText('Public address') : uiText('Server domain name')">{{ draft.endpoint_host }}</ElDescriptionsItem><template v-if="address.value.mode==='ddns'"><ElDescriptionsItem v-if="address.value.ip_mode!=='v6'" label="IPv4">{{address.value.ipv4==='auto'?uiText("Automatic"):address.value.ipv4}}</ElDescriptionsItem><ElDescriptionsItem v-if="address.value.ip_mode!=='v4'" label="IPv6">{{address.value.ipv6==='auto'?uiText("Automatic"):address.value.ipv6}}</ElDescriptionsItem></template><ElDescriptionsItem :label="uiText(masque ? 'Ports' : 'Public UDP port')">{{ masque ? draft.settings.listeners.map((item: { transport: string; port: number }) => `${item.transport.toUpperCase()}: ${item.port}`).join(', ') : draft.endpoint_port }}</ElDescriptionsItem><ElDescriptionsItem v-if="awg" :label="uiText('VPN subnet')">{{ draft.server_ipv4 }}/{{ draft.prefix }}</ElDescriptionsItem></ElDescriptions>
       <ElDescriptions :column="1"><ElDescriptionsItem :label="uiText('Allow outbound IPv6')">{{ uiText(draft.outgoing_ipv6 === 'on' ? "Yes" : draft.outgoing_ipv6 === 'off' ? "No" : "Automatic") }}</ElDescriptionsItem></ElDescriptions>
-      <ElForm autocomplete="off" label-position="top"><ElFormItem v-if="awg" required :error="error && !allowUpgrade ? uiText('Consent is required') : undefined"><ElCheckbox v-model="allowUpgrade" :disabled="pending">{{ uiText("Allow OS package upgrades and server reboots") }}</ElCheckbox></ElFormItem></ElForm>
+      <ElForm label-position="top"><ElFormItem :label="uiText('Allow system package upgrades')" required :error="allowUpgrade === undefined && error ? uiText('Choose whether to allow system package upgrades') : undefined">
+        <ElRadioGroup v-model="allowUpgrade" :disabled="pending"><ElRadio :value="true">{{uiText('Allow')}}</ElRadio><ElRadio :value="false">{{uiText('Do not allow')}}</ElRadio></ElRadioGroup>
+        <p>{{uiText('Without system updates, compatibility and stability may be reduced. Updating packages can disrupt services or SSH access. If allowed, LazGate may reboot the server automatically and resume installation. Allow only if these risks are acceptable.')}}</p>
+      </ElFormItem></ElForm>
       <ElAlert v-if="pending" :title="uiText('Connecting to the server. Do not start the installation again.')" type="info" :closable="false" show-icon class="form-notice" />
       <div class="install-actions"><ElButton :disabled="pending" @click="router.push('/nodes')">{{ uiText("Cancel") }}</ElButton><div class="modal-actions"><ElButton :disabled="pending" :icon="ArrowLeft" @click="go(step - 1)">{{ uiText("Back") }}</ElButton><ElButton type="primary" :loading="pending" @click="install(true)">{{ uiText("Run checks") }}</ElButton></div></div>
     </section>
     <section v-else-if="step===checkStep" aria-live="polite">
-      <p v-if="pending">{{uiText("Running checks. No server settings are being changed.")}}</p>
+      <p v-if="pending">{{uiText("Running checks and refreshing the package index. No packages are installed.")}}</p>
       <PreflightReport v-if="checkReport" :report="checkReport" />
+      <p v-if="checkReport?.ok && !checkValid">{{uiText("Run installation checks again (valid for 180 seconds)")}}</p>
       <div class="modal-actions">
         <ElButton :disabled="pending" :icon="ArrowLeft" @click="go(reviewStep)">{{uiText("Back")}}</ElButton>
         <ElButton :disabled="pending" @click="install(true)">{{uiText("Run checks again")}}</ElButton>
-        <ElButton type="primary" :loading="pending" :disabled="pending||!checkReport?.ok" @click="install()">{{uiText("Install")}}</ElButton>
+        <ElButton type="primary" :loading="pending" :disabled="pending||!checkValid" @click="install()">{{uiText("Install")}}</ElButton>
       </div>
     </section>
 

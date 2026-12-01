@@ -134,6 +134,13 @@ func (s *Store) Complete(ctx context.Context, msg transportstore.Message, result
 		return err
 	}
 	if !operationID.IsZero() {
+		// Cancellation may arrive after the worker's last flag check but before
+		// this completion. Bound the next wait without stealing any active lease
+		// or spinning while the remote certificate transaction is still running.
+		cancelWake := time.Now().Add(15 * time.Second).UnixMilli()
+		if _, err := s.execTx(ctx, tx, s.bind(`update transport_outbox_messages set available_at_ms=? where actor_id=? and status='pending' and available_at_ms>? and id=(select current_message_id from server_operations where id=? and cancel_requested=1)`), cancelWake, transportstore.ServerActorID, cancelWake, operationID); err != nil {
+			return err
+		}
 		if err := s.operationChanged(ctx, tx, operationID); err != nil {
 			return err
 		}

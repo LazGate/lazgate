@@ -32,7 +32,10 @@ type Installation struct {
 	SuggestionNetworks []netip.Prefix
 	IPv6               provisioning.OutgoingIPv6Mode
 	DDNS               *ddns.Installation
+	Domain             string
+	LookupHost         func(context.Context, string) ([]string, error)
 	Certificate        bool
+	Dependencies       []provisioning.Dependency
 	Commands           []Command
 	Validate           func() error
 	ValidatePort       func(int, int) error
@@ -41,10 +44,53 @@ type Installation struct {
 
 // Installation checks never create users, files, DNS records or queue messages.
 // SSH credentials live only for this HTTP request.
-func CheckInstallation(ctx context.Context, p Installation, run func(context.Context, string) (string, error)) Report {
+func CheckInstallation(ctx context.Context, p Installation, run func(context.Context, string) (string, error)) (r Report) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	r := Report{OK: true, Checks: []Check{}}
+	r = Report{OK: true, Checks: []Check{}}
+	observed := time.Now().UTC()
+	observations := []provisioning.ServerFact{}
+	observe := func(id, source string, value any, err error) {
+		status := provisioning.FactConfirmed
+		if err != nil {
+			status = provisioning.FactUnavailable
+			value = nil
+		}
+		raw, _ := json.Marshal(value)
+		observations = append(observations, provisioning.ServerFact{ID: id, Source: source, Value: raw, Status: status, ObservedAt: time.Now().UTC()})
+	}
+	defer func() {
+		snapshot := provisioning.ServerSnapshot{Host: p.SSH.Host, Port: p.SSH.Port, User: p.SSH.User, ObservedAt: observed, Facts: observations}
+		seen := map[string]bool{}
+		for _, check := range r.Checks {
+			status := provisioning.FactUnavailable
+			switch check.Status {
+			case "success":
+				status = provisioning.FactConfirmed
+			case "planned":
+				status = provisioning.FactAbsent
+			case "error":
+				status = provisioning.FactError
+			}
+			value, _ := json.Marshal(check)
+			snapshot.Facts = append(snapshot.Facts, provisioning.ServerFact{ID: check.ID, Status: status, ObservedAt: observed, Source: "LazGate preflight / SSH", Value: value})
+			seen[check.ID] = true
+		}
+		for _, command := range p.Commands {
+			if !seen[command.ID] {
+				snapshot.Facts = append(snapshot.Facts, provisioning.ServerFact{ID: command.ID, Status: provisioning.FactUnavailable, ObservedAt: observed, Source: "SSH check did not run"})
+			}
+		}
+		if r.PackagePlan != nil {
+			value, _ := json.Marshal(r.PackagePlan.Platform)
+			status := provisioning.FactConfirmed
+			if r.PackagePlan.Platform.OS == "" {
+				status = provisioning.FactUnavailable
+			}
+			snapshot.Facts = append(snapshot.Facts, provisioning.ServerFact{ID: "platform", Status: status, ObservedAt: observed, Source: "SSH /etc/os-release and uname", Value: value})
+		}
+		r.Snapshot = &snapshot
+	}()
 	add := func(c Check, e error) { r.Add(c, e, p.SSH.Password) }
 	var err error
 	if p.Validate != nil {
@@ -52,6 +98,30 @@ func CheckInstallation(ctx context.Context, p Installation, run func(context.Con
 	}
 	add(Check{ID: "configuration", Title: "Параметры конфигурации", Recommendation: advice("configuration")}, err)
 	valid := err == nil
+	if valid && p.Domain != "" && p.DDNS == nil {
+		lookup := p.LookupHost
+		if lookup == nil {
+			lookup = net.DefaultResolver.LookupHost
+		}
+		addresses, dnsErr := lookup(ctx, p.Domain)
+		if dnsErr == nil {
+			target := net.ParseIP(p.SSH.Host)
+			matches := false
+			for _, address := range addresses {
+				if target != nil && target.Equal(net.ParseIP(address)) {
+					matches = true
+				}
+			}
+			if !matches {
+				dnsErr = fmt.Errorf("public domain resolves to %s, not %s", strings.Join(addresses, ", "), p.SSH.Host)
+			}
+		}
+		add(Check{ID: "domain", Title: "Домен указывает на сервер", Recommendation: "Настройте DNS домена на IP сервера и повторите проверку перед установкой."}, dnsErr)
+		observe("domain_addresses", "LazGate DNS resolver", addresses, dnsErr)
+		if dnsErr != nil {
+			return r
+		}
+	}
 	if run == nil {
 		_, e := provisioning.NormalizeServerIP(p.SSH.Host)
 		if e == nil && (p.SSH.Port < 1 || p.SSH.Port > 65535 || strings.TrimSpace(p.SSH.User) == "" || p.SSH.Password == "") {
@@ -71,6 +141,15 @@ func CheckInstallation(ctx context.Context, p Installation, run func(context.Con
 			return provisioning.RunSSH(ctx, conn, script)
 		}
 	}
+	plan, packageErr := provisioning.PlanPackages(ctx, run, append(append([]provisioning.Dependency{}, provisioning.BaseDependencies...), p.Dependencies...))
+	r.PackagePlan = &plan
+	add(Check{ID: "packages", Title: "Package index and dependencies"}, packageErr)
+	if packageErr != nil {
+		return r
+	}
+	for _, name := range plan.Missing {
+		r.Checks = append(r.Checks, Check{ID: "package:" + name, Title: name, Status: "planned", Detail: "Will be installed"})
+	}
 	for _, c := range p.Commands {
 		out, e := run(ctx, c.Script)
 		if ctx.Err() != nil {
@@ -86,6 +165,9 @@ func CheckInstallation(ctx context.Context, p Installation, run func(context.Con
 		add(Check{ID: c.ID, Title: c.Title, Recommendation: c.Recommendation}, e)
 	}
 	occupied, portsKnown := checkPorts(ctx, &r, p, run, valid)
+	if portsKnown {
+		observe("listener_inventory", "SSH ss", occupied, nil)
+	}
 	if ctx.Err() != nil {
 		return r
 	}
@@ -97,6 +179,7 @@ func CheckInstallation(ctx context.Context, p Installation, run func(context.Con
 		if e == nil {
 			e = json.Unmarshal([]byte(out), &routes)
 		}
+		observe("route_inventory", "SSH ip -j -4 route show table all", routes, e)
 		blocked := []netip.Prefix{}
 		if e == nil {
 			for _, v := range routes {
@@ -173,9 +256,14 @@ func CheckInstallation(ctx context.Context, p Installation, run func(context.Con
 	if p.DDNS != nil {
 		copy := *p.DDNS
 		e := provisioning.ResolveDDNSAddresses(ctx, &copy, run)
+		observe("resolved_ddns", "SSH ip -j address show scope global", copy, e)
 		add(Check{ID: "addresses", Title: "Публичные IP-адреса для DDNS", Recommendation: "Укажите доступный публичный IPv4 или IPv6 вручную либо выберите только поддерживаемое сервером семейство IP."}, e)
 	}
 	enabled, e := provisioning.DetectOutgoingIPv6(ctx, p.IPv6, run)
+	observe("outgoing_ipv6", "SSH address, route and connectivity probe", struct {
+		Mode    provisioning.OutgoingIPv6Mode
+		Enabled bool
+	}{p.IPv6, enabled}, e)
 	c := Check{ID: "ipv6", Title: "Исходящий IPv6", Recommendation: "Проверьте IPv6-адрес и маршрут на сервере либо отключите исходящий IPv6. Это не меняет адрес подключения к VPN."}
 	if e == nil {
 		if enabled {

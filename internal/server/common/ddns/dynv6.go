@@ -77,7 +77,7 @@ func providerStatus(status int) error {
 func (c *Dynv6Client) request(ctx context.Context, method, path string, token Token, body any, result any) (int, error) {
 	return requestJSON(ctx, c.client, c.base, "Bearer", method, path, token, body, result)
 }
-func requestJSON(ctx context.Context, client *http.Client, base, scheme, method, path string, token Token, body, result any) (int, error) {
+func requestJSON(ctx context.Context, client *http.Client, base, scheme, method, path string, token Token, body, result any) (status int, requestErr error) {
 	var raw []byte
 	if body != nil {
 		var err error
@@ -89,6 +89,17 @@ func requestJSON(ctx context.Context, client *http.Client, base, scheme, method,
 	req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(raw))
 	if err != nil {
 		return 0, err
+	}
+	if observer, ok := ctx.Value(observerKey{}).(Observer); ok {
+		finish, err := observer(ctx, method, req.URL.Host, req.URL.EscapedPath())
+		if err != nil {
+			return 0, err
+		}
+		defer func() {
+			if e := finish(status, requestErr); e != nil && requestErr == nil {
+				requestErr = e
+			}
+		}()
 	}
 	req.Header.Set("Authorization", scheme+" "+string(token))
 	req.Header.Set("Accept", "application/json")

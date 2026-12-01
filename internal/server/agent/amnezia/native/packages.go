@@ -66,3 +66,13 @@ func awgSelectPlatformScript() string {
 	out.WriteString("*) echo UNSUPPORTED_OS >&2; exit 1;;\nesac\n")
 	return out.String()
 }
+
+// Requirements are evaluated by the same package planner as other protocols.
+var Dependencies = []agentprovisioning.Dependency{
+	{Package: "dkms", Commands: []string{"dkms"}},
+	{Package: "build-essential", Commands: []string{"make", "gcc"}},
+	{Package: agentprovisioning.RunningKernelHeaders},
+	{Package: "iptables", Commands: []string{"iptables", "ip6tables"}},
+	{Package: "ipset", Commands: []string{"ipset"}},
+	{Package: "kmod", Commands: []string{"modprobe"}},
+}

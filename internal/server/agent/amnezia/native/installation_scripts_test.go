@@ -28,7 +28,7 @@ func TestAWGProductionScripts(t *testing.T) {
 		}
 	}
 	launch := awgLaunchScript(s)
-	for _, flag := range []string{"--protocol=3.1", "--no-tweaks", "--allow-ipv6", "--no-cps"} {
+	for _, flag := range []string{"dkms autoinstall", "modprobe amneziawg", "HeaderProtectionKey", "ln \"$conf.next\" \"$conf\""} {
 		if !strings.Contains(launch, flag) {
 			t.Fatal(flag)
 		}

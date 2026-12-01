@@ -9,8 +9,8 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	digest "laz/internal/common/digest"
-	hy2config "laz/internal/common/protocol/hysteria/config"
 	hy2web "laz/internal/common/managedweb"
+	hy2config "laz/internal/common/protocol/hysteria/config"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/hysteria/native"
 	agentprovisioning "laz/internal/server/agent/provisioning"
@@ -18,6 +18,7 @@ import (
 )
 
 type InstallInput struct {
+	ManagedCertificate  bool                               `json:"managed_certificate,omitempty"`
 	OutgoingIPv6        agentprovisioning.OutgoingIPv6Mode `json:"outgoing_ipv6"`
 	DDNS                *ddns.Installation                 `json:"ddns,omitempty"`
 	FileSetID           digest.SHA256                      `json:"file_set_id"`
@@ -175,7 +176,7 @@ func (r *runner) writeConfiguration(ctx context.Context, conn *ssh.Client, obfsP
 		return "", r.SafeError(err)
 	}
 	config, err := native.RenderConfiguration(native.ConfigurationOptions{
-		Settings: r.Input.Settings, PublicDomain: r.Input.PublicDomain, ListenPort: r.Input.HysteriaPort,
+		ManagedCertificate: r.Input.ManagedCertificate, Settings: r.Input.Settings, PublicDomain: r.Input.PublicDomain, ListenPort: r.Input.HysteriaPort,
 		ACMEEmail: r.Input.ACMEEmail, ObfsEnabled: r.Input.ObfsEnabled, ObfsType: r.Input.ObfsType,
 		ObfsPassword: obfsPassword, MasqueradeURL: r.Input.MasqueradeURL,
 		TrafficStatsEnabled: r.Input.TrafficStatsEnabled, TrafficStatsListen: r.Input.TrafficStatsListen,

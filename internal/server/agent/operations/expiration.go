@@ -17,9 +17,12 @@ const (
 // ExpirationPolicy is shared by the worker and transactional completion/cleanup.
 func ExpirationPolicy() queue.ExpirationPolicy {
 	lifetimes := map[string]time.Duration{
-		SettingsCheck:      SettingsStepLifetime,
-		ApplyAgentSettings: AgentSettingsCommandLifetime,
-		SettingsApply:      SettingsStepLifetime, SettingsPublish: SettingsStepLifetime, SettingsRollback: SettingsStepLifetime,
+		InstallSystem:                  6 * time.Hour,
+		"hysteria.install.certificate": 48 * time.Hour,
+		"masque.install.certificate":   48 * time.Hour,
+		SettingsCheck:                  SettingsStepLifetime,
+		ApplyAgentSettings:             AgentSettingsCommandLifetime,
+		SettingsApply:                  SettingsStepLifetime, SettingsPublish: SettingsStepLifetime, SettingsRollback: SettingsStepLifetime,
 		TypeNodeAuthRefresh: AuthRefreshLifetime, RestartVPN: RestartLifetime,
 	}
 	for _, step := range CascadeSteps {

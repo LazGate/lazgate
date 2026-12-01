@@ -30,7 +30,7 @@ func TestInstallConfigurationOrdersNativeCommands(t *testing.T) {
 					calls = append(calls, "prepare")
 				case strings.HasPrefix(script, "systemctl cat"):
 					calls = append(calls, "service")
-				case strings.Contains(script, "EOF_CONFIG"):
+				case strings.Contains(script, ".lazgate-initial-"):
 					calls = append(calls, "write")
 					if failWrite {
 						return "", errors.New("write failure")

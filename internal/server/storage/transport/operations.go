@@ -292,7 +292,43 @@ func (s *Store) GetOperation(ctx context.Context, id util.UUID) (workqueue.Opera
 		step.Reason = diagnostics.Text(step.Reason)
 		op.Steps = append(op.Steps, step)
 	}
-	return op, rows.Err()
+	if err := rows.Err(); err != nil {
+		return op, err
+	}
+	if err := rows.Close(); err != nil {
+		return op, err
+	}
+	var cancelled int
+	if err = s.queryRowTx(ctx, tx, s.bind("select cancel_requested from server_operations where id=?"), id).Scan(&cancelled); err != nil {
+		return op, err
+	}
+	op.CancelRequested = cancelled != 0
+	if err = s.queryRowTx(ctx, tx, s.bind("select wait_reason,retry_at_ms from server_operations where id=?"), id).Scan(&op.WaitReason, &op.RetryAtMS); err != nil {
+		return op, err
+	}
+	op.WaitReason = diagnostics.Text(op.WaitReason)
+
+	var snapshot string
+	if err = s.queryRowTx(ctx, tx, s.bind("select snapshot from server_operations where id=?"), id).Scan(&snapshot); err != nil {
+		return op, err
+	}
+	if err = json.Unmarshal([]byte(snapshot), &op.Snapshot); err != nil {
+		return op, err
+	}
+	op.Actions, err = s.operationActions(ctx, tx, id)
+	if strings.HasSuffix(op.Kind, ".install") {
+		seen := map[string]bool{}
+		for _, step := range op.Steps {
+			if !seen[step.Type] {
+				op.PlannedSteps = append(op.PlannedSteps, step.Type)
+				seen[step.Type] = true
+			}
+		}
+		if !seen[op.CurrentStep] {
+			op.PlannedSteps = append(op.PlannedSteps, op.CurrentStep)
+		}
+	}
+	return op, err
 }
 
 func (s *Store) finishOperationStep(ctx context.Context, tx *sql.Tx, msg queue.Message, result workqueue.Result) error {
@@ -304,11 +340,16 @@ func (s *Store) finishOperationStep(ctx context.Context, tx *sql.Tx, msg queue.M
 	if err != nil {
 		return err
 	}
+	if err := s.checkpointInstallation(ctx, tx, id, msg); err != nil {
+		return err
+	}
 	if !result.RetryAt.IsZero() {
-		if msg.Type != workqueue.SettingsApply && msg.Type != workqueue.SettingsRollback && !strings.HasPrefix(msg.Type, "cascade.") {
-			return nil
+		if _, err := s.execTx(ctx, tx, s.bind("update server_operations set state='waiting',wait_reason=?,retry_at_ms=? where id=?"), diagnostics.Text(result.PublicReason), result.RetryAt.UnixMilli(), id); err != nil {
+			return err
 		}
-		_, err := s.execTx(ctx, tx, s.bind("update server_operations set state='waiting' where id=?"), id)
+		return s.operationChanged(ctx, tx, id)
+	}
+	if _, err := s.execTx(ctx, tx, s.bind("update server_operations set wait_reason='',retry_at_ms=0 where id=?"), id); err != nil {
 		return err
 	}
 	state := string(result.Status)
@@ -322,6 +363,9 @@ func (s *Store) finishOperationStep(ctx context.Context, tx *sql.Tx, msg queue.M
 	}
 	if len(result.Next) == 1 {
 		next := result.Next[0]
+		if err := s.checkpointInstallation(ctx, tx, id, next); err != nil {
+			return err
+		}
 		if strings.HasPrefix(msg.Type, "settings.") || strings.HasPrefix(msg.Type, "cascade.") {
 			sealed, err := s.seal(next.Payload)
 			if err != nil {
@@ -413,6 +457,10 @@ where lock_key is not null and kind not like '%.update' and current_message_id i
 		return s.commitOutbox(tx)
 	}
 	cutoff := nowMS() - ttl.Milliseconds()
+	if _, err := s.execTx(ctx, tx, s.bind(`delete from server_operation_actions where operation_id in
+(select id from server_operations where lock_key is null and finished_at_ms < ?)`), cutoff); err != nil {
+		return err
+	}
 	if _, err := s.execTx(ctx, tx, s.bind(`delete from server_operation_results where operation_id in
 (select id from server_operations where lock_key is null and finished_at_ms < ?)`), cutoff); err != nil {
 		return err

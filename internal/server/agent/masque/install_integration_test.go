@@ -129,6 +129,7 @@ func TestInstallDocker(t *testing.T) {
 	go httpServer.Serve(assets)
 	defer httpServer.Close()
 	installer := NewInstaller(st)
+	installer.ConfirmConfiguration = (SettingsOperation{Store: st, Hub: hub}).ConfirmInstalled
 	installer.SetAgentServerCertPEM(string(certPEM))
 	command := InstallCommand{Request: InstallRequest{NodeName: "Docker-MASQUE", SSHHost: "127.0.0.1", SSHPort: 2299, BootstrapUser: "root", BootstrapPassword: password.String(), PublicDomain: "vpn.example.com", OutgoingIPv6: provisioning.IPv6Off, Settings: cfg.Defaults()}, ServerURL: "http://host.docker.internal:18088", AgentGRPCTarget: fmt.Sprintf("host.docker.internal:%d", listener.Addr().(*net.TCPAddr).Port), AgentDownloadBase: fmt.Sprintf("http://host.docker.internal:%d", assets.Addr().(*net.TCPAddr).Port)}
 	state, err := installer.bootstrap(ctx, util.New(), command)

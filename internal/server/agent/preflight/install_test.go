@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/common/ddns"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -26,6 +27,12 @@ func TestInstallationRecommendationsValidateWholeCandidate(t *testing.T) {
 		return nil
 	}
 	run := func(_ context.Context, script string) (string, error) {
+		if script == provisioning.InspectPlatform {
+			return "ubuntu\n24.04\nx86_64\n6.8.0", nil
+		}
+		if strings.Contains(script, "APT::Update::Error-Mode") || strings.Contains(script, "dpkg-query") {
+			return "", nil
+		}
 		switch script {
 		case "ss -H -ltnp":
 			return "LISTEN 0 128 [::]:1024 [::]:* users:((\"web\",pid=1,fd=3))", nil
@@ -99,5 +106,54 @@ func TestExistingListenerAllowedButDuplicateNotAllowed(t *testing.T) {
 	checkPorts(context.Background(), &r, p, func(context.Context, string) (string, error) { return "", nil }, true)
 	if r.OK {
 		t.Fatal("duplicate listener allowed")
+	}
+}
+
+func TestStaticDomainCheckedBeforeRemoteWork(t *testing.T) {
+	for _, tc := range []struct {
+		name, host             string
+		ips                    []string
+		lookupErr              error
+		ddns                   bool
+		wantLookup, wantRemote bool
+	}{
+		{name: "IPv4", host: "192.0.2.1", ips: []string{"192.0.2.1"}, wantLookup: true, wantRemote: true},
+		{name: "IPv6", host: "2001:db8::1", ips: []string{"2001:db8:0:0::1"}, wantLookup: true, wantRemote: true},
+		{name: "wrong address", host: "192.0.2.1", ips: []string{"192.0.2.2"}, wantLookup: true},
+		{name: "empty answer", host: "192.0.2.1", wantLookup: true},
+		{name: "resolver failure", host: "192.0.2.1", lookupErr: errors.New("NXDOMAIN"), wantLookup: true},
+		{name: "DDNS deferred", host: "192.0.2.1", ddns: true, wantRemote: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			looked, remote := false, false
+			p := Installation{SSH: provisioning.SSHConfig{Host: tc.host}, Domain: "vpn.example.com", LookupHost: func(ctx context.Context, domain string) ([]string, error) {
+				looked = true
+				if domain != "vpn.example.com" {
+					t.Fatal(domain)
+				}
+				return tc.ips, tc.lookupErr
+			}}
+			if tc.ddns {
+				p.DDNS = &ddns.Installation{}
+			}
+			report := CheckInstallation(context.Background(), p, func(context.Context, string) (string, error) { remote = true; return "", errors.New("stop after DNS") })
+			if looked != tc.wantLookup || remote != tc.wantRemote {
+				t.Fatalf("lookup=%v remote=%v", looked, remote)
+			}
+			if !tc.wantRemote {
+				if report.OK {
+					t.Fatal("bad DNS accepted")
+				}
+				found := false
+				for _, c := range report.Checks {
+					if c.ID == "domain" && c.Status == "error" {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatal("DNS failure missing from report")
+				}
+			}
+		})
 	}
 }

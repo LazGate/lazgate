@@ -12,7 +12,7 @@ import (
 
 func (c *Client) StartService(ctx context.Context, conn *ssh.Client, serviceName string) error {
 
-	if _, err := c.runSSH(ctx, conn, "sudo systemctl daemon-reload && sudo systemctl enable "+agentprovisioning.ShellQuote(serviceName)+" && sudo systemctl restart "+agentprovisioning.ShellQuote(serviceName)); err != nil {
+	if _, err := c.runSSH(ctx, conn, "sudo systemctl daemon-reload && sudo systemctl enable "+agentprovisioning.ShellQuote(serviceName)+" && sudo systemctl start "+agentprovisioning.ShellQuote(serviceName)); err != nil {
 
 		return c.SafeError(err)
 	}
@@ -22,7 +22,7 @@ func (c *Client) StartService(ctx context.Context, conn *ssh.Client, serviceName
 
 func (c *Client) CheckService(ctx context.Context, conn *ssh.Client, serviceName string, statsEnabled bool, statsListen string) error {
 
-	script := "sudo systemctl is-active --quiet " + agentprovisioning.ShellQuote(serviceName) + " && test -s /etc/hysteria/config.yaml && hysteria version >/dev/null 2>&1"
+	script := "sudo systemctl is-active --quiet " + agentprovisioning.ShellQuote(serviceName) + " && sudo -n test -s /etc/hysteria/config.yaml && hysteria version >/dev/null 2>&1"
 	_, err := c.runSSH(ctx, conn, script)
 	if err != nil || !statsEnabled {
 		return err
@@ -56,4 +56,15 @@ func (c *Client) DetectService(ctx context.Context, conn *ssh.Client) (string, e
 		}
 	}
 	return "hysteria-server", nil
+}
+
+func (c *Client) CheckManagedCertificate(ctx context.Context, conn *ssh.Client, domain string) error {
+	script := `set -eu
+openssl x509 -in /etc/hysteria/certs/server.crt -noout -checkend 0 -checkhost ` + agentprovisioning.ShellQuote(domain) + `
+cert=$(openssl x509 -in /etc/hysteria/certs/server.crt -pubkey -noout | sha256sum)
+key=$(openssl pkey -in /etc/hysteria/certs/server.key -pubout | sha256sum)
+test "$cert" = "$key"
+`
+	_, err := c.runSSH(ctx, conn, "sudo -n -u hysteria sh -c "+agentprovisioning.ShellQuote(script))
+	return c.SafeError(err)
 }

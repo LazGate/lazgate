@@ -43,19 +43,26 @@ watch(editing,value=>{if(!value)cancelGeneration()},{flush:'sync'});
 const writable = computed(()=>session.can('settings:write'));
 const provider = computed(()=>providers.value.find(p=>p.id===draft.provider));
 const ownDomain = computed(()=>!!provider.value?.existing_domain);
+const existingZone=ref(false), existingZones=ref<string[]>([]), zonesBusy=ref(false);
+async function loadExistingZones(){
+ if(!draft.token)return;zonesBusy.value=true;dialogError.value='';
+ try{const response=await session.json<{zones:string[]}>('/ddns/zones',{method:'POST',body:{provider:draft.provider,token:draft.token}});existingZones.value=response.zones}
+ catch(e){dialogError.value=message(e)}finally{zonesBusy.value=false}
+}
+function chooseExistingZone(zone:string){cancelGeneration();existingZone.value=true;draft.domain=zone;draft.subdomain=''}
 const accountDomains=ref<string[]>([]), domainsLoading=ref(false), domainsLoaded=ref(false);
 let domainRequest:AbortController|undefined;
-const domains = computed(()=>draft.id ? [draft.domain] : ownDomain.value ? accountDomains.value : provider.value?.domains || []);
+const domains = computed(()=>existingZone.value || draft.id ? [draft.domain] : ownDomain.value ? accountDomains.value : provider.value?.domains || []);
 const tokenURLs:Record<string,string>={dynv6:'https://dynv6.com/keys',desec:'https://desec.io/tokens',cloudflare:'https://dash.cloudflare.com/profile/api-tokens',timeweb:'https://timeweb.cloud/my/api-keys'};
 const tokenURL=computed(()=>tokenURLs[draft.provider]||'');
 const tokenLabel=computed(()=>draft.id?uiText("New token"):draft.provider==='dynv6'?uiText("dynv6 HTTP token"):uiText("API token"));
-const zone = computed(()=>draft.subdomain.trim().toLowerCase() ? `${draft.subdomain.trim().toLowerCase()}.${draft.domain}` : '');
+const zone = computed(()=>draft.subdomain.trim().toLowerCase() ? `${draft.subdomain.trim().toLowerCase()}.${draft.domain}` : existingZone.value ? draft.domain : '');
 const controller = new AbortController();
 const emit=defineEmits<{busy:[value:boolean]}>();
 watch([busy,loading,domainsLoading],()=>emit('busy',busy.value||loading.value||domainsLoading.value),{immediate:true});
-function clearDomains(){domainRequest?.abort();domainRequest=undefined;domainsLoading.value=false;domainsLoaded.value=false;accountDomains.value=[];if(!draft.id&&ownDomain.value)draft.domain=''}
+function clearDomains(){existingZones.value=[];domainRequest?.abort();domainRequest=undefined;domainsLoading.value=false;domainsLoaded.value=false;accountDomains.value=[];if(!draft.id&&ownDomain.value)draft.domain=''}
 watch(()=>draft.token,()=>{fieldErrors.token='';clearDomains()});
-function changeProvider(){clearDomains();draft.token='';draft.domain=provider.value?.domains[0]||'';dialogError.value='';form.value?.clearValidate()}
+function changeProvider(){existingZone.value=false;clearDomains();draft.token='';draft.domain=provider.value?.domains[0]||'';dialogError.value='';form.value?.clearValidate()}
 async function loadDomains(){
  if(!draft.token||domainsLoading.value)return;
  if(!(await form.value?.validateField('token').catch(()=>false)))return;
@@ -72,7 +79,7 @@ const rules = computed(()=>({
   name:[{required:true, whitespace:true, message:uiText("Enter a name"), trigger:'blur'},{max:80,message:uiText("No more than 80 characters"),trigger:'blur'}],
   provider:[{required:true,message:uiText("Select a provider"),trigger:'change'}],
   domain:[{required:true,message:uiText("DDNS: select a provider domain"),trigger:'change'}],
-  subdomain:[{validator:(_rule:unknown,value:string,callback:(e?:Error)=>void)=>{try{domainLabel(value);callback()}catch{callback(new Error(uiText("DDNS: select a connection and enter a valid subdomain")))}},trigger:'blur'}],
+  subdomain:[{validator:(_rule:unknown,value:string,callback:(e?:Error)=>void)=>{try{if(!existingZone.value)domainLabel(value);callback()}catch{callback(new Error(uiText("DDNS: select a connection and enter a valid subdomain")))}},trigger:'blur'}],
   token:[{validator:(_rule:unknown,value:string,callback:(e?:Error)=>void)=>callback((!draft.id&&!value)|| (value && (value.length>4096||/[\s\0]/.test(value))) ? new Error(uiText("DDNS: enter a valid token")):undefined),trigger:'blur'}],
 }));
 let fetching=false;
@@ -84,6 +91,7 @@ async function load(){
   catch(e){if(!controller.signal.aborted)error.value=message(e)}finally{loading.value=false;fetching=false}
 }
 function edit(row?:Entry){
+ existingZone.value=!!row && row.subdomain==='';
   cancelGeneration();generationError.value='';
   clearDomains();
   Object.assign(draft,row ? {...row,token:''} : {id:'',name:'',provider:'dynv6',domain:'dynv6.net',subdomain:'',token:''});
@@ -133,7 +141,7 @@ defineExpose({load});
         <ElFormItem :label="uiText('DDNS for new servers')">
           <ElSelect :model-value="selected" :empty-values="[null,undefined]" :placeholder="uiText('Do not use')" :disabled="!writable||busy||loading" @update:model-value="choose">
             <ElOption value="" :label="uiText('Do not use')" />
-            <ElOption v-for="row in rows" :key="row.id" :value="row.id" :label="`${row.name} (${row.subdomain}.${row.domain})`" />
+            <ElOption v-for="row in rows" :key="row.id" :value="row.id" :label="`${row.name} (${[row.subdomain,row.domain].filter(Boolean).join('.')})`" />
           </ElSelect>
         </ElFormItem>
       </ElForm>
@@ -141,7 +149,7 @@ defineExpose({load});
       <AppTable :data="rows" row-key="id">
         <ElTableColumn prop="name" :label="uiText(contextualMessage('Name', 'resource'))" min-width="150" />
         <ElTableColumn :label="uiText('Provider')" min-width="140"><template #default="{row}">{{providers.find(p=>p.id===row.provider)?.name||row.provider}}</template></ElTableColumn>
-        <ElTableColumn :label="uiText('Domain')" min-width="220"><template #default="{row}">{{row.subdomain}}.{{row.domain}}</template></ElTableColumn>
+        <ElTableColumn :label="uiText('Domain')" min-width="220"><template #default="{row}">{{[row.subdomain,row.domain].filter(Boolean).join('.')}}</template></ElTableColumn>
         <ElTableColumn :label="uiText('Last check')" min-width="190"><template #default="{row}"><span v-if="checkErrors[row.id]" class="check-error">{{checkErrors[row.id]}}</span><span v-else>{{uiText("Access verified")}}<br /><span class="muted">{{formatDateTime(row.checked_ms,locale)}}</span></span></template></ElTableColumn>
         <ElTableColumn v-if="writable" :label="uiText('Actions')" width="176"><template #default="{row}"><div class="inline-actions">
           <ElTooltip :content="uiText('Check connection')"><ElButton :icon="ShieldCheck" :aria-label="uiText('Check connection')" :disabled="busy" @click="check(row as Entry)" /></ElTooltip>
@@ -163,7 +171,12 @@ defineExpose({load});
         <p class="helper"><a :href="tokenURL" target="_blank" rel="noopener noreferrer">{{uiText("Get a token")}}</a></p>
         <ElButton v-if="ownDomain&&!draft.id" :icon="RefreshCw" :loading="domainsLoading" :disabled="!draft.token" @click="loadDomains">{{uiText("Load domains")}}</ElButton>
         <ElAlert v-if="domainsLoaded&&!accountDomains.length&&!draft.id" :title="uiText('No domains available. Check the token permissions and that the domain uses this provider\'s DNS.')" type="warning" :closable="false" class="form-error" />
-        <div class="ddns-domain">
+        <template v-if="!draft.id && ['dynv6','desec'].includes(draft.provider)">
+          <ElButton :loading="zonesBusy" :disabled="!draft.token" @click="loadExistingZones">{{uiText('Load existing zones')}}</ElButton>
+          <ElSelect v-if="existingZones.length" :model-value="existingZone ? draft.domain : ''" @change="chooseExistingZone"><ElOption v-for="zone in existingZones" :key="zone" :value="zone" :label="zone" /></ElSelect>
+          <p v-if="existingZone" class="helper">{{uiText('Connect the selected existing zone. No DNS records will be changed.')}}</p>
+        </template>
+        <div v-if="!existingZone" class="ddns-domain">
           <ElFormItem :label="uiText('Your subdomain')" prop="subdomain" :error="fieldErrors.subdomain || (generationError ? uiText(generationError) : '')"><ElInput v-model="draft.subdomain" maxlength="63" :disabled="!!draft.id" autocapitalize="none" :spellcheck="false" @update:model-value="manualSubdomain"><template v-if="!draft.id" #append><ElTooltip :content="uiText('Generate another subdomain')"><ElButton :icon="RefreshCw" :loading="generating" :aria-label="uiText('Generate another subdomain')" @click="regenerateSubdomain" /></ElTooltip></template></ElInput></ElFormItem>
           <ElFormItem :label="ownDomain?uiText('Registered domain'):uiText('Domain')" prop="domain"><ElSelect v-model="draft.domain" filterable :disabled="!!draft.id||(ownDomain&&!domainsLoaded)" :placeholder="uiText('Select a domain')"><ElOption v-for="d in domains" :key="d" :value="d" :label="d" /></ElSelect></ElFormItem>
         </div>

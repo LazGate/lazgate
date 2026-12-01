@@ -88,3 +88,28 @@ func (s SettingsOperation) Publish(p operations.SettingsUpdate) (string, error) 
 	}
 	return "", s.Store.UpdateMasqueNodeConfig(c, p.PreviousMasque.ConfigVersionMS, materials, p.Network)
 }
+
+// ConfirmInstalled checks the actual agent ACK for the persisted desired revision.
+func (s SettingsOperation) ConfirmInstalled(ctx context.Context, nodeID, operationID util.UUID) error {
+	c, err := s.Store.GetMasqueNodeConfig(nodeID)
+	if err != nil {
+		return err
+	}
+	id := util.New()
+	response, err := s.Hub.Request(ctx, nodeID, id, &pb.ServerMessage{Type: "edit_server_config", RequestId: protocol.ToProtoUUID(id), EditServerConfig: &pb.EditServerConfig{NodeId: protocol.ToProtoUUID(nodeID), Revision: uint64(c.ConfigVersionMS), ServerConfig: &pb.ServerConfig{EndpointHost: c.EndpointHost, SettingsJson: []byte(c.SettingsJSON), OutgoingIpv6: c.OutgoingIPv6}}})
+	if err != nil {
+		return err
+	}
+	reason, err := operations.ValidateSettingsResponse(response, id, operations.SettingsUpdate{NodeID: nodeID, OperationID: operationID, Masque: &c})
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		return fmt.Errorf("%s", reason)
+	}
+	result := response.GetServerConfigApplyResult()
+	if result.GetDesiredRevision() != uint64(c.ConfigVersionMS) || result.GetAppliedRevision() != uint64(c.ConfigVersionMS) {
+		return fmt.Errorf("MASQUE agent acknowledged a different configuration revision")
+	}
+	return nil
+}

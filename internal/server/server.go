@@ -129,6 +129,7 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 	nodeInstall := agenthysteria.NewInstaller(st)
 	awgInstall := agentamnezia.NewInstaller(st)
 	masqueInstall := agentmasque.NewInstaller(st)
+	masqueInstall.ConfirmConfiguration = (agentmasque.SettingsOperation{Store: st, Hub: masqueAgent}).ConfirmInstalled
 	connectionService.SetTransport(transport)
 	worker, err := workqueue.New(transport, completer, transportstore.ServerActorID, slog.Default())
 	if err != nil {
@@ -171,6 +172,10 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 	for _, step := range agentmasque.InstallSteps {
 		worker.Register(step, masqueInstall)
 	}
+	worker.Register("hysteria.install.bootstrap", workqueue.BootstrapHandlerFunc(nodeInstall.HandleBootstrap))
+	worker.Register("awg.install.bootstrap", workqueue.BootstrapHandlerFunc(awgInstall.HandleBootstrap))
+	worker.Register("masque.install.bootstrap", workqueue.BootstrapHandlerFunc(masqueInstall.HandleBootstrap))
+	worker.Register(workqueue.InstallSystem, workqueue.InstallSystemHandler{Trust: st})
 	worker.Reconcile = agentSettingsHandler.Reconcile
 	worker.Problems = problemStore
 	hysteriaInstallHandler := agenthysteria.HysteriaInstallHandler{Installer: nodeInstall}
@@ -217,6 +222,7 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 		agenthysteria.StepTypeAddresses,
 		agenthysteria.StepTypeDNS,
 		agenthysteria.StepTypeDNSWait,
+		agenthysteria.StepTypeCertificate,
 		agenthysteria.StepTypeInstallDetect,
 		agenthysteria.StepTypeWriteConfig,
 		agenthysteria.StepTypeInstallAgent,

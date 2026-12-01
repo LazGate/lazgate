@@ -23,7 +23,9 @@ sudo -n systemctl is-active --quiet awg-quick@awg0
 ip link show awg0 >/dev/null
 test "$(sudo -n awg show awg0 listen-port)" = %d
 test "$(cat /proc/sys/net/ipv4/ip_forward)" = 1
-sudo -n awg showconf awg0 | grep -q '^HeaderProtectionKey = '
+expected=$(sudo -n awk '/^HeaderProtectionKey = / {print $3}' /etc/amnezia/amneziawg/awg0.conf)
+actual=$(sudo -n awg showconf awg0 | awk '/^HeaderProtectionKey = / {print $3}')
+test -n "$expected" && test "$actual" = "$expected" || { echo 'Loaded module did not confirm HeaderProtectionKey' >&2; exit 1; }
 sudo -n iptables -C INPUT -p udp --dport %[1]d -m comment --comment lazgate-awg -j ACCEPT
 if [ "$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null)" = 0 ]; then
  sudo -n ip6tables -C INPUT -p udp --dport %[1]d -m comment --comment lazgate-awg -j ACCEPT

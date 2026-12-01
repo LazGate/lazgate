@@ -1,0 +1,168 @@
+package operations
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"golang.org/x/crypto/ssh"
+	"strings"
+	"time"
+
+	"laz/internal/common/diagnostics"
+	"laz/internal/common/queue"
+	"laz/internal/common/util"
+	"laz/internal/server/agent/provisioning"
+)
+
+const InstallSystem = "install.system_packages"
+
+type InstallSystemState struct {
+	Plan         *provisioning.PackagePlan `json:"plan,omitempty"`
+	Retry        bool                      `json:"retry,omitempty"`
+	OperationID  util.UUID                 `json:"operation_id"`
+	Host         string                    `json:"host"`
+	Port         int                       `json:"port"`
+	User         string                    `json:"user"`
+	PrivateKey   string                    `json:"private_key"`
+	Upgrade      bool                      `json:"upgrade"`
+	Dependencies []provisioning.Dependency `json:"dependencies"`
+	Next         queue.Message             `json:"next"`
+}
+
+// The wrapper and its credentials are persisted in the existing encrypted outbox
+// before any upgrade is launched. Legacy queued messages do not get an upgrade.
+func PrepareInstallSystem(id util.UUID, ssh provisioning.SSHConfig, upgrade bool, deps []provisioning.Dependency, next queue.Message, plans ...*provisioning.PackagePlan) queue.Message {
+	state := InstallSystemState{OperationID: id, Host: ssh.Host, Port: ssh.Port, User: ssh.User, PrivateKey: ssh.PrivateKey, Upgrade: upgrade, Dependencies: deps, Next: next}
+	if len(plans) > 0 {
+		state.Plan = plans[0]
+	}
+	raw, _ := json.Marshal(state)
+	return queue.Message{ID: util.New(), ActorID: queue.ServerActorID, Type: InstallSystem, Payload: raw, Status: queue.StatusPending, AvailableAt: time.Now(), ExpirationBase: time.Now()}
+}
+
+type InstallSystemHandler struct {
+	Trust provisioning.SSHTrustStore
+	Run   func(context.Context, InstallSystemState, string) (string, error)
+}
+
+func (h InstallSystemHandler) Handle(ctx context.Context, m queue.Message) (Result, error) {
+	var s InstallSystemState
+	if err := json.Unmarshal(m.Payload, &s); err != nil {
+		return Result{Status: queue.StatusFailed}, err
+	}
+	if s.OperationID.IsZero() || s.Next.ID.IsZero() {
+		return Result{Status: queue.StatusFailed, PublicReason: "Invalid system preparation state"}, nil
+	}
+	preparingDependencies := false
+	var conn *ssh.Client
+	defer func() {
+		if conn != nil {
+			conn.Close()
+		}
+	}()
+	run := func(ctx context.Context, script string) (string, error) {
+		if preparingDependencies {
+			if err := provisioning.CheckInstallationCancellation(ctx); err != nil {
+				return "", err
+			}
+		}
+		if h.Run != nil {
+			return h.Run(ctx, s, script)
+		}
+		if conn == nil {
+			var err error
+			conn, err = provisioning.DialSSH(ctx, provisioning.SSHConfig{Trust: h.Trust, Host: s.Host, Port: s.Port, User: s.User, PrivateKey: s.PrivateKey})
+			if err != nil {
+				return "", err
+			}
+		}
+		return provisioning.RunSSH(ctx, conn, "sudo -n sh -c "+provisioning.ShellQuote(script))
+	}
+	var output string
+	if s.Upgrade {
+		script := provisioning.UpgradeScript(s.OperationID)
+		if s.Retry {
+			script = provisioning.ResetUpgradeScript(s.OperationID) + "\n" + script
+		}
+		out, err := run(ctx, script)
+		if err != nil {
+			var commandFailure *ssh.ExitError
+			if errors.As(err, &commandFailure) {
+				return Result{Status: queue.StatusFailed, PublicReason: diagnostics.Text(err.Error(), s.PrivateKey)}, nil
+			}
+			if errors.Is(err, provisioning.ErrSSHTrust) {
+				return Result{Status: queue.StatusFailed, PublicReason: err.Error()}, nil
+			}
+			return Result{RetryAt: time.Now().Add(15 * time.Second), PublicReason: diagnostics.Text(err.Error(), s.PrivateKey)}, errors.New(diagnostics.Text(err.Error(), s.PrivateKey))
+		}
+		switch strings.SplitN(out, "\n", 2)[0] {
+		case "RUNNING", "REBOOT":
+			next := m
+			s.Retry = false
+			next.Payload, _ = json.Marshal(s)
+			next.ID = util.New()
+			next.Status = queue.StatusPending
+			next.AvailableAt = time.Now().Add(15 * time.Second)
+			return Result{Status: queue.StatusApplied, Next: []queue.Message{next}, PublicReason: map[string]string{"RUNNING": "Updating system packages", "REBOOT": "Waiting for server reboot"}[strings.TrimSpace(out)]}, nil
+		case "DONE":
+			output = diagnostics.Text(out, s.PrivateKey)
+		case "FAILED":
+			return Result{Status: queue.StatusFailed, PublicReason: diagnostics.Text(out, s.PrivateKey)}, nil
+		default:
+			return Result{Status: queue.StatusFailed, PublicReason: "Unrecognized system upgrade status"}, nil
+		}
+	}
+	// An upgrade/reboot invalidates the package/kernel inventory. Recollect only
+	// platform and dependencies here; do not repeat clean-server checks.
+	if !s.Upgrade && s.Plan != nil {
+		ctx = provisioning.WithAcceptedPackagePlan(ctx, *s.Plan)
+	}
+	preparingDependencies = true
+	if err := provisioning.PreparePackages(ctx, run, s.Dependencies); err != nil {
+		return Result{Status: queue.StatusFailed, PublicReason: diagnostics.Text(err.Error(), s.PrivateKey)}, nil
+	}
+	s.Next.AvailableAt = time.Now()
+	s.Next.ExpirationBase = time.Now()
+	// AWG stores an operation deadline inside its legacy payload as well.
+	if strings.HasPrefix(s.Next.Type, "awg.install.") {
+		var p struct {
+			OperationID util.UUID                  `json:"operation_id"`
+			State       map[string]json.RawMessage `json:"state"`
+		}
+		if err := json.Unmarshal(s.Next.Payload, &p); err != nil {
+			return Result{Status: queue.StatusFailed}, err
+		}
+		p.State["deadline"], _ = json.Marshal(time.Now().Add(AWGOperationLifetime))
+		s.Next.Payload, _ = json.Marshal(p)
+	}
+	return Result{Status: queue.StatusApplied, Output: []byte(output), PublicReason: output, Next: []queue.Message{s.Next}}, nil
+}
+
+func (h InstallSystemHandler) HandleCancellation(ctx context.Context, m queue.Message) (Result, error) {
+	var s InstallSystemState
+	if err := json.Unmarshal(m.Payload, &s); err != nil {
+		return Result{}, err
+	}
+	if s.Upgrade {
+		var out string
+		var err error
+		script := provisioning.CancelUpgradeScript(s.OperationID)
+		if h.Run != nil {
+			out, err = h.Run(ctx, s, script)
+		} else {
+			conn, e := provisioning.DialSSH(ctx, provisioning.SSHConfig{Trust: h.Trust, Host: s.Host, Port: s.Port, User: s.User, PrivateKey: s.PrivateKey})
+			if e != nil {
+				return Result{RetryAt: time.Now().Add(15 * time.Second)}, e
+			}
+			defer conn.Close()
+			out, err = provisioning.RunSSH(ctx, conn, "sudo -n sh -c "+provisioning.ShellQuote(script))
+		}
+		if err != nil {
+			return Result{RetryAt: time.Now().Add(15 * time.Second)}, err
+		}
+		if strings.TrimSpace(out) != "STOPPED" {
+			return Result{Status: queue.StatusPending, RetryAt: time.Now().Add(15 * time.Second), PublicReason: "Waiting for package manager to finish before cancellation"}, nil
+		}
+	}
+	return Result{Status: queue.StatusFailed, OperationState: "cancelled", PublicReason: "Installation cancelled"}, nil
+}

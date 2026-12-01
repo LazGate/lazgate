@@ -14,11 +14,13 @@ import (
 
 // Installation contains no provider credentials. It is safe to persist in the operation.
 type Installation struct {
-	EntryID   util.UUID `json:"entry_id"`
-	Subdomain string    `json:"subdomain"`
-	IPMode    string    `json:"ip_mode"`
-	IPv4      string    `json:"ipv4"`
-	IPv6      string    `json:"ipv6"`
+	AdoptExisting   bool      `json:"adopt_existing,omitempty"`
+	ExpectedRecords []Record  `json:"expected_records,omitempty"`
+	EntryID         util.UUID `json:"entry_id"`
+	Subdomain       string    `json:"subdomain"`
+	IPMode          string    `json:"ip_mode"`
+	IPv4            string    `json:"ipv4"`
+	IPv6            string    `json:"ipv6"`
 }
 
 type Host struct {
@@ -118,7 +120,7 @@ func (s *Service) InstallationName(ctx context.Context, in *Installation) (strin
 	return name, nil
 }
 
-// Publish never adopts pre-existing records. Ready is persisted before the first write,
+// Publish adopts only explicitly selected, unchanged, matching records. Ready is persisted before the first write,
 // allowing a replay to recognize an exact subset of its own desired records.
 func (s *Service) Publish(ctx context.Context, nodeID util.UUID, in *Installation) error {
 	if in == nil {
@@ -162,8 +164,22 @@ func (s *Service) Publish(ctx context.Context, nodeID util.UUID, in *Installatio
 		desired = append(desired, Record{"AAAA", in.IPv6})
 	}
 	if !host.Ready {
-		if len(records) > 0 {
+		if len(records) > 0 && (!in.AdoptExisting || !sameRecords(records, in.ExpectedRecords)) {
 			return ErrOccupied
+		}
+		// Adoption is limited to already matching A/AAAA data. No external
+		// record is deleted or overwritten, even with explicit adoption.
+		for _, record := range records {
+			matched := false
+			for _, want := range desired {
+				if record.Type == want.Type && equalIP(record.Value, want.Value) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return ErrOccupied
+			}
 		}
 		if err = hs.ReadyDDNSHost(ctx, host); err != nil {
 			return err
@@ -250,6 +266,27 @@ func DNSMatches(ctx context.Context, r Resolver, host string, in *Installation) 
 			continue
 		}
 		if err != nil || len(ips) != 1 || !equalIP(ips[0].String(), want) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameRecords(left, right []Record) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	used := make([]bool, len(right))
+	for _, a := range left {
+		found := false
+		for i, b := range right {
+			if !used[i] && a.Type == b.Type && a.Value == b.Value {
+				used[i] = true
+				found = true
+				break
+			}
+		}
+		if !found {
 			return false
 		}
 	}

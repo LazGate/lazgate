@@ -9,13 +9,14 @@ export function createAPI(base: string, csrf: () => string = () => '') {
   return <T>(path: string, body: unknown, signal?: AbortSignal) => client.json<T>(path, { method: 'POST', body, signal });
 }
 
-export interface RequestOptions { method?: 'GET' | 'POST' | 'DELETE' | 'PUT' | 'PATCH'; body?: unknown; signal?: AbortSignal }
+export interface RequestOptions { installationCheck?: string; method?: 'GET' | 'POST' | 'DELETE' | 'PUT' | 'PATCH'; body?: unknown; signal?: AbortSignal }
 
 export function createHTTPClient(base: string, csrf: () => string = () => '', unauthorized: () => void = () => {}) {
   async function send(path: string, options: RequestOptions) {
     const multipart = options.body instanceof FormData;
     const headers: Record<string, string> = multipart ? {} : { 'Content-Type': 'application/json' };
     headers['X-LazGate-Request'] = '1';
+    if (options.installationCheck) headers['X-Lazgate-Installation-Check'] = options.installationCheck;
     const token = csrf();
     if (token) headers['X-CSRF-Token'] = token;
     const response = await fetch(`${base}${path}`, {

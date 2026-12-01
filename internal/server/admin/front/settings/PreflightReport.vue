@@ -2,7 +2,7 @@
 import {ElAlert} from 'element-plus';
 import {uiText} from '@shared/uiText';
 import {operationReason} from '../nodes/operationProgress';
-export type CheckReport={ok:boolean;checks:{id:string;title:string;status:string;detail?:string;node_name?:string;recommendation?:string;field?:string;values?:Record<string,string>}[]};
+export type CheckReport={ok:boolean;check_id?:string;expires_at?:string;checks:{id:string;title:string;status:string;detail?:string;node_name?:string;recommendation?:string;field?:string;values?:Record<string,string>}[]};
 defineProps<{report:CheckReport}>();
 </script>
 <template>

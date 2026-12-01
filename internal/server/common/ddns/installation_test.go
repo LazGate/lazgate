@@ -131,3 +131,35 @@ func TestDNSMatchesRequiresAllSelectedAddresses(t *testing.T) {
 		t.Fatal("unexpected AAAA accepted")
 	}
 }
+
+func TestExplicitRecordAdoption(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		allow, changed, foreign bool
+	}{
+		{name: "explicit", allow: true}, {name: "implicit"}, {name: "changed", allow: true, changed: true}, {name: "foreign", allow: true, foreign: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := Entry{ID: util.New(), Provider: Dynv6, Domain: "owned.example", Token: "fixture"}
+			store := &hostMemory{memoryStore: &memoryStore{entries: map[util.UUID]Entry{entry.ID: entry}}}
+			service := New(store)
+			record := Record{"A", "8.8.8.8"}
+			if tc.foreign {
+				record = Record{"TXT", "external"}
+			}
+			provider := &recordsMemory{rows: []Record{record}}
+			service.providers[Dynv6] = provider
+			in := &Installation{EntryID: entry.ID, Subdomain: "vpn", IPMode: "v4", IPv4: "8.8.8.8", AdoptExisting: tc.allow, ExpectedRecords: []Record{record}}
+			if tc.changed {
+				in.ExpectedRecords = []Record{{"A", "1.1.1.1"}}
+			}
+			err := service.Publish(context.Background(), util.New(), in)
+			if (err == nil) != (tc.allow && !tc.changed && !tc.foreign) {
+				t.Fatal(err)
+			}
+			if provider.writes != 0 {
+				t.Fatal("adoption modified provider data")
+			}
+		})
+	}
+}

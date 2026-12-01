@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"laz/internal/common/managedweb"
+	"laz/internal/server/common/storageerrors"
 	"net"
 	"net/url"
 
@@ -25,6 +27,7 @@ const (
 	StepTypeCheckSystem   = "hysteria.install.check_system"
 	StepTypeCreateUser    = "hysteria.install.create_user"
 	StepTypeInstallDetect = "hysteria.install.install_or_detect"
+	StepTypeCertificate   = "hysteria.install.certificate"
 	StepTypeWriteConfig   = "hysteria.install.write_config"
 	StepTypeInstallAgent  = "hysteria.install.install_agent"
 	StepTypeStartService  = "hysteria.install.start_service"
@@ -71,12 +74,13 @@ func InitialInstallState(command Hysteria2Command) (InstallState, error) {
 	}
 	input := command.Request
 	installInput := command.installInput()
+	installInput.ManagedCertificate = true
 	generatedDomain := false
 	if installInput.PublicDomain == "" {
 		if ip := net.ParseIP(input.SSHHost); ip != nil && ip.To4() == nil {
 			return InstallState{}, errors.New("public domain is required when installing through IPv6")
 		}
-		installInput.PublicDomain = generatedDomainForHost(input.SSHHost)
+		installInput.PublicDomain = input.InstallationDomain()
 		generatedDomain = true
 	}
 	obfsPassword, err := agentprovisioning.RandomSecret()
@@ -160,6 +164,37 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 		return StepResult{}, errors.New("bootstrap install steps must run synchronously before enqueue")
 	case StepTypeInstallDetect:
 		err = i.withLazgate(ctx, state, func(conn *ssh.Client) error { return r.installHysteria(ctx, conn) })
+	case StepTypeCertificate:
+		if !state.Input.ManagedCertificate {
+			break
+		}
+		err = i.withLazgate(ctx, state, func(conn *ssh.Client) error {
+			run := func(ctx context.Context, script string) (string, error) {
+				return agentprovisioning.RunSSH(ctx, conn, "sudo -n sh -c "+agentprovisioning.ShellQuote(script))
+			}
+			out, err := run(ctx, managedweb.ProbeScript)
+			if err != nil {
+				return err
+			}
+			shared, err := managedweb.ParseProbe(out)
+			if err != nil {
+				return err
+			}
+			if shared {
+				route, err := managedweb.ACMERoute(managedweb.HysteriaRoute, state.PublicDomain, "127.0.0.1:28263")
+				if err != nil {
+					return err
+				}
+				if _, err = run(ctx, managedweb.PrepareScript+"\n"+route); err != nil {
+					return err
+				}
+			}
+			script, err := agentprovisioning.CertificateScript("hysteria", state.PublicDomain, shared)
+			if err != nil {
+				return err
+			}
+			return agentprovisioning.CertificateJob(ctx, run, state.InstallationID, script)
+		})
 	case StepTypeWriteConfig:
 		err = i.withLazgate(ctx, state, func(conn *ssh.Client) error {
 			if state.OutgoingIPv6Enabled == nil {
@@ -238,7 +273,7 @@ func (i *Installer) registerNode(state InstallState) (model.Node, error) {
 	if err != nil {
 		return model.Node{}, err
 	}
-	node, _, _, err := i.store.CreateNodeWithInstanceAndAgentInstallation(model.Node{
+	node, _, _, err := agentprovisioning.EnsureRegistration(i.store, model.Node{
 		ID: state.NodeID, Name: state.Input.NodeName, Type: model.NodeTypeNativeHy2,
 		Region: state.Input.Region,
 	}, model.NodeInstance{
@@ -271,7 +306,22 @@ func (i *Installer) registerNode(state InstallState) (model.Node, error) {
 				config.MasqueradeURL = parsed.String()
 			}
 		}
-		_, err = i.store.CreateHysteria2NodeConfig(config)
+		if config.EndpointPort == 0 {
+			config.EndpointPort = 443
+		}
+		if config.ObfsEnabled && config.ObfsType == "" {
+			config.ObfsType = "salamander"
+		}
+		if existing, readErr := i.store.GetHysteria2NodeConfig(config.NodeID); readErr == nil {
+			// Preserve the saved revision and applied acknowledgement on redelivery.
+			if existing.EndpointHost != config.EndpointHost || existing.EndpointPort != config.EndpointPort || existing.ObfsEnabled != config.ObfsEnabled || existing.ObfsType != config.ObfsType || existing.ObfsPassword != config.ObfsPassword || existing.MasqueradeURL != config.MasqueradeURL || existing.MasqueradeFileSetID != config.MasqueradeFileSetID || existing.SettingsJSON != config.SettingsJSON {
+				err = errors.New("saved Hysteria configuration differs from installation")
+			}
+		} else if errors.Is(readErr, storageerrors.ErrNotFound) {
+			_, err = i.store.CreateHysteria2NodeConfig(config)
+		} else {
+			err = readErr
+		}
 	}
 	if err == nil {
 		binding := state.DDNSSelection
@@ -364,6 +414,7 @@ var installStepOrder = [...]string{
 	StepTypeDNS,
 	StepTypeInstallDetect,
 	StepTypeDNSWait,
+	StepTypeCertificate,
 	StepTypeWriteConfig,
 	StepTypeRegisterNode,
 	StepTypeInstallAgent,
@@ -380,4 +431,12 @@ func nextInstallStep(current string) string {
 		}
 	}
 	return ""
+}
+
+func (i *Installer) CancelCertificate(ctx context.Context, state InstallState) error {
+	return i.withLazgate(ctx, state, func(conn *ssh.Client) error {
+		return agentprovisioning.AwaitCertificateCancellation(ctx, func(ctx context.Context, script string) (string, error) {
+			return agentprovisioning.RunSSH(ctx, conn, "sudo -n sh -c "+agentprovisioning.ShellQuote(script))
+		}, state.InstallationID)
+	})
 }

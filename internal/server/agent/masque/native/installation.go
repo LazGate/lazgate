@@ -1,10 +1,7 @@
 package native
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
 	"fmt"
-	"net"
 	"strings"
 
 	masqueconfig "laz/internal/common/protocol/masque/config"
@@ -21,7 +18,6 @@ const SystemRequirements = `set -eu
 test "$(id -u)" = 0
 test -d /run/systemd/system
 command -v apt-get >/dev/null
-command -v sudo >/dev/null
 command -v curl >/dev/null
 command -v ss >/dev/null
 `
@@ -54,10 +50,10 @@ func CheckPorts(c masqueconfig.Config, shared bool) string {
 	return s.String()
 }
 
-const InstallBinary = `set -eu
+var Dependencies = append(append([]provisioning.Dependency{}, provisioning.CertificateDependencies...), provisioning.Dependency{Package: "iptables", Commands: []string{"iptables"}})
+
+var InstallBinary = `set -eu
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
-apt-get install -y --no-install-recommends ca-certificates curl certbot iproute2 iptables python3
 case "$(uname -m)" in x86_64) arch=x86_64;; aarch64|arm64) arch=aarch64;; *) exit 23;; esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -70,47 +66,19 @@ expected=$(awk 'NR==1 {print $1}' checksum)
 printf '%s' "$expected" | grep -Eq '^[a-fA-F0-9]{64}$'
 printf '%s  %s\n' "$expected" "$name.tar.gz" | sha256sum -c -
 tar -xzf "$name.tar.gz" "$name/bin/laz-masque-server" "$name/bin/laz-masque-probe"
+for binary in laz-masque-server laz-masque-probe; do
+ test ! -L "/usr/local/bin/$binary"
+ if test -e "/usr/local/bin/$binary"; then cmp -s "$name/bin/$binary" "/usr/local/bin/$binary" || { echo 'Existing MASQUE binary differs from this installation' >&2; exit 1; }; fi
+done
 install -m 755 "$name/bin/laz-masque-server" /usr/local/bin/laz-masque-server
 install -m 755 "$name/bin/laz-masque-probe" /usr/local/bin/laz-masque-probe
-id masque >/dev/null 2>&1 || useradd --system --home-dir /var/lib/masque --shell /usr/sbin/nologin masque
+` + provisioning.ServiceAccountScript("masque") + `
 usermod -a -G masque lazgate-masque-agent
-install -d -m 750 -o root -g masque /etc/masque /etc/masque/certs
-install -d -m 750 -o masque -g masque /var/lib/masque
+install -d -m 750 -o root -g masque /etc/masque/certs
 `
 
 func Certificate(domain string, shared bool) (string, error) {
-	if err := masqueconfig.ValidateEndpoint(domain); err != nil {
-		return "", err
-	}
-	listen := ""
-	name := fmt.Sprintf("lazgate-masque-%x", sha256.Sum256([]byte(domain)))
-	if shared {
-		host, port, _ := net.SplitHostPort(ACMEAddress)
-		listen = " --http-01-address " + host + " --http-01-port " + port
-	}
-	hook := `#!/bin/sh
-set -eu
-test "$RENEWED_LINEAGE" = /etc/letsencrypt/live/` + name + ` || exit 0
-install -m 640 -o root -g masque "$RENEWED_LINEAGE/fullchain.pem" /etc/masque/certs/server.crt.next
-install -m 640 -o root -g masque "$RENEWED_LINEAGE/privkey.pem" /etc/masque/certs/server.key.next
-openssl x509 -in /etc/masque/certs/server.crt.next -noout -checkhost ` + provisioning.ShellQuote(domain) + `
-mv -f /etc/masque/certs/server.crt.next /etc/masque/certs/server.crt
-mv -f /etc/masque/certs/server.key.next /etc/masque/certs/server.key
-if systemctl is-active --quiet laz-masque.service; then systemctl reload laz-masque.service; fi
-`
-	return "set -eu\ninstall -d -m 755 /etc/letsencrypt/renewal-hooks/deploy\n" + writeFile("/etc/letsencrypt/renewal-hooks/deploy/lazgate-masque", hook, "700") + `
-install -d -m 700 /etc/letsencrypt/lazgate-masque-inactive /etc/letsencrypt/renewal
-if test -f /etc/letsencrypt/lazgate-masque-inactive/` + name + `.conf; then
-  mv /etc/letsencrypt/lazgate-masque-inactive/` + name + `.conf /etc/letsencrypt/renewal/
-fi
-certbot certonly --non-interactive --agree-tos --register-unsafely-without-email --standalone --preferred-challenges http --cert-name ` + name + ` --keep-until-expiring` + listen + ` -d ` + provisioning.ShellQuote(domain) + `
-RENEWED_LINEAGE=/etc/letsencrypt/live/` + name + ` /etc/letsencrypt/renewal-hooks/deploy/lazgate-masque
-for config in /etc/letsencrypt/renewal/lazgate-masque-*.conf; do
-  test -f "$config" || continue
-  test "$config" = /etc/letsencrypt/renewal/` + name + `.conf || mv "$config" /etc/letsencrypt/lazgate-masque-inactive/
-done
-systemctl enable --now certbot.timer
-`, nil
+	return provisioning.CertificateScript("masque", domain, shared)
 }
 
 func Configuration(raw []byte, ca string) string {
@@ -176,7 +144,11 @@ WantedBy=multi-user.target
 }
 
 func writeFile(path, content, mode string) string {
-	return "printf '%s' '" + base64.StdEncoding.EncodeToString([]byte(content)) + "' | base64 -d >" + provisioning.ShellQuote(path) + "\nchmod " + mode + " " + provisioning.ShellQuote(path) + "\n"
+	group := "root"
+	if path == "/etc/masque/masque.toml" {
+		group = "masque"
+	}
+	return provisioning.InitialFile(path, content, mode, "root", group)
 }
 
 func Ready(ip bool) string {

@@ -3,6 +3,7 @@ package amnezia
 import (
 	"context"
 	"errors"
+	"laz/internal/common/diagnostics"
 	agentoperations "laz/internal/server/agent/operations"
 	"net/netip"
 	"regexp"
@@ -12,10 +13,10 @@ import (
 	yaml "gopkg.in/yaml.v3"
 
 	"laz/internal/common/util"
+	nativeawg "laz/internal/server/agent/amnezia/config"
 	"laz/internal/server/agent/amnezia/native"
 	amneziasettings "laz/internal/server/agent/amnezia/settings"
 	agentprovisioning "laz/internal/server/agent/provisioning"
-	nativeawg "laz/internal/server/agent/amnezia/config"
 	"laz/internal/server/common/ddns"
 	"laz/internal/server/common/model"
 )
@@ -30,7 +31,7 @@ type AWGRequest struct {
 	OutgoingIPv6        agentprovisioning.OutgoingIPv6Mode `json:"outgoing_ipv6"`
 	DDNS                *ddns.Installation                 `json:"ddns,omitempty"`
 	Settings            *amneziasettings.Input             `json:"settings,omitempty"`
-	AllowPackageUpgrade bool                               `json:"allow_package_upgrade"`
+	AllowPackageUpgrade *bool                              `json:"allow_package_upgrade"`
 	SSHHost             string                             `json:"ssh_host"`
 	SSHPort             int                                `json:"ssh_port"`
 	BootstrapUser       string                             `json:"bootstrap_user"`
@@ -60,18 +61,19 @@ type AWGInstallInput struct {
 
 // AWGState is carried only in the encrypted persistent outbox, never in API responses.
 type AWGState struct {
-	DDNSSelection       *ddns.Installation        `json:"ddns_selection,omitempty"`
-	OutgoingIPv6Enabled *bool                     `json:"outgoing_ipv6_enabled,omitempty"`
-	EventPrincipal      util.UUID                 `json:"event_principal"`
-	Input               AWGInstallInput           `json:"input"`
-	Identity            InstallationIdentity      `json:"identity"`
-	Config              model.AmneziaWGNodeConfig `json:"config"`
-	ServerURL           string                    `json:"server_url"`
-	AgentTarget         string                    `json:"agent_target"`
-	DownloadBase        string                    `json:"download_base"`
-	BootID              string                    `json:"boot_id"`
-	Runs                int                       `json:"runs"`
-	Deadline            time.Time                 `json:"deadline"`
+	InitialConfiguration bool                      `json:"initial_configuration,omitempty"`
+	DDNSSelection        *ddns.Installation        `json:"ddns_selection,omitempty"`
+	OutgoingIPv6Enabled  *bool                     `json:"outgoing_ipv6_enabled,omitempty"`
+	EventPrincipal       util.UUID                 `json:"event_principal"`
+	Input                AWGInstallInput           `json:"input"`
+	Identity             InstallationIdentity      `json:"identity"`
+	Config               model.AmneziaWGNodeConfig `json:"config"`
+	ServerURL            string                    `json:"server_url"`
+	AgentTarget          string                    `json:"agent_target"`
+	DownloadBase         string                    `json:"download_base"`
+	BootID               string                    `json:"boot_id"`
+	Runs                 int                       `json:"runs"`
+	Deadline             time.Time                 `json:"deadline"`
 }
 
 type AWGStepResult struct {
@@ -88,6 +90,14 @@ type awgStore interface {
 }
 
 func (i *Installer) BootstrapAWG(ctx context.Context, in AWGRequest, serverURL string, target string, downloads string) (AWGState, error) {
+	state, err := i.initialAWGState(in, serverURL, target, downloads)
+	if err != nil {
+		return state, err
+	}
+	return state, i.bootstrapAccess(ctx, state, agentprovisioning.SSHConfig{Trust: i.store, Host: state.Input.SSHHost, Port: state.Input.SSHPort, User: in.BootstrapUser, Password: in.BootstrapPassword})
+}
+
+func (i *Installer) initialAWGState(in AWGRequest, serverURL, target, downloads string) (AWGState, error) {
 	if err := in.OutgoingIPv6.Validate(); err != nil {
 		return AWGState{}, err
 	}
@@ -105,9 +115,6 @@ func (i *Installer) BootstrapAWG(ctx context.Context, in AWGRequest, serverURL s
 	in.Region, metadataErr = agentprovisioning.NormalizeServerRegion(in.Region)
 	if metadataErr != nil {
 		return AWGState{}, metadataErr
-	}
-	if !in.AllowPackageUpgrade {
-		return AWGState{}, errors.New("v6.1.1 upgrades OS packages and reboots; allow_package_upgrade must explicitly consent")
 	}
 	if in.SSHPort == 0 {
 		in.SSHPort = 22
@@ -176,10 +183,34 @@ func (i *Installer) BootstrapAWG(ctx context.Context, in AWGRequest, serverURL s
 	input.OutgoingIPv6 = in.OutgoingIPv6
 	input.DDNS = in.DDNS
 	state := AWGState{Input: input, ServerURL: serverURL, AgentTarget: target, DownloadBase: downloads, Deadline: time.Now().UTC().Add(agentoperations.AWGOperationLifetime), Identity: InstallationIdentity{NodeID: util.New(), NodeInstanceID: util.New(), InstallationID: id, AgentType: "amneziawg", PrivateKey: private, PublicKey: public, CAPEM: certs.CAPEM, NodeCertPEM: certs.NodeCertPEM, NodeKeyPEM: certs.NodeKeyPEM}}
-	return state, i.bootstrapAccess(ctx, state, agentprovisioning.SSHConfig{Trust: i.store, Host: in.SSHHost, Port: in.SSHPort, User: in.BootstrapUser, Password: in.BootstrapPassword})
+	c := model.AmneziaWGNodeConfig{NodeID: state.Identity.NodeID, EndpointHost: in.EndpointHost, EndpointPort: in.ListenPort, ListenPort: in.ListenPort, ClientIPv4CIDR: in.Subnet, DNS: nativeawg.DefaultDNS, MTU: nativeawg.DefaultMTU, JC: 4, JMin: 40, JMax: 70, S1: 15, S2: 15, S3: 12, S4: 12, H1: "1", H2: "2", H3: "3", H4: "4", ContentPaddingAddition: "32-128", ConfigVersionMS: time.Now().UnixMilli()}
+	pool, err := native.ParseSubnet(in.Subnet)
+	if err != nil {
+		return state, err
+	}
+	c.ServerIPv4 = pool.Server.String()
+	c.FirstClientIPv4 = pool.First.String()
+	c.LastClientIPv4 = pool.Last.String()
+	c.ServerPrivateKey, c.ServerPublicKey, err = nativeawg.GenerateKeyPair()
+	if err != nil {
+		return state, err
+	}
+	c.HeaderProtectionKey, err = nativeawg.GeneratePresharedKey()
+	if err != nil {
+		return state, err
+	}
+	if in.Settings != nil {
+		c, err = in.Settings.Apply(c)
+	}
+	if err != nil {
+		return state, err
+	}
+	state.Config = c
+	state.InitialConfiguration = true
+	return state, nil
 }
 
-// Like Hysteria bootstrap, credentials live only in the initiating request.
+// Bootstrap credentials are retained only in the encrypted installation job.
 func validAWGHost(host string) bool {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return ip.Zone() == ""
@@ -198,6 +229,7 @@ func validAWGHost(host string) bool {
 func (i *Installer) ExecuteAWGStep(ctx context.Context, step string, s AWGState) (AWGStepResult, error) {
 	result := AWGStepResult{State: s}
 	client := i.nativeClient(s)
+	defer client.Close()
 	if time.Now().After(s.Deadline) {
 		return result, &InstallError{Code: "REBOOT_TIMEOUT", detail: "provisioning deadline exceeded"}
 	}
@@ -254,7 +286,7 @@ func (i *Installer) ExecuteAWGStep(ctx context.Context, step string, s AWGState)
 		switch {
 		case status.State == native.InstallerComplete:
 			result.Next = "awg.install.handoff"
-		case status.BootID != s.BootID && status.RebootStage:
+		case status.BootID != s.BootID && (status.RebootStage || s.Input.InstallerVersion == native.AWGInstallerVersion):
 			s.BootID = status.BootID
 			result.Next = "awg.install.launch"
 		case status.State == native.InstallerPending:
@@ -275,7 +307,11 @@ func (i *Installer) ExecuteAWGStep(ctx context.Context, step string, s AWGState)
 		var document native.ConfigurationDocument
 		document, err = handoff(ctx, client, interfaceSetup(s))
 		if err == nil {
-			s.Config, err = importAWGConfig(document, s.Input)
+			if s.InitialConfiguration {
+				err = document.VerifyInitial(s.Config)
+			} else {
+				s.Config, err = importAWGConfig(document, s.Input)
+			}
 			s.Config.OutgoingIPv6 = *s.OutgoingIPv6Enabled
 			if err == nil && s.Input.Settings != nil {
 				if s.Config.OutgoingIPv6 {
@@ -340,7 +376,7 @@ func (i *Installer) ExecuteAWGStep(ctx context.Context, step string, s AWGState)
 		if strings.HasPrefix(err.Error(), "DDNS:") {
 			return result, err
 		}
-		return result, &InstallError{Code: awgFailureCode(step, err), detail: "check the root-only host journal"}
+		return result, &InstallError{Code: awgFailureCode(step, err), detail: diagnostics.Text(err.Error(), s.Identity.PrivateKey, s.Identity.NodeKeyPEM, s.Config.ServerPrivateKey, s.Config.HeaderProtectionKey)}
 	}
 	return result, nil
 }
@@ -404,10 +440,7 @@ func (i *Installer) registerAWG(s AWGState) (AWGState, error) {
 	if err != nil {
 		return s, err
 	}
-	node, err := st.GetNode(s.Identity.NodeID)
-	if err != nil {
-		node, _, _, err = i.store.CreateNodeWithInstanceAndAgentInstallation(model.Node{ID: s.Identity.NodeID, Name: s.Input.NodeName, Region: s.Input.Region, Type: model.NodeTypeNativeAmneziaWG}, model.NodeInstance{ID: s.Identity.NodeInstanceID, NodeID: s.Identity.NodeID, Host: s.Input.SSHHost, SSHPort: s.Input.SSHPort, SSHUser: awgAdmin, SSHKey: s.Identity.PrivateKey}, model.AgentInstallation{ID: s.Identity.InstallationID, NodeInstanceID: s.Identity.NodeInstanceID, AgentType: "amneziawg", CertificateFingerprintSHA256: agentprovisioning.CertificateFingerprint(cert), CertificateSerial: cert.SerialNumber.String(), CertificateNotBefore: cert.NotBefore, CertificateNotAfter: cert.NotAfter})
-	}
+	node, _, _, err := agentprovisioning.EnsureRegistration(i.store, model.Node{ID: s.Identity.NodeID, Name: s.Input.NodeName, Region: s.Input.Region, Type: model.NodeTypeNativeAmneziaWG}, model.NodeInstance{ID: s.Identity.NodeInstanceID, NodeID: s.Identity.NodeID, Host: s.Input.SSHHost, SSHPort: s.Input.SSHPort, SSHUser: awgAdmin, SSHKey: s.Identity.PrivateKey}, model.AgentInstallation{ID: s.Identity.InstallationID, NodeInstanceID: s.Identity.NodeInstanceID, AgentType: "amneziawg", CertificateFingerprintSHA256: agentprovisioning.CertificateFingerprint(cert), CertificateSerial: cert.SerialNumber.String(), CertificateNotBefore: cert.NotBefore, CertificateNotAfter: cert.NotAfter})
 	if err != nil {
 		return s, err
 	}
@@ -427,7 +460,7 @@ func (i *Installer) registerAWG(s AWGState) (AWGState, error) {
 
 type InstallStore interface {
 	agentprovisioning.SSHTrustStore
-	CreateNodeWithInstanceAndAgentInstallation(model.Node, model.NodeInstance, model.AgentInstallation) (model.Node, model.NodeInstance, model.AgentInstallation, error)
+	agentprovisioning.RegistrationStore
 	GetNodeRuntime(util.UUID) (model.NodeRuntime, error)
 }
 type Installer struct {
@@ -461,7 +494,11 @@ func (i *Installer) nativeClient(s AWGState) *native.Client {
 }
 
 func interfaceSetup(s AWGState) native.InterfaceOptions {
-	return native.InterfaceOptions{NodeName: s.Input.NodeName, ListenPort: s.Input.ListenPort, Subnet: s.Input.Subnet}
+	options := native.InterfaceOptions{NodeName: s.Input.NodeName, ListenPort: s.Input.ListenPort, Subnet: s.Input.Subnet}
+	if s.InitialConfiguration {
+		options.Configuration = &s.Config
+	}
+	return options
 }
 func accessSetup(s AWGState) native.AccessOptions {
 	return native.AccessOptions{InterfaceOptions: interfaceSetup(s), PublicKey: s.Identity.PublicKey, InstallationID: s.Identity.InstallationID}
@@ -488,4 +525,10 @@ func agentSetup(s AWGState, serverCA string, source any) (agentprovisioning.Agen
 		return agentprovisioning.AgentInstallScriptInput{}, err
 	}
 	return agentprovisioning.AgentInstallScriptInput{AgentDownloadBase: s.DownloadBase, AgentConfig: initial, CAPEM: s.Identity.CAPEM, NodeCertPEM: s.Identity.NodeCertPEM, NodeKeyPEM: s.Identity.NodeKeyPEM, ServerCAPEM: serverCA}, nil
+}
+
+func (i *Installer) CancelAWGInstallation(ctx context.Context, s AWGState) (bool, error) {
+	client := i.nativeClient(s)
+	defer client.Close()
+	return client.InstallerRunning(agentprovisioning.CancellationContext(ctx))
 }

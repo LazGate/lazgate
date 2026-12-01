@@ -41,7 +41,12 @@ type Entry struct {
 	Token     Token     `json:"-"`
 }
 
-func (e Entry) Zone() string { return e.Subdomain + "." + e.Domain }
+func (e Entry) Zone() string {
+	if e.Subdomain == "" {
+		return e.Domain
+	}
+	return e.Subdomain + "." + e.Domain
+}
 
 type ProviderInfo struct {
 	ID             Provider `json:"id"`
@@ -88,7 +93,9 @@ func Validate(e *Entry) error {
 	if err != nil {
 		return errors.New("DDNS: некорректный домен")
 	}
-	e.Subdomain, err = domainname.Label(e.Subdomain)
+	if e.Subdomain != "" {
+		e.Subdomain, err = domainname.Label(e.Subdomain)
+	}
 	if err != nil {
 		return errors.New("DDNS: некорректный поддомен")
 	}
@@ -99,10 +106,11 @@ func Validate(e *Entry) error {
 	if !ok {
 		return errors.New("DDNS: провайдер не поддерживается")
 	}
-	if (!p.ExistingDomain && !slices.Contains(p.Domains, e.Domain)) || (p.ExistingDomain && !validDomain(e.Domain)) {
+	existingZone := e.Subdomain == "" && (e.Provider == Dynv6 || e.Provider == Desec) && validDomain(e.Domain) && !slices.Contains(p.Domains, e.Domain)
+	if !existingZone && ((!p.ExistingDomain && !slices.Contains(p.Domains, e.Domain)) || (p.ExistingDomain && !validDomain(e.Domain))) {
 		return errors.New("DDNS: выберите домен провайдера")
 	}
-	if !label.MatchString(e.Subdomain) {
+	if !existingZone && !label.MatchString(e.Subdomain) {
 		return errors.New("DDNS: поддомен должен содержать от 1 до 63 латинских букв, цифр или дефисов, без дефиса по краям")
 	}
 	if e.Provider == Cloudflare && len("_lazgate."+e.Zone()) > 253 {

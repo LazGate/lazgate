@@ -25,7 +25,7 @@ set -eu
 umask 077
 conf=/etc/amnezia/amneziawg/awg0.conf
 if [ ! -f /var/lib/lazgate-amnezia-agent/provision/handed-off ]; then
- # Only a fresh installer-owned directory can reach this step. Remove all sample peers.
+ # Preserve the interface identity while replacing only installation-owned hooks.
  systemctl stop awg-quick@awg0
  awk '/^\[Peer\]/{exit} !/^(PostUp|PostDown|SaveConfig)[[:space:]]*=/{print}' "$conf" > "$conf.lazgate-tmp"
  nic=$(ip -4 route get 1.1.1.1 | awk '{for(i=1;i<=NF;i++)if($i=="dev"){print $(i+1);exit}}')
@@ -37,8 +37,10 @@ HOOKS
  chmod 600 "$conf.lazgate-tmp"
  mv "$conf.lazgate-tmp" "$conf"
  # These files contain the sample users' private keys. The server key files stay intact.
+ if test -d /root/awg; then
  find /root/awg -maxdepth 1 -type f \( -name 'my_phone*' -o -name 'my_laptop*' \) -delete
  find /root/awg/keys -maxdepth 1 -type f \( -name 'my_phone*' -o -name 'my_laptop*' \) -delete
+ fi
  touch /var/lib/lazgate-amnezia-agent/provision/handed-off
 fi
 

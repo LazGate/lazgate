@@ -34,9 +34,9 @@ func TestAWGPackageProfiles(t *testing.T) {
 	if len(seen) != 2 || !seen["24.04"] || !seen["26.04"] {
 		t.Fatal("supported Ubuntu releases changed")
 	}
-	launch := awgLaunchScript(InterfaceOptions{})
-	if strings.Contains(launch, "./dkms.deb ./tools.deb") || !strings.Contains(launch, "--no-install-recommends -y ./tools.deb") {
-		t.Fatal("DKMS must remain under the upstream installer's compatibility repair flow")
+	launch := awgLaunchScript(InterfaceOptions{Subnet: "10.8.1.0/24"})
+	if strings.Contains(launch, "./dkms.deb ./tools.deb") || !strings.Contains(launch, "dpkg --configure amneziawg-dkms") {
+		t.Fatal("DKMS must configure only after the compatibility correction")
 	}
 }
 
@@ -74,6 +74,24 @@ test ! -e /var/lib/dkms/amneziawg
 dpkg-deb --fsys-tarfile /tmp/dkms.deb | tar -tf - > /tmp/module-contents
 grep -E '^\./usr/src/[^/]+/dkms.conf$' /tmp/module-contents
 `
+			if os.Getenv("LAZ_TEST_AWG_DKMS") == "1" {
+				script += `
+apt-get install --no-install-recommends -y -qq dkms build-essential linux-headers-generic >/dev/null
+curl --proto '=https' --proto-redir '=https' -fsSL --max-time 120 https://raw.githubusercontent.com/amnezia-vpn/amneziawg-linux-kernel-module/62189503fa51bc049d826e226fdb49ee683f53f2/src/compat/compat.h -o /tmp/compat.h
+printf '%s  %s\n' 8d47a358b4df0b2187788ce6f88ad63128218de1be22c78b263ef3e5d770c26b /tmp/compat.h | sha256sum -c -
+dpkg --unpack /tmp/dkms.deb >/dev/null
+src=/usr/src/amneziawg-1.0.0/compat/compat.h
+printf '%s  %s\n' b782a60011234c9de74a7db5966a4a83234f82b0099ff568049e9a5f17a40e83 "$src" | sha256sum -c -
+install -m 644 /tmp/compat.h "$src"
+dpkg --configure amneziawg-dkms
+for config in /usr/src/linux-headers-*-generic/.config; do
+ kernel=${config%/.config}; kernel=${kernel##*/linux-headers-}
+ dkms autoinstall -k "$kernel"
+ test -n "$(find /lib/modules/"$kernel"/updates/dkms -name 'amneziawg.ko*' -print)"
+done
+dkms status
+`
+			}
 			images := map[string]string{
 				"24.04": "ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8",
 				"26.04": "ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db",
@@ -91,7 +109,7 @@ grep -E '^\./usr/src/[^/]+/dkms.conf$' /tmp/module-contents
 				}
 				t.Fatalf("Ubuntu %s package check: %v\n%s", platform.Release, err, out)
 			}
-			t.Logf("Ubuntu %s amd64: tools installed/executed, tools and DKMS archives SHA256/version verified; DKMS not loaded", platform.Release)
+			t.Logf("Ubuntu %s amd64: tools installed/executed, tools and DKMS archives SHA256/version verified; DKMS not loaded (build test enabled=%s)", platform.Release, os.Getenv("LAZ_TEST_AWG_DKMS"))
 		})
 	}
 }

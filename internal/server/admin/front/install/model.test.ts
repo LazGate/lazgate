@@ -20,9 +20,17 @@ describe('installation forms', () => {
     draft.outgoing_ipv6 = 'on';
     expect(installPayload('amnezia', { node_name:'node',region:'',ssh_host:'1.2.3.4',ssh_port:22,bootstrap_user:'root',bootstrap_password:'x' },draft,true)).toHaveProperty('outgoing_ipv6','on');
   });
+  it('preserves both explicit choices for MASQUE and leaves an omitted choice unset', () => {
+    const identity = {node_name:'node',region:'',ssh_host:'192.0.2.1',ssh_port:22,bootstrap_user:'root',bootstrap_password:'test'};
+    const draft = {endpoint_host:'vpn.example.com', settings:{}, outgoing_ipv6:'off'};
+    expect(installPayload('masque',identity,draft,true)).toHaveProperty('allow_package_upgrade',true);
+    expect(installPayload('masque',identity,draft,false)).toHaveProperty('allow_package_upgrade',false);
+    expect(installPayload('masque',identity,draft,undefined).allow_package_upgrade).toBeUndefined();
+  });
   it('keeps the Hysteria runtime port consistent with the install request', () => {
     const draft = defaults('hysteria', { listen_port: 443, acl_rules: [], masquerade: { headers: {} } }); draft.endpoint_host = 'h2.example.com'; draft.endpoint_port = 8443;
     const body = installPayload('hysteria', { node_name: 'node', region: '', ssh_host: '1.2.3.4', ssh_port: 22, bootstrap_user: 'root', bootstrap_password: 'bootstrap' }, draft, false);
+    expect(body).toHaveProperty('allow_package_upgrade', false);
     expect(body).toMatchObject({ public_domain: 'h2.example.com', hysteria_port: 8443, settings: { listen_port: 8443, acl_rules: [], masquerade: { headers: {} } } });
     expect(body).not.toHaveProperty('config_version_ms');
   });

@@ -3,7 +3,9 @@ package operations
 import (
 	"context"
 	"errors"
+	"laz/internal/common/util"
 	"testing"
+	"time"
 
 	"laz/internal/common/queue"
 	"laz/internal/server/common/model"
@@ -82,5 +84,33 @@ func TestWorkerCompletesFailureWithRetryAndEvents(t *testing.T) {
 	worker.handle(context.Background(), queue.Message{ID: testID("current"), Type: "test"})
 	if completer.calls != 1 || completer.result.Status != queue.StatusFailed || completer.result.RetryAt.IsZero() || string(completer.result.Output) != "unavailable" || len(completer.result.Events) != 1 {
 		t.Fatalf("completion: %+v", completer)
+	}
+}
+
+type cancellingCompleter struct {
+	testCompleter
+	requested bool
+}
+
+func (c *cancellingCompleter) InstallationCancelled(context.Context, util.UUID) (bool, error) {
+	return c.requested, nil
+}
+func TestWorkerCancellationDoesNotChain(t *testing.T) {
+	for _, before := range []bool{true, false} {
+		complete := &cancellingCompleter{requested: before}
+		worker, err := New(queue.NopStore{}, complete, queue.ServerActorID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		worker.Register("installation", HandlerFunc(func(context.Context, queue.Message) (Result, error) {
+			calls++
+			complete.requested = true
+			return Result{Next: []queue.Message{{ID: util.New()}}}, nil
+		}))
+		worker.handle(context.Background(), queue.Message{ID: util.New(), Type: "installation", Deadline: time.Now().Add(time.Minute)})
+		if complete.result.OperationState != "cancelled" || len(complete.result.Next) != 0 || (calls == 0) != before {
+			t.Fatal(complete.result, calls)
+		}
 	}
 }

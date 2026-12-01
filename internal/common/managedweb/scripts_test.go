@@ -45,7 +45,7 @@ if [ "$directory" = 1 ]; then mkdir -p "$1"; chmod "$mode" "$1"; else cp "$1" "$
 	off, _ := ApplyScript("other.example.com", false)
 	collision, _ := ApplyScript("PANEL.example.com", true)
 	replace := strings.NewReplacer("/opt/lazgate", dir+"/lazgate", "/etc/systemd/system", dir+"/systemd", "/usr/local/bin/systemctl", bin+"/systemctl", "/usr/bin/caddy", bin+"/real-caddy", "/tests", dir, "/fail-", dir+"/fail-", "/legacy", dir+"/legacy", " /previous", " "+dir+"/previous", "/saved-route", dir+"/saved-route")
-	for name, script := range map[string]string{"probe": ProbeScript, "prepare": PrepareScript, "apply": apply, "off": off, "collision": collision, "remove": RemoveScript, "backup": BackupScript, "read-backup": ReadBackupScript, "clear-backup": ClearBackupScript, "root": rootContents, "run": dockerHarness} {
+	for name, script := range map[string]string{"probe": ProbeScript, "prepare": PrepareScript, "apply": apply, "off": off, "collision": collision, "remove": RemoveScript, "backup": BackupScript, "read-backup": ReadBackupScript, "clear-backup": ClearBackupScript, "root": rootContents, "run": dockerHarness, "masque-acme": mustACMERoute(t, MasqueRoute, "masque.example.com"), "hy-acme": mustACMERoute(t, HysteriaRoute, "hy.example.com"), "acme-collision": mustACMERoute(t, HysteriaRoute, "masque.example.com")} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(replace.Replace(script)), 0644); err != nil {
 			t.Fatal(err)
 		}
@@ -94,7 +94,7 @@ func TestDockerTransactions(t *testing.T) {
 	apply, _ := ApplyScript("hy.example.com", true)
 	off, _ := ApplyScript("other.example.com", false)
 	collision, _ := ApplyScript("PANEL.example.com", true)
-	files := map[string]string{"probe": ProbeScript, "prepare": PrepareScript, "apply": apply, "off": off, "collision": collision, "remove": RemoveScript, "backup": BackupScript, "read-backup": ReadBackupScript, "clear-backup": ClearBackupScript, "root": rootContents, "run": dockerHarness}
+	files := map[string]string{"probe": ProbeScript, "prepare": PrepareScript, "apply": apply, "off": off, "collision": collision, "remove": RemoveScript, "backup": BackupScript, "read-backup": ReadBackupScript, "clear-backup": ClearBackupScript, "root": rootContents, "run": dockerHarness, "masque-acme": mustACMERoute(t, MasqueRoute, "masque.example.com"), "hy-acme": mustACMERoute(t, HysteriaRoute, "hy.example.com"), "acme-collision": mustACMERoute(t, HysteriaRoute, "masque.example.com")}
 	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0644); err != nil {
 			t.Fatal(err)
@@ -166,7 +166,32 @@ sh /tests/prepare
 cmp /tests/root /opt/lazgate/Caddyfile
 cmp /legacy /opt/lazgate/caddy-sites/lazgate.caddy
 test "$(sh /tests/probe)" = managed
+sites=/opt/lazgate/caddy-sites
+sh /tests/masque-acme
+cp "$sites/masque.caddy" "$sites/.test-masque"
+sh /tests/hy-acme
+cmp "$sites/masque.caddy" "$sites/.test-masque"
 sh /tests/apply
+cmp "$sites/masque.caddy" "$sites/.test-masque"
+test "$(grep -c '^http://hy.example.com {' "$sites/hysteria.caddy")" = 1
+cp "$sites/hysteria.caddy" "$sites/.test-hysteria"
+if sh /tests/acme-collision; then exit 31; fi
+cmp "$sites/hysteria.caddy" "$sites/.test-hysteria"
+cmp "$sites/masque.caddy" "$sites/.test-masque"
+# Exact old generated fragments may be migrated; arbitrary files may not.
+tail -n +2 "$sites/hysteria.caddy" >"$sites/.test-legacy"
+cat "$sites/.test-legacy" >"$sites/hysteria.caddy"
+sh /tests/apply
+tail -n +2 "$sites/masque.caddy" >"$sites/.test-legacy"
+cat "$sites/.test-legacy" >"$sites/masque.caddy"
+sh /tests/masque-acme
+cmp "$sites/masque.caddy" "$sites/.test-masque"
+printf 'http://foreign.example.com { respond 403 }\n' >"$sites/hysteria.caddy"
+cp "$sites/hysteria.caddy" "$sites/.test-foreign"
+if sh /tests/hy-acme; then exit 32; fi
+cmp "$sites/hysteria.caddy" "$sites/.test-foreign"
+cp "$sites/.test-hysteria" "$sites/hysteria.caddy"
+rm "$sites"/.test-*
 cp /opt/lazgate/caddy-sites/hysteria.caddy /previous
 sh /tests/backup >/saved-route
 cmp /previous /saved-route
@@ -192,6 +217,7 @@ cmp /legacy /opt/lazgate/caddy-sites/lazgate.caddy
 ln -s /missing /opt/lazgate/caddy-sites/hysteria.caddy
 if sh /tests/remove; then exit 15; fi
 if sh /tests/probe; then exit 16; fi
+rm /opt/lazgate/caddy-sites/masque.caddy
 rm -rf /opt/lazgate/bin
 rm /opt/lazgate/Caddyfile /opt/lazgate/caddy-sites/lazgate.caddy /opt/lazgate/caddy-sites/hysteria.caddy /etc/systemd/system/lazgate-caddy.service
 test "$(sh /tests/probe)" = standalone
@@ -202,3 +228,16 @@ chmod 666 /opt/lazgate/caddy-sites/.web-lock
 if sh /tests/probe; then exit 19; fi
 echo 'real Caddy validation, migration, route rollback, removal and safety checks passed'
 `
+
+func mustACMERoute(t *testing.T, owner RouteOwner, domain string) string {
+	t.Helper()
+	address := ACMEAddress
+	if owner == MasqueRoute {
+		address = "127.0.0.1:28265"
+	}
+	script, err := ACMERoute(owner, domain, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return script
+}

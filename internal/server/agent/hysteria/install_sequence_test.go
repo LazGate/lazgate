@@ -15,7 +15,7 @@ func (sequenceInstaller) ExecuteHysteriaStep(_ context.Context, step string, sta
 	return StepResult{State: state, Step: Step{Type: step, Status: StepOK}, Done: step == StepTypeDone}, nil
 }
 func TestInstallQueuePreservesOrderAndState(t *testing.T) {
-	want := []string{StepTypeConnect, StepTypeCheckSystem, StepTypeCreateUser, StepTypeAddresses, StepTypeDNS, StepTypeInstallDetect, StepTypeDNSWait, StepTypeWriteConfig, StepTypeRegisterNode, StepTypeInstallAgent, StepTypeStartService, StepTypeVerify, StepTypeWaitAgent, StepTypeDone}
+	want := []string{StepTypeConnect, StepTypeCheckSystem, StepTypeCreateUser, StepTypeAddresses, StepTypeDNS, StepTypeInstallDetect, StepTypeDNSWait, StepTypeCertificate, StepTypeWriteConfig, StepTypeRegisterNode, StepTypeInstallAgent, StepTypeStartService, StepTypeVerify, StepTypeWaitAgent, StepTypeDone}
 	initial := InitialSteps()
 	if len(initial) != len(want) {
 		t.Fatal(initial)

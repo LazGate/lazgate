@@ -69,6 +69,7 @@ type Config struct {
 }
 
 type App struct {
+	installAdmissions      installationAdmissions
 	lifecycle              *workqueue.Lifecycle
 	settingsCheck          *preflight.Service
 	ddns                   *ddns.Service

@@ -15,7 +15,7 @@ const (
 )
 
 func RenderAgentInstallScript(input agentprovisioning.AgentInstallScriptInput) string {
-	return "set -eu\nsudo install -d -o root -g root -m 755 " + agentprovisioning.ShellQuote(hy2masquerade.ManagedDirectory) + "\n" + agentprovisioning.RenderAgentInstallScript(input, AgentUser, AgentBinaryName, AgentUnit())
+	return "set -eu\nsudo usermod -a -G hysteria " + AgentUser + "\nsudo install -d -o root -g root -m 755 " + agentprovisioning.ShellQuote(hy2masquerade.ManagedDirectory) + "\n" + agentprovisioning.RenderAgentInstallScript(input, AgentUser, AgentBinaryName, AgentUnit())
 }
 
 func AgentUnit() string {
@@ -50,6 +50,9 @@ func (c *Client) InstallAgent(ctx context.Context, conn *ssh.Client, input agent
 	if err := agentprovisioning.ValidateAgentServerTrustMaterial(input.ServerCAPEM); err != nil {
 		return err
 	}
-	_, err := c.runSSH(ctx, conn, RenderAgentInstallScript(input))
+	if _, err := c.runSSH(ctx, conn, RenderAgentInstallScript(input)); err != nil {
+		return c.SafeError(err)
+	}
+	_, err := c.runSSH(ctx, conn, agentprovisioning.AgentActivationScript(AgentBinaryName))
 	return c.SafeError(err)
 }

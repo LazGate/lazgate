@@ -35,8 +35,10 @@ type Check struct {
 	Values         map[string]string `json:"values,omitempty"`
 }
 type Report struct {
-	OK     bool    `json:"ok"`
-	Checks []Check `json:"checks"`
+	Snapshot    *provisioning.ServerSnapshot `json:"snapshot,omitempty"`
+	OK          bool                         `json:"ok"`
+	PackagePlan *provisioning.PackagePlan    `json:"package_plan,omitempty"`
+	Checks      []Check                      `json:"checks"`
 }
 
 func (r Report) Failure() string {

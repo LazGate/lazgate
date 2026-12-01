@@ -16,7 +16,7 @@ it.each(['ru','en'] as const)('installation confirms, checks and only then start
  const defaults=document.createElement('script');defaults.id='hysteria-defaults';defaults.textContent='{}';document.body.append(defaults);
  let valid=false;
  const json=vi.fn(async(path:string,options?:{method?:string})=>{
-  if(path.includes('?check=1'))return {ok:valid,checks:[{id:'port',title:'Порт {protocol} {port}',values:{protocol:'UDP',port:'51820'},status:valid?'success':'error',detail:valid?'':'occupied-port',recommendation:'Измените порт в настройках или освободите его, если занимающая его служба больше не нужна. Не останавливайте незнакомую службу.'}]};
+  if(path.includes('?check=1'))return {ok:valid,check_id:'f217763b-fafa-4685-80d5-d1d83442b2e0',expires_at:new Date(Date.now()+180000).toISOString(),checks:[{id:'port',title:'Порт {protocol} {port}',values:{protocol:'UDP',port:'51820'},status:valid?'success':'error',detail:valid?'':'occupied-port',recommendation:'Измените порт в настройках или освободите его, если занимающая его служба больше не нужна. Не останавливайте незнакомую службу.'}]};
   if(options?.method==='POST')return {operation_id:'operation'};
   return {items:[]};
  });
@@ -30,7 +30,9 @@ it.each(['ru','en'] as const)('installation confirms, checks and only then start
   button('Далее','Next').click();await vi.waitFor(()=>expect(button('Завершить настройку','Finish configuration')).toBeTruthy());
   button('Завершить настройку','Finish configuration').click();await vi.waitFor(()=>expect(button('Проверить','Run checks')).toBeTruthy());
   expect(json.mock.calls.some(([,o])=>o?.method==='POST')).toBe(false);
-  const consent=host.querySelector<HTMLInputElement>('input[type=checkbox]')!;consent.checked=true;consent.dispatchEvent(new Event('change'));await nextTick();
+  button('Проверить','Run checks').click();await nextTick();
+  expect(json.mock.calls.some(([,o])=>o?.method==='POST')).toBe(false);
+  const choice=host.querySelector<HTMLInputElement>('input[type=radio]')!;choice.click();await nextTick();
   button('Проверить','Run checks').click();await vi.waitFor(()=>expect(host.textContent).toContain('occupied-port'));
   expect(button('Установить','Install').disabled).toBe(true);
   button('Назад','Back').click();await nextTick();expect(host.textContent).toContain('test-vpn');

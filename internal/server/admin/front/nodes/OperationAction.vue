@@ -1,0 +1,72 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { uiText, uiLanguage } from '@shared/uiText';
+import { formatDateTime } from '@shared/datetime';
+import { elapsedTime, type OperationAction } from './operationProgress';
+
+const props = defineProps<{ action: OperationAction; current: boolean }>();
+const ssh = computed(() => !props.action.kind || props.action.kind === 'ssh');
+const status = computed(() => {
+  switch (props.action.state) {
+    case 'done': return { text: 'Succeeded', tone: 'success' };
+    case 'failed': return { text: 'Error', tone: 'error' };
+    case 'interrupted': return { text: 'Interrupted', tone: 'warning' };
+    case 'running': return props.current ? { text: 'In progress', tone: 'active' } : { text: 'Result unknown', tone: 'warning' };
+    case 'pending': return { text: 'Waiting', tone: 'muted' };
+    case 'cancelled': return { text: 'Cancelled', tone: 'warning' };
+    default: return { text: 'Result unknown', tone: 'warning' };
+  }
+});
+const expandedCommand = computed(() => (props.action.command?.length || 0) > 160 || /[\r\n]/.test(props.action.command || ''));
+const preview = computed(() => {
+  const command = props.action.command || uiText(props.action.name || 'SSH command');
+  return expandedCommand.value ? command.split(/\r?\n/, 1)[0]!.slice(0, 160) + ' …' : command;
+});
+</script>
+
+<template>
+  <article class="execution-action" :data-state="status.tone">
+    <div class="action-heading">
+      <template v-if="ssh">VPS {{ action.host || uiText('Unknown') }}, {{ action.executor }} — Bash: </template>
+      <template v-else>{{ action.executor }} → {{ action.kind === 'http' ? 'API' : uiText(action.kind || 'Action') }}<template v-if="action.host">{{ ' ' + action.host }}</template>: </template>
+      <code class="command-preview">{{ preview }}</code>
+    </div>
+    <div class="action-result">
+      <span v-if="action.kind === 'http' && action.http_status">HTTP {{ action.http_status }}</span>
+      <span v-else-if="ssh && action.exit_code !== undefined">{{ uiText('Code') }}: {{ action.exit_code }}</span>
+      <strong class="action-status" role="status">{{ uiText(status.text) }}</strong>
+      <span v-if="ssh && action.exit_code === undefined && action.state !== 'running'" class="muted">{{ uiText('No exit status received') }}</span>
+    </div>
+    <pre v-if="action.output" class="action-output">{{ action.output }}</pre>
+    <span v-if="action.truncated" class="muted">{{ uiText('Output truncated') }}</span>
+    <details v-if="expandedCommand" class="action-command">
+      <summary>{{ uiText('Full command') }}</summary>
+      <pre class="action-output">{{ action.command }}</pre>
+    </details>
+    <div class="action-timing muted">
+      <span>{{ uiText('Start time') }}: <time :datetime="new Date(action.started_at_ms).toISOString()">{{ formatDateTime(action.started_at_ms, uiLanguage) }}</time></span>
+      <template v-if="action.finished_at_ms">
+        <span>{{ uiText('End time') }}: <time :datetime="new Date(action.finished_at_ms).toISOString()">{{ formatDateTime(action.finished_at_ms, uiLanguage) }}</time></span>
+        <span>{{ uiText('Duration') }}: {{ elapsedTime(action.started_at_ms, action.finished_at_ms) }}</span>
+      </template>
+    </div>
+  </article>
+</template>
+
+<style scoped>
+.execution-action { min-width: 0; padding: 8px 0; font-size: 12px; line-height: 1.5; border-top: 1px solid var(--el-border-color-lighter); }
+.action-heading { overflow-wrap: anywhere; }
+.command-preview { white-space: pre-wrap; }
+.action-result, .action-timing { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.action-result { margin-top: 2px; }
+.action-status { font-weight: 600; }
+[data-state="success"] .action-status { color: var(--el-color-success); }
+[data-state="error"] .action-status { color: var(--el-color-danger); }
+[data-state="warning"] .action-status { color: var(--el-color-warning); }
+[data-state="active"] .action-status { color: var(--el-color-primary); }
+.muted { color: var(--el-text-color-secondary); }
+.action-output { max-height: 320px; max-width: 100%; margin: 4px 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: inherit; }
+.action-timing { margin-top: 4px; font-size: 11px; }
+.action-command { margin-top: 4px; }
+.action-command summary { cursor: pointer; }
+</style>

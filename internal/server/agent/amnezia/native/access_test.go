@@ -5,21 +5,11 @@ import (
 	"testing"
 )
 
-func TestInstallationRefreshesPackageIndexBeforePackageChecks(t *testing.T) {
-	checks := InstallationChecks(InterfaceOptions{})
-	updated := false
-	for _, check := range checks {
-		if check.ID == "package_index" {
-			if !strings.Contains(check.Script, "sudo -n apt-get -o APT::Update::Error-Mode=any update") {
-				t.Fatal("package refresh must fail on repository errors")
-			}
-			updated = true
+// Refresh is owned by provisioning.PreparePackages before native checks.
+func TestInstallationChecksDoNotRefreshTwice(t *testing.T) {
+	for _, check := range InstallationChecks(InterfaceOptions{}) {
+		if strings.Contains(check.Script, "apt-get") {
+			t.Fatal("native diagnostics must not mutate package indexes")
 		}
-		if (check.ID == "headers" || check.ID == "dkms") && !updated {
-			t.Fatalf("%s checked before refreshing package index", check.ID)
-		}
-	}
-	if !updated {
-		t.Fatal("missing package index refresh")
 	}
 }

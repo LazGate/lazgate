@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"laz/internal/common/agentlayout"
-	"laz/internal/common/diagnostics"
 	"math/big"
 	"net"
 	"strconv"
@@ -91,30 +90,33 @@ agent_asset="%[9]s-linux-$asset_arch"
 curl -fsSL -o "$tmp/%[9]s" %[2]s/"$agent_asset"
 curl -fsSL -o "$tmp/checksums.txt" %[2]s/checksums.txt
 (cd "$tmp" && grep " $agent_asset$" checksums.txt | sed "s/$agent_asset/%[9]s/" | sha256sum -c -)
+sudo test ! -L /usr/local/bin/%[9]s
+if sudo test -e /usr/local/bin/%[9]s; then sudo cmp -s "$tmp/%[9]s" /usr/local/bin/%[9]s || { echo 'Existing agent binary differs from this installation' >&2; exit 1; }; fi
 sudo install -m 755 "$tmp/%[9]s" /usr/local/bin/%[9]s
-sudo tee /etc/%[9]s/config.yaml >/dev/null <<'EOF_AGENT_CONFIG'
 %[3]s
-EOF_AGENT_CONFIG
-sudo tee /etc/%[9]s/ca.crt >/dev/null <<'EOF_CA'
-%[4]s
-EOF_CA
-sudo tee /etc/%[9]s/server-ca.crt >/dev/null <<'EOF_SERVER_CA'
-%[5]s
-EOF_SERVER_CA
-sudo tee /etc/%[9]s/node.crt >/dev/null <<'EOF_CERT'
-%[6]s
-EOF_CERT
-sudo tee /etc/%[9]s/node.key >/dev/null <<'EOF_KEY'
-%[7]s
-EOF_KEY
-sudo chown -R %[1]s:%[1]s /etc/%[9]s /var/lib/%[9]s
-sudo chmod 600 /etc/%[9]s/config.yaml /etc/%[9]s/node.key
-sudo tee /etc/systemd/system/%[9]s.service >/dev/null <<'EOF_UNIT'
-%[8]s
-EOF_UNIT
-sudo systemctl daemon-reload
-sudo systemctl enable %[9]s
-sudo systemctl restart %[9]s`, user, ShellQuote(input.AgentDownloadBase), input.AgentConfig, input.CAPEM, input.ServerCAPEM, input.NodeCertPEM, input.NodeKeyPEM, unit, binary)
+sudo chown -R %[1]s:%[1]s /var/lib/%[9]s
+`, user, ShellQuote(input.AgentDownloadBase), initialAgentFiles(input, user, binary, unit), "", "", "", "", "", binary)
+}
+
+// Activation contains no secret material and is executed as a separate action.
+func AgentActivationScript(binary string) string {
+	switch binary {
+	case "lazgate-hysteria-agent", "lazgate-amnezia-agent", "lazgate-masque-agent":
+	default:
+		panic("invalid agent namespace")
+	}
+	return "set -eu\nsudo systemd-analyze verify /etc/systemd/system/" + binary + ".service\nsudo systemctl daemon-reload\nsudo systemctl enable " + binary + "\nsudo systemctl restart " + binary + "\nsudo systemctl is-active --quiet " + binary
+}
+
+func initialAgentFiles(input AgentInstallScriptInput, user, binary, unit string) string {
+	script := ""
+	for _, file := range []struct{ name, content, mode string }{
+		{"config.yaml", input.AgentConfig, "600"}, {"ca.crt", input.CAPEM, "644"}, {"server-ca.crt", input.ServerCAPEM, "644"}, {"node.crt", input.NodeCertPEM, "644"}, {"node.key", input.NodeKeyPEM, "600"},
+	} {
+		script += InitialFile("/etc/"+binary+"/"+file.name, file.content+"\n", file.mode, user, user)
+	}
+	script += InitialFile("/etc/systemd/system/"+binary+".service", unit+"\n", "644", "root", "root")
+	return "sudo -n sh -c " + ShellQuote(script)
 }
 
 type SSHConfig struct {
@@ -167,7 +169,13 @@ func (b *sshOutput) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-func RunSSH(ctx context.Context, conn *ssh.Client, script string) (string, error) {
+func RunSSH(ctx context.Context, conn *ssh.Client, script string) (output string, runErr error) {
+	details := &sshActionDetails{Host: conn.RemoteAddr().String(), Command: script}
+	finish, err := beginSSHAction(ctx, conn.User(), details)
+	if err != nil {
+		return "", fmt.Errorf("persist SSH action start: %w", err)
+	}
+	defer func() { runErr = errors.Join(runErr, finish(runErr)) }()
 	// Closing the connection also interrupts a blocked session/channel open.
 	stopped := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close(); close(stopped) })
@@ -188,18 +196,29 @@ func RunSSH(ctx context.Context, conn *ssh.Client, script string) (string, error
 	session.Stdout, session.Stderr = &stdout, &stderr
 	session.Stdin = strings.NewReader(script)
 	err = session.Run("sh -s")
+	var exit *ssh.ExitError
+	if err == nil {
+		code := 0
+		details.ProcessExitCode = &code
+	} else if errors.As(err, &exit) && exit.ExitStatus() >= 0 {
+		code := exit.ExitStatus()
+		details.ProcessExitCode = &code
+	}
+	details.Output = stdout.String()
+	details.ErrorOutput = stderr.String()
+	details.Truncated = stdout.overflow || stderr.overflow
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	if stdout.overflow || stderr.overflow {
-		return stdout.String(), errors.New("SSH command output exceeded 4 MiB limit")
+		return "", errors.Join(errors.New("SSH command output exceeded 4 MiB limit"), err)
 	}
 	if err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			msg = err.Error()
 		}
-		return stdout.String(), fmt.Errorf("%w: %s", err, diagnostics.Text(msg))
+		return stdout.String(), fmt.Errorf("%w: %s", err, executionDiagnostics(ctx, msg))
 	}
 	return stdout.String(), nil
 }

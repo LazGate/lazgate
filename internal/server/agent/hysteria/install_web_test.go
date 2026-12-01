@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	hy2config "laz/internal/common/protocol/hysteria/config"
 	hy2web "laz/internal/common/managedweb"
+	hy2config "laz/internal/common/protocol/hysteria/config"
 	"laz/internal/server/agent/hysteria/native"
 )
 

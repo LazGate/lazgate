@@ -2,11 +2,23 @@ package native
 
 import (
 	"context"
+	"golang.org/x/crypto/ssh"
 
 	agentprovisioning "laz/internal/server/agent/provisioning"
 )
 
-type Client struct{ options Options }
+// Client belongs to one installation step and reuses its working SSH connection.
+type Client struct {
+	options Options
+	conn    *ssh.Client
+}
+
+func (c *Client) Close() {
+	if c.conn != nil {
+		c.conn.Close()
+		c.conn = nil
+	}
+}
 
 func New(options Options) *Client { return &Client{options: options} }
 
@@ -19,10 +31,12 @@ func (c *Client) runSSH(ctx context.Context, script string) (string, error) {
 	if c.options.Execute != nil {
 		return c.options.Execute(ctx, script)
 	}
-	conn, err := agentprovisioning.DialSSH(ctx, c.options.SSH)
-	if err != nil {
-		return "", &ConnectionError{err}
+	if c.conn == nil {
+		var err error
+		c.conn, err = agentprovisioning.DialSSH(ctx, c.options.SSH)
+		if err != nil {
+			return "", &ConnectionError{err}
+		}
 	}
-	defer conn.Close()
-	return agentprovisioning.RunSSH(ctx, conn, script)
+	return agentprovisioning.RunSSH(ctx, c.conn, script)
 }

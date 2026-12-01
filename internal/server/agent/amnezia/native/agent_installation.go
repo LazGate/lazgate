@@ -7,7 +7,10 @@ import (
 )
 
 func (c *Client) InstallAgent(ctx context.Context, input agentprovisioning.AgentInstallScriptInput) error {
-	_, err := c.runSSH(ctx, RenderAgentInstallScript(input))
+	if _, err := c.runSSH(ctx, RenderAgentInstallScript(input)); err != nil {
+		return err
+	}
+	_, err := c.runSSH(ctx, agentprovisioning.AgentActivationScript("lazgate-amnezia-agent"))
 	return err
 }
 

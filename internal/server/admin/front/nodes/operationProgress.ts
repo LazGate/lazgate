@@ -3,14 +3,18 @@ import { uiText, serverMessage } from '@shared/uiText';
 import { serviceName } from '@shared/serviceName';
 
 export interface OperationStep { type: string; state: string; reason?: string; completed_at_ms: number }
+export interface OperationAction { kind?: string; http_status?: number; host?: string; command?: string; output?: string; truncated?: boolean; name?: string; id: string; step: string; executor: string; state: string; started_at_ms: number; finished_at_ms?: number; exit_code?: number }
 export interface Operation {
+ wait_reason?: string; retry_at_ms?: number;
+ cancel_requested?: boolean;
+  actions?: OperationAction[];
 	planned_steps?: string[];
   cascade_id?: string;
   id: string; node_id: string; node_name: string; kind: string; state: string; current_step: string;
   started_at_ms: number; finished_at_ms?: number; steps?: OperationStep[];
 }
 export const inProgress = (state: string) => ['running', 'waiting', 'restoring'].includes(state);
-export const operationState = (state: string) => uiText(({ running: "In progress", waiting: "Awaiting server confirmation", done: message("Completed", "operation"), applied: "Done", failed: "Error", expired: "Timed out", restoring: "Restoring", restored: "Previous settings restored", restore_failed: "Restore failed" }[state] || state));
+export const operationState = (state: string) => uiText(({ cancelled: "Cancelled", running: "In progress", waiting: "Awaiting server confirmation", done: message("Completed", "operation"), applied: "Done", failed: "Error", expired: "Timed out", restoring: "Restoring", restored: "Previous settings restored", restore_failed: "Restore failed" }[state] || state));
 export const operationKind = (kind: string) => uiText(({
   'node.resume': message("Returning to service", "operation"),
 	'cascade.update':"Cascade routing",
@@ -26,10 +30,10 @@ export const operationKind = (kind: string) => uiText(({
 const plans: Record<string, string[]> = {
   'node.resume': ['connect','network','dns','dns_wait','cascade_prepare','apply','agent_settings','credentials','cascade','verify'].map(s=>`resume.${s}`),
 	'cascade.update':['prepare','credentials','wait_credentials','apply','verify','publish','cleanup'].map(s=>`cascade.${s}`),
-  'masque.install': ['install.bootstrap', ...['addresses', 'dns', 'binary', 'dns_wait', 'certificate', 'config', 'register', 'agent', 'start', 'verify', 'wait_agent'].map(s => `masque.install.${s}`)],
+  'masque.install': ['masque.install.bootstrap', 'install.system_packages', ...['addresses', 'dns', 'binary', 'dns_wait', 'certificate', 'config', 'register', 'agent', 'start', 'verify', 'wait_agent'].map(s => `masque.install.${s}`)],
   'masque.restart': ['node.restart'],
-  'hysteria2.install': ['install.bootstrap', ...['addresses', 'dns', 'install_or_detect', 'dns_wait', 'write_config', 'register_node', 'install_agent', 'start_service', 'verify', 'wait_agent', 'done'].map(s => `hysteria.install.${s}`)],
-  'amneziawg.install': ['install.bootstrap', ...['addresses', 'dns', 'prepare', 'launch', 'poll', 'handoff', 'register', 'agent', 'verify', 'wait_agent', 'apply_settings', 'dns_wait', 'done'].map(s => `awg.install.${s}`)],
+  'hysteria2.install': ['hysteria.install.bootstrap', 'install.system_packages', ...['addresses', 'dns', 'install_or_detect', 'dns_wait', 'certificate', 'write_config', 'register_node', 'install_agent', 'start_service', 'verify', 'wait_agent', 'done'].map(s => `hysteria.install.${s}`)],
+  'amneziawg.install': ['awg.install.bootstrap', 'install.system_packages', ...['addresses', 'dns', 'prepare', 'launch', 'poll', 'handoff', 'register', 'agent', 'verify', 'wait_agent', 'apply_settings', 'dns_wait', 'done'].map(s => `awg.install.${s}`)],
   'hysteria2.update': ['settings.check','settings.network','settings.dns','settings.dns_wait','settings.apply','settings.cleanup_dns','settings.publish'],
   'masque.update': ['settings.check','settings.network','settings.dns','settings.dns_wait','settings.apply','settings.cleanup_dns','settings.publish'],
   'amneziawg.update': ['settings.check','settings.network','settings.dns','settings.dns_wait','settings.apply','settings.cleanup_dns','settings.publish'],
@@ -42,7 +46,7 @@ const labels: Record<string, string> = {
   binary: "Install MASQUE", certificate: "Issue TLS certificate", config: "Configure MASQUE", start: "Starting VPN",
   network:"Checking server networking",cleanup_dns:"Removing previous DNS records",
   addresses: "Detecting public addresses", dns: "Creating DNS records", dns_wait: "Checking DNS records",
-  bootstrap: "Preparing SSH access", prepare: "Preparing the server",
+  system_packages: "System packages and reboot", bootstrap: "Preparing SSH access", prepare: "Preparing the server",
   install_or_detect: "Hysteria2 installation", write_config: "Configuring Hysteria2",
   register_node: "Registering the server", register: "Registering the server",
   install_agent: "Configuring server management", agent: "Configuring server management",

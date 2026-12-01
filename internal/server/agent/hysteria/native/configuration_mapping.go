@@ -27,6 +27,7 @@ func decodeSettings(raw string) (hy2config.Config, error) {
 
 // ConfigurationOptions contains only the inputs needed to render a native document.
 type ConfigurationOptions struct {
+	ManagedCertificate              bool
 	Settings                        *hy2config.Config
 	PublicDomain                    string
 	ListenPort                      int
@@ -40,6 +41,20 @@ type ConfigurationOptions struct {
 }
 
 func RenderConfiguration(input ConfigurationOptions) (string, error) {
+	raw, err := renderConfiguration(input)
+	if err != nil || !input.ManagedCertificate {
+		return raw, err
+	}
+	var document map[string]any
+	if err = yaml.Unmarshal([]byte(raw), &document); err != nil {
+		return "", err
+	}
+	delete(document, "acme")
+	document["tls"] = map[string]any{"cert": "/etc/hysteria/certs/server.crt", "key": "/etc/hysteria/certs/server.key"}
+	encoded, err := json.Marshal(document)
+	return string(encoded), err
+}
+func renderConfiguration(input ConfigurationOptions) (string, error) {
 	if input.Settings != nil {
 		settings := *input.Settings
 		settings.ListenPort = input.ListenPort

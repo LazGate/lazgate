@@ -14,5 +14,12 @@ const (
 )
 
 func DetectOutgoingIPv6(ctx context.Context, mode OutgoingIPv6Mode, run func(context.Context, string) (string, error)) (bool, error) {
+	var observed struct {
+		Mode    OutgoingIPv6Mode
+		Enabled bool
+	}
+	if SnapshotValue(ctx, "outgoing_ipv6", &observed) && observed.Mode == mode {
+		return observed.Enabled, nil
+	}
 	return networkprobe.DetectOutgoingIPv6(ctx, mode, run)
 }

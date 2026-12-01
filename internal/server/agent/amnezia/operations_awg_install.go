@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"laz/internal/common/diagnostics"
 	"log/slog"
 	"strings"
 	"time"
@@ -91,6 +92,8 @@ func (h AWGInstallHandler) Handle(ctx context.Context, msg queue.Message) (agent
 		}
 
 		id := agentoperations.NewMessageID("err")
+		detail := diagnostics.Text(err.Error(), p.State.Identity.PrivateKey, p.State.Identity.NodeKeyPEM, p.State.Config.ServerPrivateKey, p.State.Config.HeaderProtectionKey)
+		payload["detail"] = detail
 		payload["message"] = code
 		payload["error_code"] = code
 		payload["error_id"] = id
@@ -107,4 +110,22 @@ func (h AWGInstallHandler) Handle(ctx context.Context, msg queue.Message) (agent
 		return agentoperations.Result{Status: queue.StatusApplied, Output: out, Events: []model.Event{event}}, nil
 	}
 	return agentoperations.Result{Status: queue.StatusApplied, Next: []queue.Message{awgMessage(p.OperationID, r.State, r.Next, r.Wait)}, Events: []model.Event{event}}, nil
+}
+
+func (h AWGInstallHandler) HandleCancellation(ctx context.Context, msg queue.Message) (agentoperations.Result, error) {
+	if msg.Type == "awg.install.launch" || msg.Type == "awg.install.poll" {
+		var p AWGInstallPayload
+		if err := json.Unmarshal(msg.Payload, &p); err != nil {
+			return agentoperations.Result{}, err
+		}
+		if installer, ok := h.Installer.(interface {
+			CancelAWGInstallation(context.Context, AWGState) (bool, error)
+		}); ok {
+			running, err := installer.CancelAWGInstallation(ctx, p.State)
+			if err != nil || running {
+				return agentoperations.Result{Status: queue.StatusPending, RetryAt: time.Now().Add(15 * time.Second), PublicReason: "Waiting for package manager to finish before cancellation"}, err
+			}
+		}
+	}
+	return agentoperations.Result{Status: queue.StatusFailed, OperationState: "cancelled", PublicReason: "Installation cancelled"}, nil
 }

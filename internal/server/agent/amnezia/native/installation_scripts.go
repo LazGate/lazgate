@@ -2,8 +2,8 @@ package native
 
 import (
 	"fmt"
-
 	agentprovisioning "laz/internal/server/agent/provisioning"
+	"strings"
 )
 
 func awgPrepareScript() string {
@@ -13,8 +13,8 @@ sudo -n sh -s 1>&2 <<'AWG_PREPARE'
 set -eu
 umask 077
 cd /var/lib/lazgate-amnezia-agent/provision
-# The upstream installer enables forwarding even without an IPv6 tunnel.
-# Preserve uplink router advertisements across that change and its reboots.
+dpkg --compare-versions "$(uname -r | cut -d- -f1)" ge 6.7 || { echo UNSUPPORTED_KERNEL >&2; exit 1; }
+# Preserve uplink router advertisements before enabling forwarding.
 if [ -d /proc/sys/net/ipv6/conf ]; then
  : > /etc/sysctl.d/98-lazgate-awg-ipv6-ra.conf
  for f in /proc/sys/net/ipv6/conf/*/accept_ra; do
@@ -26,63 +26,103 @@ if [ -d /proc/sys/net/ipv6/conf ]; then
   fi
  done
 fi
-apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y ipset
 modprobe ip_set_hash_net
 modprobe xt_set
 ` + awgSelectPlatformScript() + `
 fetch() {
- curl --proto '=https' --tlsv1.2 -fsSL --retry 2 --max-time 120 "$1" -o "$2.tmp"
+ curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 2 --max-time 120 "$1" -o "$2.tmp"
  printf '%s  %s\n' "$3" "$2.tmp" | sha256sum -c - >/dev/null
- chmod 700 "$2.tmp"
+ chmod 600 "$2.tmp"
  mv "$2.tmp" "$2"
 }
-fetch https://github.com/bivlked/amneziawg-installer/releases/download/v6.1.1/install_amneziawg.sh installer.sh e0024185e686b1b8292ea96cbf5d315ef4cadb1ed29bb46ff1aff41dbd7604d2
-fetch https://github.com/bivlked/amneziawg-installer/releases/download/v6.1.1/awg_common.sh awg_common.sh 87e835bb4fc350a75de809f25d7bb7134a003b4f73f669714f8a53e9fd8ded5d
-fetch https://github.com/bivlked/amneziawg-installer/releases/download/v6.1.1/manage_amneziawg.sh manage_amneziawg.sh 5cf1692e1c67ea0fe2fd585defc6b80aabe83b5bff7e5915981dfd002ea18eb1
 fetch "$dkms_url" dkms.deb "$dkms_sha256"
 fetch "$tools_url" tools.deb "$tools_sha256"
-# Let the audited installer configure DKMS and apply its kernel compatibility
-# fixes. Staging the verified archive must not execute package postinst scripts.
-install -d -m 755 /var/cache/apt/archives
-install -m 644 dkms.deb "/var/cache/apt/archives/amneziawg-dkms_${dkms_version}_all.deb"
-cat > /etc/apt/preferences.d/lazgate-awg <<PIN
-Package: amneziawg-tools amneziawg
-Pin: version $tools_version
-Pin-Priority: 1001
-
-Package: amneziawg-dkms
-Pin: version $dkms_version
-Pin-Priority: 1001
-
-Package: amneziawg-tools amneziawg-dkms amneziawg
-Pin: version *
-Pin-Priority: -1
-PIN
+# Separately licensed kernel-module source, never executed as a script.
+fetch https://raw.githubusercontent.com/amnezia-vpn/amneziawg-linux-kernel-module/62189503fa51bc049d826e226fdb49ee683f53f2/src/compat/compat.h compat.h 8d47a358b4df0b2187788ce6f88ad63128218de1be22c78b263ef3e5d770c26b
 AWG_PREPARE
 cat /proc/sys/kernel/random/boot_id`
 }
 
 func awgLaunchScript(s InterfaceOptions) string {
+	pool, err := ParseSubnet(s.Subnet)
+	if err != nil {
+		return "echo 'Invalid AWG subnet' >&2; exit 1"
+	}
 	command := fmt.Sprintf(`#!/bin/sh
 set -eu
 umask 077
 cd /var/lib/lazgate-amnezia-agent/provision
-exec 9>/var/lib/lazgate-amnezia-agent/provision/install.lock
+exec 9>install.lock
 flock -n 9 || exit 0
+if test -f exit-code && test "$(cat exit-code)" = 0; then exit 0; fi
 rm -f exit-code
-set +e
+printf 'native-1\n' >native-installer
+finish() { rc=$?; printf '%%s\n' "$rc" >exit-code.tmp; mv exit-code.tmp exit-code; }
+trap finish EXIT
+exec >installer.log 2>&1
 export DEBIAN_FRONTEND=noninteractive
-apt-get update >packages.log 2>&1 && apt-get install --no-install-recommends -y ./tools.deb >>packages.log 2>&1
-rc=$?
-if [ "$rc" = 0 ]; then
- env -u AWG_BRANCH bash ./installer.sh --yes --protocol=3.1 --no-tweaks --allow-ipv6 --no-cps --port=%d --subnet=%s --server-name=%s >installer.log 2>&1
- rc=$?
+%s
+apt-get install --no-install-recommends -y ./tools.deb
+for headers in /usr/src/linux-headers-*/include/generated/compile.h; do
+ test -f "$headers" || continue
+ compiler=$(sed -n 's/.*gcc-\([0-9][0-9]*\).*/gcc-\1/p' "$headers" | head -n 1)
+ if test -n "$compiler" && ! command -v "$compiler" >/dev/null; then apt-get install --no-install-recommends -y "$compiler"; fi
+done
+# Correct known source before DKMS postinst; future DKMS rebuilds use this source.
+dpkg --unpack dkms.deb
+src=/usr/src/amneziawg-1.0.0/compat/compat.h
+test -f "$src" && test ! -L "$src"
+hash=$(sha256sum "$src" | cut -d' ' -f1)
+case "$hash" in
+ b782a60011234c9de74a7db5966a4a83234f82b0099ff568049e9a5f17a40e83) install -m 644 compat.h "$src";;
+ 8d47a358b4df0b2187788ce6f88ad63128218de1be22c78b263ef3e5d770c26b) ;;
+ *) echo 'Unrecognized AmneziaWG module source; refusing compatibility modification' >&2; exit 1;;
+esac
+dpkg --configure amneziawg-dkms
+dkms autoinstall -k "$(uname -r)"
+modprobe amneziawg
+awg --version | grep -F v3.1.
+install -d -m 700 /etc/amnezia/amneziawg
+conf=/etc/amnezia/amneziawg/awg0.conf
+if ! test -e "$conf"; then
+ private=$(awg genkey)
+ header=$(awg genkey)
+ cat > "$conf.next" <<CONF
+[Interface]
+PrivateKey = $private
+HeaderProtectionKey = $header
+Address = %s/%d
+ListenPort = %d
+MTU = 1376
+Jc = 4
+Jmin = 40
+Jmax = 70
+S1 = 15
+S2 = 15
+S3 = 12
+S4 = 12
+H1 = 1
+H2 = 2
+H3 = 3
+H4 = 4
+ContentPaddingAddition = 32-128
+CONF
+ chmod 600 "$conf.next"
+ ln "$conf.next" "$conf"
+ rm "$conf.next"
 fi
-printf '%%s\n' "$rc" >exit-code.tmp
-mv exit-code.tmp exit-code
-exit "$rc"
-`, s.ListenPort, agentprovisioning.ShellQuote(s.Subnet), agentprovisioning.ShellQuote(s.NodeName))
+printf 'net.ipv4.ip_forward = 1\n' > /etc/sysctl.d/98-lazgate-awg-forwarding.conf
+sysctl -p /etc/sysctl.d/98-lazgate-awg-forwarding.conf
+`, agentprovisioning.RefreshPackageIndex, pool.Server.String(), pool.Network.Bits(), s.ListenPort)
+	if s.Configuration != nil {
+		raw, err := InitialConfiguration(*s.Configuration)
+		if err != nil {
+			return "echo 'Invalid AWG configuration' >&2; exit 1"
+		}
+		start := strings.Index(command, " private=$(awg genkey)")
+		end := strings.Index(command[start:], " chmod 600 ") + start
+		command = command[:start] + " cat > \"$conf.next\" <<'LAZGATE_CONFIG'\n" + raw + "LAZGATE_CONFIG\n" + command[end:]
+	}
 	return "set -eu\n" + `if sudo -n systemctl is-active --quiet lazgate-amnezia-agent-install.service; then exit 0; fi
 sudo -n tee /var/lib/lazgate-amnezia-agent/provision/run.sh >/dev/null <<'AWG_RUN'
 ` + command + `AWG_RUN
@@ -97,9 +137,8 @@ set -eu
 umask 077
 conf=/etc/amnezia/amneziawg/awg0.conf
 test "$(cat /var/lib/lazgate-amnezia-agent/provision/exit-code)" = 0
-if test -f /root/awg/setup_state; then
+if test -f /root/awg/setup_state && ! test -f /var/lib/lazgate-amnezia-agent/provision/native-installer; then
  test "$(cat /root/awg/setup_state)" = 99
 fi
 test -s "$conf"
-
 AWG_COMMAND`

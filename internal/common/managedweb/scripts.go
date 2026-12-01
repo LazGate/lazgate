@@ -172,11 +172,12 @@ mv -f "$tx/root.next" "$root/Caddyfile"
 validate && reload
 `
 
-const routeStart = common + `
+const routeStart = common + routeOwnership + `
 owned
 prepared
 lock
 prepared
+if [ -f "$sites/hysteria.caddy" ]; then verify_route_owner "$sites/hysteria.caddy" hysteria; fi
 tx=$(mktemp -d "$sites/.web.XXXXXX")
 had_route=0
 if [ -f "$sites/hysteria.caddy" ]; then
@@ -211,7 +212,9 @@ if [ -f "$sites/lazgate.caddy" ]; then
   panel=$(panel_domain "$sites/lazgate.caddy") || fail 'Unknown panel fragment'
   [ "$panel" != '` + domain + `' ] || fail 'Hysteria domain conflicts with LazGate domain'
 fi
+route_domain_available '` + domain + `' "$sites/hysteria.caddy"
 cat >"$tx/next" <<'LAZGATE_HYSTERIA'
+# LazGate route owner: hysteria
 http://` + domain + ` {
   handle /.well-known/acme-challenge/* {
     reverse_proxy ` + ACMEAddress + `

@@ -6,13 +6,19 @@ import (
 
 	"laz/internal/common/queue"
 	"laz/internal/common/util"
+	"laz/internal/server/agent/provisioning"
 )
 
 var ErrOperationBusy = errors.New("server already has an active operation")
 
 type Operation struct {
-	PlannedSteps []string  `json:"planned_steps,omitempty"`
-	CascadeID    util.UUID `json:"cascade_id,omitempty"`
+	WaitReason      string                       `json:"wait_reason,omitempty"`
+	RetryAtMS       int64                        `json:"retry_at_ms,omitempty"`
+	Snapshot        *provisioning.ServerSnapshot `json:"snapshot,omitempty"`
+	CancelRequested bool                         `json:"cancel_requested,omitempty"`
+	Actions         []provisioning.Action        `json:"actions,omitempty"`
+	PlannedSteps    []string                     `json:"planned_steps,omitempty"`
+	CascadeID       util.UUID                    `json:"cascade_id,omitempty"`
 	// LockNodeIDs includes every server whose configuration the operation may change.
 	LockNodeIDs  []util.UUID     `json:"-"`
 	ID           util.UUID       `json:"id"`

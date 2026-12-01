@@ -8,8 +8,18 @@ import (
 	"strings"
 )
 
+type RouteOwner string
+
+const (
+	HysteriaRoute RouteOwner = "hysteria"
+	MasqueRoute   RouteOwner = "masque"
+)
+
 // ACMERoute serves only HTTP-01, leaving TLS and VPN ports to the VPN service.
-func ACMERoute(domain, address string) (string, error) {
+func ACMERoute(owner RouteOwner, domain, address string) (string, error) {
+	if owner != HysteriaRoute && owner != MasqueRoute {
+		return "", errors.New("invalid ACME route owner")
+	}
 	name, nameErr := domainname.Domain(domain)
 	if nameErr != nil {
 		return "", errors.New("invalid ACME domain")
@@ -20,12 +30,14 @@ func ACMERoute(domain, address string) (string, error) {
 		return "", errors.New("invalid ACME domain or local listener")
 	}
 	domain = strings.ToLower(domain)
-	return common + strings.ReplaceAll(strings.TrimPrefix(routeStart, common), "hysteria.caddy", "masque.caddy") + `
+	return common + routeOwnership + strings.ReplaceAll(strings.TrimPrefix(routeStart, common+routeOwnership), "hysteria", string(owner)) + `
 if [ -f "$sites/lazgate.caddy" ]; then
  panel=$(panel_domain "$sites/lazgate.caddy") || fail 'Unknown panel fragment'
  [ "$panel" != '` + domain + `' ] || fail 'VPN domain conflicts with panel domain'
 fi
+route_domain_available ` + "'" + domain + "'" + ` "$sites/` + string(owner) + `.caddy"
 cat >"$tx/next" <<'LAZGATE_ACME'
+# LazGate route owner: ` + string(owner) + `
 http://` + domain + ` {
  handle /.well-known/acme-challenge/* {
   reverse_proxy ` + address + `
@@ -36,7 +48,7 @@ http://` + domain + ` {
 }
 LAZGATE_ACME
 chmod 644 "$tx/next"
-mv -f "$tx/next" "$sites/masque.caddy"
+mv -f "$tx/next" "$sites/` + string(owner) + `.caddy"
 validate && reload
 `, nil
 }

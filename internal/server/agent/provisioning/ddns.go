@@ -21,6 +21,16 @@ func ResolveDDNSAddresses(ctx context.Context, in *ddns.Installation, run func(c
 	if in.IPv4 != "auto" && in.IPv6 != "auto" {
 		return nil
 	}
+	var resolved ddns.Installation
+	if SnapshotValue(ctx, "resolved_ddns", &resolved) && resolved.EntryID == in.EntryID && resolved.Subdomain == in.Subdomain && resolved.IPMode == in.IPMode {
+		if in.IPv4 == "auto" {
+			in.IPv4 = resolved.IPv4
+		}
+		if in.IPv6 == "auto" {
+			in.IPv6 = resolved.IPv6
+		}
+		return in.Validate()
+	}
 	output, err := run(ctx, "ip -j address show scope global")
 	if err != nil {
 		return errors.New("DDNS: не удалось прочитать сетевые адреса сервера")

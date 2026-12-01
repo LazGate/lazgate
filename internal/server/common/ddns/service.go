@@ -84,7 +84,7 @@ func (s *Service) Save(ctx context.Context, id util.UUID, in Input) (Entry, erro
 		}
 		e.ID = util.New()
 	}
-	zoneID, err := s.providers[e.Provider].Connect(ctx, e, create)
+	zoneID, err := s.providers[e.Provider].Connect(ctx, e, create && e.Subdomain != "")
 	if err != nil {
 		return Entry{}, err
 	}

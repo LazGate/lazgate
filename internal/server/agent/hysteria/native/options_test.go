@@ -14,7 +14,7 @@ func TestOptionsPreserveConnectionAndRedaction(t *testing.T) {
 	calls := 0
 	client := New(Options{Secrets: []string{"credential-secret"}, Execute: func(_ context.Context, got *ssh.Client, script string) (string, error) {
 		calls++
-		if got != conn || !strings.Contains(script, "systemctl restart 'hysteria-server'") {
+		if got != conn || !strings.Contains(script, "systemctl start 'hysteria-server'") {
 			t.Fatalf("changed execution: %p %s", got, script)
 		}
 		return "", errors.New("failure credential-secret")

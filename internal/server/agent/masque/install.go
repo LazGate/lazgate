@@ -31,31 +31,33 @@ var InstallSteps = []string{"masque.install.addresses", "masque.install.dns", "m
 type InstallStore interface {
 	provisioning.SSHTrustStore
 	ddns.Store
-	CreateNodeWithInstanceAndAgentInstallation(model.Node, model.NodeInstance, model.AgentInstallation) (model.Node, model.NodeInstance, model.AgentInstallation, error)
+	provisioning.RegistrationStore
 	CreateMasqueNodeConfig(model.MasqueNodeConfig) (model.MasqueNodeConfig, error)
 	GetNodeRuntime(util.UUID) (model.NodeRuntime, error)
 	GetActiveNodeInstance(util.UUID) (model.NodeInstance, error)
 }
 
 type Installer struct {
-	store             InstallStore
-	serverCertificate string
+	ConfirmConfiguration func(context.Context, util.UUID, util.UUID) error
+	store                InstallStore
+	serverCertificate    string
 }
 
 func NewInstaller(st InstallStore) *Installer           { return &Installer{store: st} }
 func (i *Installer) SetAgentServerCertPEM(value string) { i.serverCertificate = value }
 
 type InstallRequest struct {
-	NodeName          string                        `json:"node_name"`
-	Region            string                        `json:"region"`
-	SSHHost           string                        `json:"ssh_host"`
-	SSHPort           int                           `json:"ssh_port"`
-	BootstrapUser     string                        `json:"bootstrap_user"`
-	BootstrapPassword string                        `json:"bootstrap_password,omitempty"`
-	PublicDomain      string                        `json:"public_domain"`
-	OutgoingIPv6      provisioning.OutgoingIPv6Mode `json:"outgoing_ipv6"`
-	DDNS              *ddns.Installation            `json:"ddns,omitempty"`
-	Settings          masqueconfig.Config           `json:"settings"`
+	AllowPackageUpgrade *bool                         `json:"allow_package_upgrade"`
+	NodeName            string                        `json:"node_name"`
+	Region              string                        `json:"region"`
+	SSHHost             string                        `json:"ssh_host"`
+	SSHPort             int                           `json:"ssh_port"`
+	BootstrapUser       string                        `json:"bootstrap_user"`
+	BootstrapPassword   string                        `json:"bootstrap_password,omitempty"`
+	PublicDomain        string                        `json:"public_domain"`
+	OutgoingIPv6        provisioning.OutgoingIPv6Mode `json:"outgoing_ipv6"`
+	DDNS                *ddns.Installation            `json:"ddns,omitempty"`
+	Settings            masqueconfig.Config           `json:"settings"`
 }
 
 func (r *InstallRequest) Validate() error {
@@ -124,17 +126,18 @@ type installState struct {
 }
 
 func (i *Installer) StartInstall(ctx context.Context, journal operations.OperationJournal, op operations.Operation, c InstallCommand, publish func(context.Context, model.Event) model.Event) {
-	operations.StartBootstrap(ctx, journal, op, func(ctx context.Context) (util.UUID, *queue.Message, error) {
-		s, err := i.bootstrap(ctx, op.ID, c)
-		if err != nil {
-			return s.NodeID, nil, err
-		}
-		m := s.message(InstallSteps[0])
-		return s.NodeID, &m, nil
-	}, publish)
+	state, err := i.initialState(op.ID, c)
+	if err == nil {
+		access := provisioning.SSHConfig{Host: state.Input.SSHHost, Port: state.Input.SSHPort, User: state.Input.BootstrapUser, Password: state.Input.BootstrapPassword}
+		state.Input.BootstrapPassword = ""
+		err = operations.EnqueueBootstrap(ctx, journal, op, state.NodeID, "masque", state, access, c.Request.AllowPackageUpgrade != nil && *c.Request.AllowPackageUpgrade)
+	}
+	if err != nil {
+		operations.StartBootstrap(ctx, journal, op, func(context.Context) (util.UUID, *queue.Message, error) { return util.UUID{}, nil, err }, publish)
+	}
 }
 
-func (i *Installer) bootstrap(ctx context.Context, op util.UUID, c InstallCommand) (installState, error) {
+func (i *Installer) initialState(op util.UUID, c InstallCommand) (installState, error) {
 	s := installState{OperationID: op, NodeID: util.New(), InstanceID: util.New(), InstallationID: util.New(), Input: c.Request, ServerURL: c.ServerURL, AgentGRPCTarget: c.AgentGRPCTarget, AgentDownloadBase: c.AgentDownloadBase}
 	if err := s.Input.Validate(); err != nil {
 		return s, err
@@ -142,48 +145,82 @@ func (i *Installer) bootstrap(ctx context.Context, op util.UUID, c InstallComman
 	if err := provisioning.ValidateAgentServerTrustMaterial(i.serverCertificate); err != nil {
 		return s, err
 	}
-	conn, err := provisioning.DialSSH(ctx, provisioning.SSHConfig{Trust: i.store, Host: s.Input.SSHHost, Port: s.Input.SSHPort, User: s.Input.BootstrapUser, Password: s.Input.BootstrapPassword})
+	var err error
+	s.SSHKey, _, err = provisioning.GenerateSSHKey()
 	if err != nil {
 		return s, err
 	}
-	defer conn.Close()
-	if _, err = provisioning.RunSSH(ctx, conn, native.Preflight); err != nil {
-		return s, err
-	}
-	out, err := provisioning.RunSSH(ctx, conn, managedweb.ProbeScript)
-	if err != nil {
-		return s, err
-	}
-	if s.SharedWeb, err = managedweb.ParseProbe(out); err != nil {
-		return s, err
-	}
-	if _, err = provisioning.RunSSH(ctx, conn, native.CheckPorts(s.Input.Settings, s.SharedWeb)); err != nil {
-		return s, err
-	}
-	var pub string
-	s.SSHKey, pub, err = provisioning.GenerateSSHKey()
-	if err != nil {
-		return s, err
-	}
-	script, err := provisioning.SSHUserScript(native.AgentUser, pub)
-	if err != nil {
-		return s, err
-	}
-	if _, err = provisioning.RunSSH(ctx, conn, script); err != nil {
-		return s, err
-	}
-	s.Input.BootstrapPassword = ""
 	s.MTLS, err = provisioning.GenerateMTLSFiles(s.InstallationID)
 	if err != nil {
 		return s, err
 	}
 	now := time.Now()
 	s.ClientCA, err = pki.NewAuthority("MASQUE "+s.NodeID.String(), now, now.AddDate(10, 0, 0))
+	return s, err
+}
+
+func (i *Installer) bootstrap(ctx context.Context, op util.UUID, c InstallCommand) (installState, error) {
+	s, err := i.initialState(op, c)
 	if err != nil {
+		return s, err
+	}
+	access := provisioning.SSHConfig{Host: s.Input.SSHHost, Port: s.Input.SSHPort, User: s.Input.BootstrapUser, Password: s.Input.BootstrapPassword}
+	s.Input.BootstrapPassword = ""
+	return i.bootstrapState(ctx, s, access)
+}
+
+func (i *Installer) bootstrapState(ctx context.Context, s installState, access provisioning.SSHConfig) (installState, error) {
+	access.Trust = i.store
+	conn, err := provisioning.DialSSH(ctx, access)
+	if err != nil {
+		return s, err
+	}
+	defer conn.Close()
+	run := func(ctx context.Context, script string) (string, error) {
+		return provisioning.RunSSH(ctx, conn, script)
+	}
+	if err = provisioning.PrepareBootstrapAccess(ctx, run); err != nil {
+		return s, err
+	}
+	out, err := run(ctx, managedweb.ProbeScript)
+	if err != nil {
+		return s, err
+	}
+	if s.SharedWeb, err = managedweb.ParseProbe(out); err != nil {
+		return s, err
+	}
+	public, err := provisioning.SSHPublicKey(s.SSHKey)
+	if err != nil {
+		return s, err
+	}
+	body, err := provisioning.SSHUserScript(native.AgentUser, public)
+	if err != nil {
+		return s, err
+	}
+	script, err := provisioning.OwnBootstrap(s.InstallationID, native.AgentUser, native.ExistingInstallationCheck+native.ArchitectureCheck+"\n"+native.CheckPorts(s.Input.Settings, s.SharedWeb), body)
+	if err != nil {
+		return s, err
+	}
+	if _, err = run(ctx, script); err != nil {
 		return s, err
 	}
 	err = i.withSSH(ctx, s, func(run runner) error { _, err := run(ctx, "true"); return err })
 	return s, err
+}
+
+func (i *Installer) HandleBootstrap(ctx context.Context, m queue.Message) (operations.Result, error) {
+	var s installState
+	ctx, job, err := operations.ReadBootstrap(ctx, m, &s)
+	if err != nil {
+		return operations.Result{Status: queue.StatusFailed}, err
+	}
+	s, err = i.bootstrapState(ctx, s, job.Access)
+	if err != nil {
+		return operations.Result{Status: queue.StatusFailed, PublicReason: diagnostics.Text(err.Error(), job.Access.Password, s.SSHKey)}, nil
+	}
+	next := s.message(InstallSteps[0])
+	next = operations.PrepareInstallSystem(job.OperationID, provisioning.SSHConfig{Host: s.Input.SSHHost, Port: s.Input.SSHPort, User: native.AgentUser, PrivateKey: s.SSHKey}, job.Upgrade, append(append([]provisioning.Dependency{}, provisioning.BaseDependencies...), native.Dependencies...), next, job.Plan)
+	return operations.Result{Status: queue.StatusApplied, Next: []queue.Message{next}}, nil
 }
 
 func (s installState) message(step string) queue.Message {
@@ -199,7 +236,7 @@ func (i *Installer) EnsureCertificate(ctx context.Context, id util.UUID, domain 
 	if err != nil {
 		return err
 	}
-	s := installState{Input: InstallRequest{SSHHost: instance.Host, SSHPort: instance.SSHPort, PublicDomain: domain}, SSHKey: instance.SSHKey}
+	s := installState{InstallationID: id, Input: InstallRequest{SSHHost: instance.Host, SSHPort: instance.SSHPort, PublicDomain: domain}, SSHKey: instance.SSHKey}
 	err = i.withSSH(ctx, s, func(run runner) error {
 		output, e := run(ctx, managedweb.ProbeScript)
 		if e != nil {
@@ -211,7 +248,17 @@ func (i *Installer) EnsureCertificate(ctx context.Context, id util.UUID, domain 
 	if err != nil {
 		return err
 	}
-	return i.execute(ctx, "masque.install.certificate", &s)
+	for {
+		err := i.execute(ctx, "masque.install.certificate", &s)
+		if !errors.Is(err, provisioning.ErrCertificatePending) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
 }
 
 func (i *Installer) withSSH(ctx context.Context, s installState, fn func(runner) error) error {
@@ -231,6 +278,9 @@ func (i *Installer) Handle(ctx context.Context, m queue.Message) (operations.Res
 		return operations.Result{Status: queue.StatusFailed}, err
 	}
 	err := i.execute(ctx, m.Type, &s)
+	if result, ok := operations.CertificateWait(err); ok {
+		return result, nil
+	}
 	if errors.Is(err, ddns.ErrDNSPending) {
 		return operations.Result{RetryAt: time.Now().Add(15 * time.Second), PublicReason: err.Error()}, err
 	}
@@ -289,7 +339,7 @@ func (i *Installer) execute(ctx context.Context, step string, s *installState) e
 				if _, err := run(ctx, managedweb.PrepareScript); err != nil {
 					return err
 				}
-				route, err := managedweb.ACMERoute(s.Input.PublicDomain, native.ACMEAddress)
+				route, err := managedweb.ACMERoute(managedweb.MasqueRoute, s.Input.PublicDomain, native.ACMEAddress)
 				if err != nil {
 					return err
 				}
@@ -301,8 +351,7 @@ func (i *Installer) execute(ctx context.Context, step string, s *installState) e
 			if err != nil {
 				return err
 			}
-			_, err = run(ctx, script)
-			return err
+			return provisioning.CertificateJob(ctx, provisioning.RunCommand(run), s.InstallationID, script)
 		})
 	case "masque.install.config":
 		return i.withSSH(ctx, *s, func(run runner) error {
@@ -342,7 +391,7 @@ func (i *Installer) execute(ctx context.Context, step string, s *installState) e
 		if err != nil {
 			return err
 		}
-		_, _, _, err = i.store.CreateNodeWithInstanceAndAgentInstallation(model.Node{ID: s.NodeID, Name: s.Input.NodeName, Region: s.Input.Region, Type: model.NodeTypeNativeMasque}, model.NodeInstance{ID: s.InstanceID, NodeID: s.NodeID, Host: s.Input.SSHHost, SSHPort: s.Input.SSHPort, SSHUser: native.AgentUser, SSHKey: s.SSHKey}, model.AgentInstallation{ID: s.InstallationID, NodeInstanceID: s.InstanceID, AgentType: "masque", CertificateFingerprintSHA256: provisioning.CertificateFingerprint(cert), CertificateSerial: cert.SerialNumber.String(), CertificateNotBefore: cert.NotBefore, CertificateNotAfter: cert.NotAfter})
+		_, _, _, err = provisioning.EnsureRegistration(i.store, model.Node{ID: s.NodeID, Name: s.Input.NodeName, Region: s.Input.Region, Type: model.NodeTypeNativeMasque}, model.NodeInstance{ID: s.InstanceID, NodeID: s.NodeID, Host: s.Input.SSHHost, SSHPort: s.Input.SSHPort, SSHUser: native.AgentUser, SSHKey: s.SSHKey}, model.AgentInstallation{ID: s.InstallationID, NodeInstanceID: s.InstanceID, AgentType: "masque", CertificateFingerprintSHA256: provisioning.CertificateFingerprint(cert), CertificateSerial: cert.SerialNumber.String(), CertificateNotBefore: cert.NotBefore, CertificateNotAfter: cert.NotAfter})
 		if err != nil {
 			return err
 		}
@@ -350,9 +399,12 @@ func (i *Installer) execute(ctx context.Context, step string, s *installState) e
 		if err != nil {
 			return err
 		}
-		_, err = i.store.CreateMasqueNodeConfig(model.MasqueNodeConfig{NodeID: s.NodeID, EndpointHost: s.Input.PublicDomain, SettingsJSON: string(raw), OutgoingIPv6: s.OutgoingIPv6, ClientCAPEM: s.ClientCA.CertificatePEM, ClientCAKeyPEM: s.ClientCA.PrivateKeyPEM})
+		storedConfig, err := i.store.CreateMasqueNodeConfig(model.MasqueNodeConfig{NodeID: s.NodeID, EndpointHost: s.Input.PublicDomain, SettingsJSON: string(raw), OutgoingIPv6: s.OutgoingIPv6, ClientCAPEM: s.ClientCA.CertificatePEM, ClientCAKeyPEM: s.ClientCA.PrivateKeyPEM})
 		if err != nil {
 			return err
+		}
+		if storedConfig.EndpointHost != s.Input.PublicDomain || storedConfig.SettingsJSON != string(raw) || storedConfig.OutgoingIPv6 != s.OutgoingIPv6 || storedConfig.ClientCAPEM != s.ClientCA.CertificatePEM || storedConfig.ClientCAKeyPEM != s.ClientCA.PrivateKeyPEM {
+			return errors.New("saved MASQUE configuration differs from installation")
 		}
 		return provisioning.SaveNetworkPreferences(ctx, i.store, s.NodeID, s.Input.OutgoingIPv6, s.DDNSSelection)
 	case "masque.install.agent":
@@ -371,7 +423,10 @@ func (i *Installer) execute(ctx context.Context, step string, s *installState) e
 				return err
 			}
 			script := provisioning.RenderAgentInstallScript(provisioning.AgentInstallScriptInput{AgentDownloadBase: s.AgentDownloadBase, AgentConfig: config, CAPEM: s.MTLS.CAPEM, ServerCAPEM: i.serverCertificate, NodeCertPEM: s.MTLS.NodeCertPEM, NodeKeyPEM: s.MTLS.NodeKeyPEM}, native.AgentUser, "lazgate-masque-agent", native.AgentUnit())
-			_, err = run(ctx, script)
+			if _, err = run(ctx, script); err != nil {
+				return err
+			}
+			_, err = run(ctx, provisioning.AgentActivationScript("lazgate-masque-agent"))
 			return err
 		})
 	case "masque.install.start":
@@ -386,7 +441,13 @@ func (i *Installer) execute(ctx context.Context, step string, s *installState) e
 		for {
 			state, err := i.store.GetNodeRuntime(s.InstallationID)
 			if err == nil && state.AgentStatus == "online" && !state.LastHeartbeatAt.IsZero() && time.Since(state.LastHeartbeatAt) < time.Minute {
-				return nil
+				if i.ConfirmConfiguration == nil {
+					return errors.New("MASQUE agent connected but configuration confirmation is unavailable")
+				}
+				if err := i.ConfirmConfiguration(ctx, s.NodeID, s.OperationID); err != nil {
+					return fmt.Errorf("MASQUE agent connected but configuration was not confirmed: %w", err)
+				}
+				return i.withSSH(ctx, *s, func(run runner) error { _, err := run(ctx, native.Ready(s.Input.Settings.IP.Enabled)); return err })
 			}
 			select {
 			case <-ctx.Done():
@@ -398,4 +459,21 @@ func (i *Installer) execute(ctx context.Context, step string, s *installState) e
 		}
 	}
 	return errors.New("unknown MASQUE installation step")
+}
+
+func (i *Installer) HandleCancellation(ctx context.Context, m queue.Message) (operations.Result, error) {
+	if m.Type == "masque.install.certificate" {
+		var s installState
+		if err := json.Unmarshal(m.Payload, &s); err != nil {
+			return operations.Result{}, err
+		}
+		ctx = provisioning.CancellationContext(ctx)
+		err := i.withSSH(ctx, s, func(run runner) error {
+			return provisioning.AwaitCertificateCancellation(ctx, provisioning.RunCommand(run), s.InstallationID)
+		})
+		if err != nil {
+			return operations.Result{Status: queue.StatusPending, RetryAt: time.Now().Add(15 * time.Second), PublicReason: "Waiting for certificate issuance before cancellation"}, err
+		}
+	}
+	return operations.Result{Status: queue.StatusFailed, OperationState: "cancelled", PublicReason: "Installation cancelled"}, nil
 }

@@ -3,6 +3,7 @@ package operations
 import (
 	"context"
 	"errors"
+	"laz/internal/common/diagnostics"
 	"log/slog"
 	"strings"
 	"time"
@@ -20,7 +21,7 @@ func finishBootstrap(ctx context.Context, journal OperationJournal, op Operation
 	var reason string
 	if bootstrapErr != nil {
 		msg = nil
-		reason = "Не удалось подготовить сервер по SSH"
+		reason = "Failed to prepare the server over SSH: " + diagnostics.Text(bootstrapErr.Error())
 		detail := strings.ToLower(bootstrapErr.Error())
 		switch {
 		case errors.Is(bootstrapErr, provisioning.ErrSSHTrust):
@@ -51,6 +52,9 @@ func StartBootstrap(ctx context.Context, journal OperationJournal, op Operation,
 	go func() {
 		bootstrapCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
+		if recorder, ok := journal.(provisioning.ActionRecorder); ok {
+			bootstrapCtx = provisioning.WithActionRecorder(bootstrapCtx, recorder, op.ID, "install.bootstrap")
+		}
 		nodeID, msg, err := prepare(bootstrapCtx)
 		finishBootstrap(ctx, journal, op, nodeID, err, msg, publish)
 	}()

@@ -2,6 +2,7 @@ package operations
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"laz/internal/common/diagnostics"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 
 	transportstore "laz/internal/common/queue"
 	"laz/internal/common/util"
+	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/common/model"
 	"laz/internal/server/common/problems"
 	"laz/internal/server/common/tasks"
@@ -152,11 +154,35 @@ func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
 		return
 	}
 	workCtx, cancel := context.WithDeadline(ctx, msg.Deadline)
+	workCtx = provisioning.WithExecutionSecrets(workCtx, msg.Payload)
+	var observation struct {
+		RetryID  util.UUID                    `json:"retry_id"`
+		Snapshot *provisioning.ServerSnapshot `json:"snapshot"`
+	}
+	_ = json.Unmarshal(msg.Payload, &observation)
+	workCtx = provisioning.WithCertificateRetry(workCtx, observation.RetryID)
+	if observation.Snapshot != nil {
+		workCtx = provisioning.WithServerSnapshot(workCtx, *observation.Snapshot)
+	}
+	if recorder, ok := w.completer.(provisioning.ActionRecorder); ok {
+		workCtx = provisioning.WithActionRecorder(workCtx, recorder, msg.ID, msg.Type)
+	}
 	var result Result
 	var err error
 	var intercepted *Result
 	if w.Guard != nil {
 		intercepted, err = w.Guard(workCtx, msg)
+	}
+	if control, ok := w.completer.(InstallationCancellation); ok && err == nil {
+		var requested bool
+		requested, err = control.InstallationCancelled(workCtx, msg.ID)
+		if requested {
+			r := Result{Status: transportstore.StatusFailed, OperationState: "cancelled", PublicReason: "Installation cancelled"}
+			if h, ok := handler.(CancellationHandler); ok {
+				r, err = h.HandleCancellation(workCtx, msg)
+			}
+			intercepted = &r
+		}
 	}
 	if err == nil && intercepted == nil {
 		result, err = handler.Handle(workCtx, msg)
@@ -165,6 +191,18 @@ func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
 		if result.Status == transportstore.StatusApplied {
 			if stored, ok := handler.(StoredCompletion); ok {
 				err = stored.CompleteWithoutDelivery(workCtx, msg)
+			}
+		}
+	}
+	if control, ok := w.completer.(InstallationCancellation); ok && intercepted == nil {
+		requested, checkErr := control.InstallationCancelled(ctx, msg.ID)
+		if checkErr != nil {
+			err = checkErr
+		} else if requested {
+			result = Result{Status: transportstore.StatusFailed, OperationState: "cancelled", PublicReason: "Installation cancelled"}
+			err = nil
+			if h, ok := handler.(CancellationHandler); ok {
+				result, err = h.HandleCancellation(workCtx, msg)
 			}
 		}
 	}
@@ -185,7 +223,23 @@ func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
 		}
 		return
 	}
+	if msg.Type == InstallSystem {
+		var system InstallSystemState
+		if json.Unmarshal(msg.Payload, &system) == nil && system.Upgrade && observation.Snapshot != nil {
+			for i := range observation.Snapshot.Facts {
+				observation.Snapshot.Facts[i].Status = provisioning.FactStale
+			}
+		}
+	}
 	for i := range result.Next {
+		if observation.Snapshot != nil || !observation.RetryID.IsZero() {
+			var envelope map[string]json.RawMessage
+			if json.Unmarshal(result.Next[i].Payload, &envelope) == nil && envelope != nil {
+				envelope["snapshot"], _ = json.Marshal(observation.Snapshot)
+				envelope["retry_id"], _ = json.Marshal(observation.RetryID)
+				result.Next[i].Payload, _ = json.Marshal(envelope)
+			}
+		}
 		if result.Next[i].ActorID.IsZero() {
 			result.Next[i].ActorID = w.actorID
 		}

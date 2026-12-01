@@ -19,6 +19,10 @@ func (a *App) installAWGNode(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &input) {
 		return
 	}
+	if input.AllowPackageUpgrade == nil {
+		httpx.Error(w, http.StatusBadRequest, "Choose whether to allow system package upgrades")
+		return
+	}
 	if input.DDNS != nil {
 		name, err := a.ddns.InstallationName(r.Context(), input.DDNS)
 		if err != nil {
@@ -32,6 +36,9 @@ func (a *App) installAWGNode(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Query().Get("check") == "1" {
 		a.checkAWGInstallation(w, r, input)
+		return
+	}
+	if !a.acceptInstallationCheck(w, r, input) {
 		return
 	}
 	if a.awgInstall == nil {

@@ -1,0 +1,172 @@
+package provisioning
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+	"laz/internal/common/util"
+	"laz/internal/server/common/ddns"
+)
+
+// Action stores filtered execution evidence. API status is distinct from a shell exit code.
+type Action struct {
+	Kind         string    `json:"kind,omitempty"`
+	HTTPStatus   int       `json:"http_status,omitempty"`
+	Host         string    `json:"host,omitempty"`
+	Command      string    `json:"command,omitempty"`
+	Output       string    `json:"output,omitempty"`
+	Truncated    bool      `json:"truncated,omitempty"`
+	Name         string    `json:"name"`
+	ID           util.UUID `json:"id"`
+	Step         string    `json:"step"`
+	Executor     string    `json:"executor"`
+	State        string    `json:"state"`
+	StartedAtMS  int64     `json:"started_at_ms"`
+	FinishedAtMS int64     `json:"finished_at_ms,omitempty"`
+	ExitCode     *int      `json:"exit_code,omitempty"`
+}
+
+type ActionRecorder interface {
+	RecordAction(context.Context, util.UUID, Action) error
+}
+
+type actionContext struct {
+	recorder  ActionRecorder
+	messageID util.UUID
+	step      string
+}
+type actionContextKey struct{}
+type actionNameKey struct{}
+
+// Names are static descriptions supplied by the installer, never shell text.
+func withActionName(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, actionNameKey{}, name)
+}
+
+// The message identifier binds actions to the journal's active operation, even
+// before a node exists. Each attempt receives a separate action identifier.
+func WithActionRecorder(ctx context.Context, recorder ActionRecorder, messageID util.UUID, step string) context.Context {
+	ctx = context.WithValue(ctx, actionContextKey{}, actionContext{recorder, messageID, step})
+	return ddns.WithObserver(ctx, func(ctx context.Context, method, host, path string) (func(int, error) error, error) {
+		if err := CheckInstallationCancellation(ctx); err != nil {
+			return nil, err
+		}
+		action := Action{ID: util.New(), Kind: "http", Name: "DNS provider API", Step: step, Executor: "LazGate", Host: host, Command: method + " " + path, State: "running", StartedAtMS: time.Now().UnixMilli()}
+		if err := recorder.RecordAction(ctx, messageID, action); err != nil {
+			return nil, err
+		}
+		return func(status int, err error) error {
+			action.HTTPStatus = status
+			action.FinishedAtMS = time.Now().UnixMilli()
+			action.State = "done"
+			if err != nil || status >= 400 {
+				action.State = "failed"
+			}
+			persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			return recorder.RecordAction(persist, messageID, action)
+		}, nil
+	})
+}
+
+type sshActionDetails struct {
+	Host, Command, Output string
+	ErrorOutput           string
+	Truncated             bool
+	ProcessExitCode       *int
+}
+
+func beginSSHAction(ctx context.Context, executor string, details ...*sshActionDetails) (func(error) error, error) {
+	journal, ok := ctx.Value(actionContextKey{}).(actionContext)
+	if !ok {
+		return func(error) error { return nil }, nil
+	}
+	if journal.step != "install.system_packages" {
+		if err := CheckInstallationCancellation(ctx); err != nil {
+			return nil, err
+		}
+	}
+	name, _ := ctx.Value(actionNameKey{}).(string)
+	if name == "" {
+		name = "SSH command"
+	}
+	action := Action{Kind: "ssh", Name: name, ID: util.New(), Step: journal.step, Executor: executor, State: "running", StartedAtMS: time.Now().UnixMilli()}
+	if len(details) > 0 {
+		action.Host = details[0].Host
+		action.Command = executionText(ctx, details[0].Command)
+	}
+	if err := journal.recorder.RecordAction(ctx, journal.messageID, action); err != nil {
+		return nil, err
+	}
+	return func(runErr error) error {
+		if len(details) > 0 {
+			action.Truncated = details[0].Truncated
+			if action.Truncated {
+				action.Output = "Output exceeded the capture limit; omitted"
+			} else {
+				// Filter the output itself, not the command's vocabulary. A script
+				// that writes encoded files can also emit useful diagnostics.
+				action.Output = executionDiagnostics(ctx, details[0].Output)
+				if details[0].ErrorOutput != "" {
+					if action.Output != "" {
+						action.Output += "\n"
+					}
+					action.Output += executionDiagnostics(ctx, details[0].ErrorOutput)
+				}
+				action.Output = executionDiagnostics(ctx, action.Output)
+				action.Truncated = strings.HasSuffix(action.Output, "...<truncated>")
+			}
+		}
+		action.FinishedAtMS = time.Now().UnixMilli()
+		action.State = "failed"
+		var exit *ssh.ExitError
+		switch {
+		case runErr == nil:
+			code := 0
+			action.ExitCode, action.State = &code, "done"
+		case errors.As(runErr, &exit) && exit.ExitStatus() >= 0:
+			code := exit.ExitStatus()
+			action.ExitCode = &code
+		case errors.Is(runErr, context.Canceled), errors.Is(runErr, context.DeadlineExceeded):
+			action.State = "interrupted"
+		}
+		if len(details) > 0 && details[0].ProcessExitCode != nil {
+			action.ExitCode = details[0].ProcessExitCode
+		}
+		// Persist cancellation too, without extending the remote command lifetime.
+		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return journal.recorder.RecordAction(persistCtx, journal.messageID, action)
+	}, nil
+}
+
+type cancellationBypassKey struct{}
+
+// Cancellation itself must be allowed to inspect a remote job without launching
+// new provisioning work. Callers use this only for cancellation probes.
+func CancellationContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cancellationBypassKey{}, true)
+}
+func CheckInstallationCancellation(ctx context.Context) error {
+	journal, ok := ctx.Value(actionContextKey{}).(actionContext)
+	if !ok || ctx.Value(cancellationBypassKey{}) == true {
+		return nil
+	}
+	control, ok := journal.recorder.(interface {
+		InstallationCancelled(context.Context, util.UUID) (bool, error)
+	})
+	if !ok {
+		return nil
+	}
+	requested, err := control.InstallationCancelled(ctx, journal.messageID)
+	if err != nil {
+		return err
+	}
+	if requested {
+		return errors.New("installation cancellation requested")
+	}
+	return nil
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"laz/internal/common/diagnostics"
 	"laz/internal/server/agent/provisioning"
 	"log/slog"
 	"strings"
@@ -54,6 +55,9 @@ func (h HysteriaInstallHandler) Handle(ctx context.Context, msg transportstore.M
 		return agentoperations.Result{Status: transportstore.StatusFailed}, err
 	}
 	stepResult, err := h.Installer.ExecuteHysteriaStep(ctx, msg.Type, payload.State)
+	if result, ok := agentoperations.CertificateWait(err); ok {
+		return result, nil
+	}
 	if errors.Is(err, ddns.ErrDNSPending) {
 		return agentoperations.Result{RetryAt: time.Now().Add(15 * time.Second), PublicReason: err.Error()}, err
 	}
@@ -61,7 +65,7 @@ func (h HysteriaInstallHandler) Handle(ctx context.Context, msg transportstore.M
 		if ctx.Err() != nil {
 			return agentoperations.Result{RetryAt: time.Now().Add(5 * time.Second)}, ctx.Err()
 		}
-		reason := hysteriaInstallFailure(msg.Type, err.Error())
+		reason := hysteriaInstallFailure(msg.Type, err.Error()) + ": " + diagnostics.Text(err.Error(), payload.State.PrivateKey, payload.State.NodeKeyPEM, payload.State.StatsSecret, payload.State.ObfsPassword)
 		if errors.Is(err, provisioning.ErrSSHTrust) {
 			reason = "SSH_HOST_KEY_UNTRUSTED"
 		}
@@ -81,7 +85,7 @@ func (h HysteriaInstallHandler) Handle(ctx context.Context, msg transportstore.M
 	}
 	nextType := nextInstallStep(msg.Type)
 	if nextType == StepTypeDNSWait && stepResult.State.Input.DDNS == nil {
-		nextType = StepTypeWriteConfig
+		nextType = StepTypeCertificate
 	}
 	nextRaw, _ := json.Marshal(HysteriaInstallPayload{OperationID: payload.OperationID, State: stepResult.State})
 	next := transportstore.Message{
@@ -189,4 +193,22 @@ func publicHysteriaDonePayload(operationID util.UUID, state InstallState) map[st
 		"service_name":     state.ServiceName,
 		"generated_domain": state.GeneratedDomain,
 	}
+}
+
+func (h HysteriaInstallHandler) HandleCancellation(ctx context.Context, msg transportstore.Message) (agentoperations.Result, error) {
+	if msg.Type == StepTypeCertificate {
+		var p HysteriaInstallPayload
+		if err := json.Unmarshal(msg.Payload, &p); err != nil {
+			return agentoperations.Result{}, err
+		}
+		if installer, ok := h.Installer.(interface {
+			CancelCertificate(context.Context, InstallState) error
+		}); ok {
+			err := installer.CancelCertificate(provisioning.CancellationContext(ctx), p.State)
+			if err != nil {
+				return agentoperations.Result{Status: transportstore.StatusPending, RetryAt: time.Now().Add(15 * time.Second), PublicReason: "Waiting for certificate issuance before cancellation"}, err
+			}
+		}
+	}
+	return agentoperations.Result{Status: transportstore.StatusFailed, OperationState: "cancelled", PublicReason: "Installation cancelled"}, nil
 }

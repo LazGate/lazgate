@@ -132,3 +132,33 @@ func (a *App) ddnsDefault(w http.ResponseWriter, r *http.Request) {
 	a.recordAudit(r, auditsvc.Event{Action: "ddns.default", EntityType: "ddns", EntityID: id})
 	httpx.JSON(w, 200, map[string]any{"status": "ok"})
 }
+
+func (a *App) ddnsZones(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Provider ddns.Provider `json:"provider"`
+		Token    ddns.Token    `json:"token"`
+	}
+	if !httpx.DecodeStrict(w, r, &in) {
+		return
+	}
+	zones, err := a.ddns.Zones(r.Context(), in.Provider, in.Token)
+	if err != nil {
+		ddnsError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.JSON(w, 200, map[string]any{"zones": zones})
+}
+func (a *App) ddnsInspectInstallation(w http.ResponseWriter, r *http.Request) {
+	var in ddns.Installation
+	if !httpx.DecodeStrict(w, r, &in) {
+		return
+	}
+	records, err := a.ddns.InspectInstallation(r.Context(), &in)
+	if err != nil {
+		ddnsError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.JSON(w, 200, map[string]any{"records": records})
+}
