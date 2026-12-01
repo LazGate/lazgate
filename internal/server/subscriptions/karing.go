@@ -86,9 +86,11 @@ type karingRuleGroup struct {
 }
 
 func karingGroups(p model.ClientProfile) ([]karingRuleGroup, string, error) {
-	if err := p.Config.Validate(); err != nil {
+	normalized, normalizeErr := p.Config.Normalized()
+	if normalizeErr != nil {
 		return nil, "", CompatibilityError("Invalid routing profile")
 	}
+	p.Config = normalized
 	b, err := json.Marshal(p.Config)
 	if err != nil {
 		return nil, "", err

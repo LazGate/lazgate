@@ -6,6 +6,7 @@ package cascade
 import (
 	"errors"
 	"fmt"
+	"laz/internal/common/domainname"
 	"net/netip"
 	"sort"
 	"strings"
@@ -148,8 +149,9 @@ func Normalize(p Policy, source model.NodeType, countries map[string]bool) (Poli
 				if source != model.NodeTypeNativeHy2 {
 					return Policy{}, errors.New("domain rules require Hysteria")
 				}
-				v = strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(v, "*."), "."))
-				if !validDomain(v) {
+				var err error
+				v, err = domainname.Suffix(v)
+				if err != nil {
 					return Policy{}, fmt.Errorf("invalid domain in rule %d", i+1)
 				}
 			default:
@@ -163,26 +165,6 @@ func Normalize(p Policy, source model.NodeType, countries map[string]bool) (Poli
 		out.Rules = append(out.Rules, next)
 	}
 	return out, nil
-}
-
-func validDomain(v string) bool {
-	if len(v) == 0 || len(v) > 253 {
-		return false
-	}
-	if _, err := netip.ParseAddr(v); err == nil {
-		return false
-	}
-	for _, label := range strings.Split(v, ".") {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for _, c := range label {
-			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func (s State) node(id util.UUID) (Node, bool) {

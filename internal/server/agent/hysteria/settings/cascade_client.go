@@ -2,6 +2,7 @@ package hysteriasettings
 
 import (
 	"errors"
+	"laz/internal/common/domainname"
 	"net"
 	"strconv"
 
@@ -16,7 +17,11 @@ func CascadeClient(c model.Hysteria2NodeConfig, id util.UUID, m model.Hysteria2C
 	if c.EndpointHost == "" || m.Password == "" {
 		return "", errors.New("exit connection configuration is incomplete")
 	}
-	client := map[string]any{"server": net.JoinHostPort(c.EndpointHost, strconv.Itoa(c.EndpointPort)), "auth": id.String() + ":" + m.Password, "lazy": false, "tls": map[string]any{"sni": c.EndpointHost}}
+	host, err := domainname.Host(c.EndpointHost)
+	if err != nil {
+		return "", err
+	}
+	client := map[string]any{"server": net.JoinHostPort(host, strconv.Itoa(c.EndpointPort)), "auth": id.String() + ":" + m.Password, "lazy": false, "tls": map[string]any{"sni": host}}
 	if c.ObfsEnabled {
 		typ := c.ObfsType
 		if typ == "" {

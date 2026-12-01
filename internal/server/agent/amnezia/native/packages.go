@@ -35,18 +35,18 @@ var awgPlatforms = []awgPlatform{
 		URL:     "https://ppa.launchpadcontent.net/amnezia/ppa/ubuntu/pool/main/a/amneziawg/amneziawg-tools_1.0.20210914-0~202608130144+ee0f0a9~ubuntu24.04.1_amd64.deb",
 		SHA256:  mustPackageHash("2c924076be2ba217eea04f9693291f01c5307a9be5aeee60d04525a50ff2804f"),
 	}, DKMS: awgPackage{
-		Version: "1.0.0-0~202609061402+4569c4c~ubuntu24.04.1",
-		URL:     "https://ppa.launchpadcontent.net/amnezia/ppa/ubuntu/pool/main/a/amneziawg-linux-kmod/amneziawg-dkms_1.0.0-0~202609061402+4569c4c~ubuntu24.04.1_all.deb",
-		SHA256:  mustPackageHash("fadd07d0c2f9e89b61db713e37ba8fb05b5a15c067d13338bed3745193fa30be"),
+		Version: "1.0.0-0~202611131433+63ed35d~ubuntu24.04.1",
+		URL:     "https://ppa.launchpadcontent.net/amnezia/ppa/ubuntu/pool/main/a/amneziawg-linux-kmod/amneziawg-dkms_1.0.0-0~202611131433+63ed35d~ubuntu24.04.1_all.deb",
+		SHA256:  mustPackageHash("b3c9562e9265015dd883556e5450b38a931058fe4921e18ad14655e7433f3546"),
 	}},
 	{Release: "26.04", Tools: awgPackage{
 		Version: "1.0.20210914-0~202609140833+ee0f0a9~ubuntu26.04.1",
 		URL:     "https://ppa.launchpadcontent.net/amnezia/ppa/ubuntu/pool/main/a/amneziawg/amneziawg-tools_1.0.20210914-0~202609140833+ee0f0a9~ubuntu26.04.1_amd64.deb",
 		SHA256:  mustPackageHash("b4832405e4e82c02ce5cc70151ee02c23f1a9cfe3ab078b8c5f3579a9213e4e0"),
 	}, DKMS: awgPackage{
-		Version: "1.0.0-0~202609140848+4569c4c~ubuntu26.04.1",
-		URL:     "https://ppa.launchpadcontent.net/amnezia/ppa/ubuntu/pool/main/a/amneziawg-linux-kmod/amneziawg-dkms_1.0.0-0~202609140848+4569c4c~ubuntu26.04.1_all.deb",
-		SHA256:  mustPackageHash("4f42ace1e325783fe0402073e634cd208f85729a6c983d8c78b8525ae2ec74a5"),
+		Version: "1.0.0-0~202611131435+63ed35d~ubuntu26.04.1",
+		URL:     "https://ppa.launchpadcontent.net/amnezia/ppa/ubuntu/pool/main/a/amneziawg-linux-kmod/amneziawg-dkms_1.0.0-0~202611131435+63ed35d~ubuntu26.04.1_all.deb",
+		SHA256:  mustPackageHash("a7bc2ed12fc42306fc39724bb731805db040fb8fc1ca42996cf37cc8d99fe9fb"),
 	}},
 }
 

@@ -1,4 +1,11 @@
 {
+  "Line {line}: invalid IP address or subnet: {value}": "Строка {line}: некорректный IP-адрес или подсеть: {value}",
+  "Line {line}: invalid domain: {value}": "Строка {line}: некорректный домен: {value}",
+  "A rule can contain at most 256 values": "В одном правиле допускается не больше 256 значений",
+  "{count} IP addresses and subnets": "Адресов и подсетей: {count}",
+  "{count} domains": "Доменов: {count}",
+  "Package index": "Индекс пакетов",
+  "Could not refresh the package index. Check the repository addresses, DNS and network access in the error details, then retry.": "Не удалось обновить индекс пакетов. Проверьте адреса репозиториев, DNS и доступ к сети по подробностям ошибки, затем повторите проверку.",
   "All current and future servers": "Все текущие и будущие серверы",
   "Combined subscriptions use DNS 1.1.1.1 through the selected server. IPv6 DNS answers are enabled only when every server supports IPv6.": "Общая подписка использует DNS 1.1.1.1 через выбранный сервер. Ответы DNS с IPv6 включены, только если все серверы поддерживают IPv6.",
   "Combined Clash Mi subscriptions require access to DNS 1.1.1.1 through every server; use individual connections": "Для общей подписки Clash Mi DNS 1.1.1.1 должен быть доступен через каждый сервер. Используйте отдельные подключения",

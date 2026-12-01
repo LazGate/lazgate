@@ -3,8 +3,8 @@ package subscriptions
 import (
 	"encoding/base64"
 	"encoding/json"
+	"laz/internal/common/domainname"
 	"net/netip"
-	"strings"
 
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
@@ -133,11 +133,13 @@ func xrayRoutingRule(r model.RoutingRule) xrayRule {
 	return rule
 }
 func (v2boxJSONAdapter) Build(out *Export, node model.Hysteria2NodeConfig, id util.UUID, password string, p model.ClientProfile) error {
-	if err := p.Config.Validate(); err != nil {
+	normalized, normalizeErr := p.Config.Normalized()
+	if normalizeErr != nil {
 		return CompatibilityError("Invalid routing profile")
 	}
-	host := strings.Trim(node.EndpointHost, "[]")
-	if host == "" || node.EndpointPort < 1 || node.EndpointPort > 65535 {
+	p.Config = normalized
+	host, hostErr := domainname.Host(node.EndpointHost)
+	if hostErr != nil || node.EndpointPort < 1 || node.EndpointPort > 65535 {
 		return CompatibilityError("Invalid Hysteria endpoint")
 	}
 	var c xrayConfig

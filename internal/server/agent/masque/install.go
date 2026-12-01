@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"laz/internal/common/domainname"
 	"net"
 	"net/netip"
 	"strings"
@@ -16,13 +17,13 @@ import (
 	"laz/internal/common/networkprobe"
 	masqueconfig "laz/internal/common/protocol/masque/config"
 	"laz/internal/common/queue"
-	"laz/internal/server/common/pki"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/masque/native"
 	"laz/internal/server/agent/operations"
 	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/common/ddns"
 	"laz/internal/server/common/model"
+	"laz/internal/server/common/pki"
 )
 
 var InstallSteps = []string{"masque.install.addresses", "masque.install.dns", "masque.install.binary", "masque.install.dns_wait", "masque.install.certificate", "masque.install.config", "masque.install.register", "masque.install.agent", "masque.install.start", "masque.install.verify", "masque.install.wait_agent"}
@@ -83,6 +84,10 @@ func (r *InstallRequest) Validate() error {
 			return errors.New("public domain is required for IPv6 SSH")
 		}
 		r.PublicDomain = native.BootstrapAddress(r.SSHHost)
+	}
+	r.PublicDomain, err = domainname.Domain(r.PublicDomain)
+	if err != nil {
+		return err
 	}
 	if err = masqueconfig.ValidateEndpoint(r.PublicDomain); err != nil {
 		return err

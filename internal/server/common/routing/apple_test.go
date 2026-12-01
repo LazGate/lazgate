@@ -35,3 +35,21 @@ func TestAppleRejectsUnsupportedRules(t *testing.T) {
 		}
 	}
 }
+
+func TestAppleIDNOverlap(t *testing.T) {
+	config := model.RoutingConfig{Version: 1, Default: model.RouteDirect, Rules: []model.RoutingRule{
+		{Match: model.MatchDomain, Value: "пример.рф", Action: model.RouteVPN},
+		{Match: model.MatchSuffix, Value: "xn--p1ai", Action: model.RouteDirect},
+	}}
+	if _, err := AppleRelay(config); err == nil {
+		t.Fatal("Unicode/Punycode overlap bypassed rule order check")
+	}
+	config.Rules = config.Rules[:1]
+	got, err := AppleRelay(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.MatchFQDNs) != 1 || got.MatchFQDNs[0] != "xn--e1afmkfd.xn--p1ai" {
+		t.Fatal(got)
+	}
+}

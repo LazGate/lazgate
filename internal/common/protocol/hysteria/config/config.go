@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"laz/internal/common/domainname"
 	"laz/internal/common/protocol/netpolicy"
 	"net"
 	"net/http"
@@ -125,26 +126,21 @@ func Decode(raw string) (Config, error) {
 
 var bandwidthPattern = regexp.MustCompile(`(?i)^(0|\d+\s*(bps|b|kbps|kb|k|mbps|mb|m|gbps|gb|g|tbps|tb|t))$`)
 
-func Domain(value string) bool {
-	if value == "localhost" {
-		return true
+func NormalizeDomain(value string) (string, error) {
+	name, err := domainname.Domain(value)
+	if err != nil || name != "localhost" && !strings.Contains(name, ".") {
+		return "", errors.New("invalid public domain")
 	}
-	if len(value) > 253 || net.ParseIP(value) != nil {
-		return false
-	}
-	for _, label := range strings.Split(value, ".") {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for _, r := range label {
-			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') {
-				return false
-			}
-		}
-	}
-	return strings.Contains(value, ".")
+	return name, nil
 }
+func Domain(value string) bool { _, err := NormalizeDomain(value); return err == nil }
+
 func Validate(c Config) error {
+	var nameErr error
+	c, nameErr = c.NormalizeNames()
+	if nameErr != nil {
+		return nameErr
+	}
 	if c.ListenPort < 1 || c.ListenPort > 65535 {
 		return errors.New("Порт должен быть от 1 до 65535")
 	}
@@ -313,11 +309,26 @@ func ports(v string) error {
 
 // Runtime overlays only editable keys. auth, trafficStats, TLS/ACME and unknown keys remain intact.
 func (c Config) Runtime(current map[string]any, domain string) (map[string]any, error) {
+	var nameErr error
+	c, nameErr = c.NormalizeNames()
+	if nameErr != nil {
+		return nil, nameErr
+	}
 	if current == nil {
 		current = map[string]any{}
 	}
 	if err := Validate(c); err != nil {
 		return nil, err
+	}
+	if acl, ok := current["acl"].(map[string]any); ok {
+		if _, err := OrdinaryACL(acl); err != nil {
+			return nil, err
+		}
+	}
+	var domainErr error
+	domain, domainErr = NormalizeDomain(domain)
+	if domainErr != nil {
+		return nil, domainErr
 	}
 	current["listen"] = fmt.Sprintf(":%d", c.ListenPort)
 	current["quic"] = c.QUIC
@@ -363,7 +374,13 @@ func (c Config) Runtime(current map[string]any, domain string) (map[string]any, 
 		acl = map[string]any{}
 	}
 	delete(acl, "file")
-	acl["inline"] = rules
+	delete(acl, "inline")
+	delete(acl, "rulesFile")
+	entries := make([]any, 0, len(rules))
+	for _, rule := range rules {
+		entries = append(entries, map[string]any{"legacy": rule})
+	}
+	acl["rules"] = entries
 	current["acl"] = acl
 	out := []map[string]any{}
 	for _, o := range c.Outbounds {

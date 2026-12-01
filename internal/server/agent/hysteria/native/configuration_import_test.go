@@ -14,7 +14,33 @@ func TestImportPreservesNondefaultSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.ListenPort != 8443 || c.QUIC.MaxIdleTimeout != "20s" || c.Obfs.Password != "secret" || c.Resolver.Addr != "1.1.1.1:853" || c.Outbounds[0].Mode != "4" || len(c.BlockedCountries) != 1 || len(c.ACLRules) != 1 || c.ProtectInternal {
+	if c.ListenPort != 8443 || c.QUIC.MaxIdleTimeout != "20s" || c.Obfs.Password != "secret" || c.Resolver.Addr != "1.1.1.1:853" || c.Outbounds[0].Mode != "4" || len(c.BlockedCountries) != 0 || len(c.ACLRules) != 2 || c.ProtectInternal {
 		t.Fatalf("bad import: %+v", c)
+	}
+}
+
+func TestImportRulesPreservesOrder(t *testing.T) {
+	for _, source := range []string{
+		`{"inline":["direct(allowed.example)","reject(geoip:ir)","reject(all)"]}`,
+		`{"rules":[{"legacy":"direct(allowed.example)"},{"legacy":"reject(geoip:ir)"},{"legacy":"reject(all)"}]}`,
+	} {
+		var acl map[string]any
+		if err := json.Unmarshal([]byte(source), &acl); err != nil {
+			t.Fatal(err)
+		}
+		c, err := settingsFromRuntime(map[string]any{"acl": acl})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c.BlockedCountries) != 0 || len(c.ACLRules) != 3 || c.ACLRules[0] != "direct(allowed.example)" || c.ACLRules[1] != "reject(geoip:ir)" || c.ACLRules[2] != "reject(all)" {
+			t.Fatal("ACL reordered during import")
+		}
+		rendered, err := c.Runtime(nil, "example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := rendered["acl"].(map[string]any)["inline"]; ok {
+			t.Fatal("generated inline")
+		}
 	}
 }

@@ -8,10 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"net/netip"
-	"strings"
 
-	"golang.org/x/net/idna"
+	"laz/internal/common/domainname"
 )
 
 const PacketCount = 5
@@ -169,24 +167,11 @@ func hostname(value string) (string, error) {
 	if len(value) > 1024 {
 		return "", fmt.Errorf("%w: DNS name too long", ErrInvalidOptions)
 	}
-	name, err := idna.Lookup.ToASCII(strings.TrimSuffix(strings.TrimSpace(value), "."))
-	if err != nil || name == "" || len(name) > 253 {
+	name, err := domainname.Domain(value)
+	if err != nil {
 		return "", fmt.Errorf("%w: invalid DNS name", ErrInvalidOptions)
 	}
-	if _, err := netip.ParseAddr(name); err == nil {
-		return "", fmt.Errorf("%w: server name must not be an IP address", ErrInvalidOptions)
-	}
-	for _, label := range strings.Split(name, ".") {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return "", fmt.Errorf("%w: invalid DNS label", ErrInvalidOptions)
-		}
-		for _, c := range strings.ToLower(label) {
-			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
-				return "", fmt.Errorf("%w: invalid DNS label", ErrInvalidOptions)
-			}
-		}
-	}
-	return strings.ToLower(name), nil
+	return name, nil
 }
 
 func randomInt(limit int) (int, error) {

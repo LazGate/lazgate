@@ -17,9 +17,11 @@ type AppleDomains struct {
 // Apple exclusions always win; reject rules whose first-match order says otherwise.
 func AppleRelay(config model.RoutingConfig) (AppleDomains, error) {
 	var out AppleDomains
-	if err := config.Validate(); err != nil {
+	normalized, err := config.Normalized()
+	if err != nil {
 		return out, err
 	}
+	config = normalized
 	if config.Default == model.RouteBlock {
 		return out, fmt.Errorf("Apple Relay cannot block connections")
 	}
@@ -78,6 +80,10 @@ func AppleRelayVariant(config model.RoutingConfig) (model.RoutingConfig, error) 
 			out.Rules = append([]model.RoutingRule{{Match: model.MatchSuffix, Value: domain, Action: model.RouteDirect}}, out.Rules...)
 		}
 	}
-	_, err := AppleRelay(out)
-	return out, err
+	normalized, err := out.Normalized()
+	if err != nil {
+		return out, err
+	}
+	_, err = AppleRelay(normalized)
+	return normalized, err
 }

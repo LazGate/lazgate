@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"laz/internal/common/domainname"
 	"net"
 	"strconv"
 
@@ -18,6 +19,10 @@ import (
 
 func MasqueRepresentation(c model.MasqueNodeConfig, m model.MasqueConnectionMaterial, title string, data model.AppleRepresentationData, representation string, profile model.ClientProfile) ([]model.ConfigExport, error) {
 	s, err := masqueconfig.Decode([]byte(c.SettingsJSON))
+	if err != nil {
+		return nil, err
+	}
+	c.EndpointHost, err = domainname.Domain(c.EndpointHost)
 	if err != nil {
 		return nil, err
 	}

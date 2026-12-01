@@ -2,6 +2,7 @@ package hy2config
 
 import (
 	"encoding/json"
+	"net"
 	"strings"
 	"testing"
 )
@@ -43,5 +44,61 @@ func TestInvalidSettings(t *testing.T) {
 				t.Fatal("accepted invalid settings")
 			}
 		})
+	}
+}
+
+func TestInternalACLAllowsPublicIPv4(t *testing.T) {
+	rendered, err := Defaults().Runtime(nil, "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, err := OrdinaryACL(rendered["acl"].(map[string]any))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range []string{"1.1.1.1", "8.8.8.8", "104.16.249.249", "2606:4700:4700::1111", "10.0.0.1", "127.0.0.1", "169.254.169.254", "::ffff:10.0.0.1", "::1", "fc00::1", "fe80::1"} {
+		t.Run(addr, func(t *testing.T) {
+			blocked := false
+			for _, rule := range rules {
+				cidr := strings.TrimSuffix(strings.TrimPrefix(rule, "reject("), ")")
+				_, network, err := net.ParseCIDR(cidr)
+				if err == nil && network.Contains(net.ParseIP(addr)) {
+					blocked = true
+				}
+			}
+			wantBlocked := addr != "1.1.1.1" && addr != "8.8.8.8" && addr != "104.16.249.249" && addr != "2606:4700:4700::1111"
+			if blocked != wantBlocked {
+				t.Fatalf("blocked = %v, want %v", blocked, wantBlocked)
+			}
+		})
+	}
+}
+
+func TestRuntimeRejectsUnmanagedNativeACLBeforeMutation(t *testing.T) {
+	for _, acl := range []map[string]any{
+		{"rules": []any{map[string]any{"outbound": "direct"}}},
+		{"rulesFile": "/etc/hysteria/custom-rules.yaml"},
+	} {
+		current := map[string]any{"acl": acl, "listen": ":8443"}
+		before, _ := json.Marshal(current)
+		if _, err := Defaults().Runtime(current, "example.com"); err == nil {
+			t.Fatal("accepted unmanaged native ACL")
+		}
+		after, _ := json.Marshal(current)
+		if string(before) != string(after) {
+			t.Fatal("rejected configuration was mutated")
+		}
+	}
+	current := map[string]any{"acl": map[string]any{"rules": []any{}, "rulesFile": ""}}
+	rendered, err := Defaults().Runtime(current, "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acl := rendered["acl"].(map[string]any)
+	if _, ok := acl["inline"]; ok {
+		t.Fatal("retained inline rules")
+	}
+	if _, ok := acl["rulesFile"]; ok {
+		t.Fatal("retained empty native rulesFile")
 	}
 }

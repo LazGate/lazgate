@@ -133,6 +133,11 @@ func Candidate(st Store, c model.Hysteria2NodeConfig, in Input) (model.Hysteria2
 	if err := PrepareFiles(st, in.FileSetID, &in.Settings); err != nil {
 		return c, err
 	}
+	normalizedDomain, domainErr := hy2config.NormalizeDomain(in.EndpointHost)
+	if domainErr != nil {
+		return c, domainErr
+	}
+	in.EndpointHost = normalizedDomain
 	if !hy2config.Domain(in.EndpointHost) || in.EndpointPort < 1 || in.EndpointPort > 65535 {
 		return c, errors.New("Укажите корректный публичный домен и порт 1–65535")
 	}
@@ -162,6 +167,10 @@ func Candidate(st Store, c model.Hysteria2NodeConfig, in Input) (model.Hysteria2
 		in.Settings.ListenPort = in.EndpointPort
 	} else {
 		in.Settings.ListenPort = previous.ListenPort
+	}
+	in.Settings, err = in.Settings.NormalizeNames()
+	if err != nil {
+		return c, err
 	}
 	if err := hy2config.Validate(in.Settings); err != nil {
 		return c, err

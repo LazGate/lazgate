@@ -3,6 +3,7 @@ package ddns
 import (
 	"context"
 	"errors"
+	"laz/internal/common/domainname"
 	"net"
 	"net/netip"
 	"strings"
@@ -57,7 +58,11 @@ func (in *Installation) Validate() error {
 	if in == nil {
 		return nil
 	}
-	in.Subdomain = strings.ToLower(strings.TrimSpace(in.Subdomain))
+	name, err := domainname.Label(in.Subdomain)
+	if err != nil {
+		return errors.New("DDNS: некорректный поддомен")
+	}
+	in.Subdomain = name
 	if in.EntryID.IsZero() || !label.MatchString(in.Subdomain) {
 		return errors.New("DDNS: выберите запись и укажите корректный поддомен")
 	}

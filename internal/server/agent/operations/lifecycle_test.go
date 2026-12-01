@@ -7,9 +7,31 @@ import (
 	"laz/internal/common/queue"
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
+	"laz/internal/server/common/storageerrors"
 	"testing"
 	"time"
 )
+
+type missingLifecycleNode struct{ lifecycleMemory }
+
+func (*missingLifecycleNode) GetNode(util.UUID) (model.Node, error) {
+	return model.Node{}, storageerrors.ErrNotFound
+}
+
+func TestInstallationBeforeNodeRegistration(t *testing.T) {
+	l := Lifecycle{Store: &missingLifecycleNode{}}
+	for _, kind := range []string{"masque.install.addresses", "awg.install.prepare", "hysteria.install.connect", SettingsApply} {
+		m := SettingsUpdate{NodeID: util.New()}.Message(kind)
+		result, err := l.Guard(context.Background(), m)
+		if kind == SettingsApply {
+			if !errors.Is(err, storageerrors.ErrNotFound) {
+				t.Fatal("missing existing node must fail", err)
+			}
+		} else if err != nil || result != nil {
+			t.Fatal(kind, result, err)
+		}
+	}
+}
 
 func TestLifecycleExecutionPolicy(t *testing.T) {
 	for _, kind := range []string{TypeNodeAuthRefresh, RestartVPN, ApplyAgentSettings, SettingsApply, CascadeApply} {

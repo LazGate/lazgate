@@ -11,9 +11,11 @@ var happLocalExceptions = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/1
 
 // happConfig translates the selected client profile without inheriting group rules.
 func happConfig(p model.ClientProfile) (string, error) {
-	if err := p.Config.Validate(); err != nil {
+	normalized, normalizeErr := p.Config.Normalized()
+	if normalizeErr != nil {
 		return "", CompatibilityError("Invalid routing profile")
 	}
+	p.Config = normalized
 	if p.Config.Default == model.RouteBlock {
 		return "", CompatibilityError("Happ cannot express a blocking fallback")
 	}

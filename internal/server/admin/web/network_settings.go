@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"errors"
+	"laz/internal/common/domainname"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/common/cascade"
 	agentnetwork "laz/internal/server/agent/network"
@@ -21,7 +22,7 @@ func (a *App) networkDNS() *ddns.Service {
 
 func (a *App) networkEndpoint(r *http.Request, v *provisioning.NetworkSettings, endpoint string) (string, error) {
 	if v == nil {
-		return endpoint, nil
+		return domainname.Host(endpoint)
 	}
 	if err := v.OutgoingIPv6.Validate(); err != nil {
 		return "", errors.New("Некорректный режим исходящего IPv6")
@@ -32,7 +33,7 @@ func (a *App) networkEndpoint(r *http.Request, v *provisioning.NetworkSettings, 
 	if v.DDNS != nil {
 		return a.networkDNS().InstallationName(r.Context(), v.DDNS)
 	}
-	return endpoint, nil
+	return domainname.Host(endpoint)
 }
 func (a *App) settingsView(w http.ResponseWriter, r *http.Request, view any, id util.UUID, endpoint string, enabled bool) {
 	network, err := agentnetwork.View(r.Context(), a.store.(provisioning.NetworkSettingsStore), a.networkDNS(), id, endpoint, enabled)

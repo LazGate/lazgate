@@ -15,6 +15,7 @@ import (
 	agentcommon "laz/internal/server/agent/common"
 	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/common/model"
+	"laz/internal/server/common/storageerrors"
 )
 
 const ResumeConnect = "resume.connect"
@@ -70,6 +71,10 @@ func (l *Lifecycle) Guard(ctx context.Context, msg queue.Message) (*Result, erro
 		return nil, nil
 	}
 	node, err := l.Store.GetNode(payload.NodeID)
+	// Installation reserves an identity before registering the new node.
+	if errors.Is(err, storageerrors.ErrNotFound) && (strings.HasPrefix(msg.Type, "masque.install.") || strings.HasPrefix(msg.Type, "awg.install.") || strings.HasPrefix(msg.Type, "hysteria.install.")) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

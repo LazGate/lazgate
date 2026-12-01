@@ -24,6 +24,26 @@ beforeEach(() => {
 afterEach(() => { session.stop(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); localStorage.clear() });
 
 describe('admin session lifecycle', () => {
+  it('reopens a permanently closed event stream after a server restart', async () => {
+    await session.start();
+    const source = TestEventSource.instances[0];
+    source.close(); source.onerror?.();
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(TestEventSource.instances).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(TestEventSource.instances).toHaveLength(2);
+    const revision = session.operationsRevision.value;
+    TestEventSource.instances[1].onopen?.();
+    expect(session.operationsRevision.value).toBe(revision + 1);
+  });
+  it('cancels a pending event reconnect when stopped', async () => {
+    await session.start();
+    const source = TestEventSource.instances[0];
+    source.close(); source.onerror?.();
+    session.stop();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(TestEventSource.instances).toHaveLength(1);
+  });
   it('restores unread count through SSE without showing a toast', async () => {
     let count=3;
     vi.mocked(globalThis.fetch).mockImplementation(async url=>new Response(JSON.stringify(String(url).includes('/notifications')?{items:[],unread:count}:{principal:{identity_id:'admin-1',role:'owner',permissions:['admin:read']}})));

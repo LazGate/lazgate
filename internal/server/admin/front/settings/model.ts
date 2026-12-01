@@ -1,3 +1,4 @@
+import { domainName } from '@shared/domainname';
 import { uiText } from '@shared/uiText';
 import ipaddr from 'ipaddr.js';
 
@@ -22,8 +23,7 @@ export const ip = (value: string, kind?: string) => {
   try { const parsed = ipaddr.parse(value); return !value.includes('%') && (!kind || parsed.kind() === kind) && (parsed.kind() !== 'ipv4' || ipaddr.IPv4.isValidFourPartDecimal(value)) } catch { return false }
 };
 export function domain(value: string) {
-  if (!value || value.length > 253 || /^[\d.]+$/.test(value) || /[\s/:@?#%\\]/.test(value)) return false;
-  try { return new URL(`https://${value}`).hostname.replace(/\.$/, '').split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) } catch { return false }
+ try { domainName(value); return true } catch { return false }
 }
 export function network(address: string, prefix: number) {
   try { return `${ipaddr.IPv4.networkAddressFromCIDR(`${address}/${prefix}`).toString()}/${prefix}` } catch { return uiText("Invalid address") }

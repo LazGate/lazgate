@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"laz/internal/common/domainname"
 	"net"
 	"net/netip"
 	"net/url"
@@ -104,6 +105,11 @@ func Render(c Config, integration Integration) ([]byte, error) {
 	if err := Validate(c); err != nil {
 		return nil, err
 	}
+	canonicalDomain, domainErr := domainname.Domain(integration.Domain)
+	if domainErr != nil {
+		return nil, domainErr
+	}
+	integration.Domain = canonicalDomain
 	if err := ValidateEndpoint(integration.Domain); err != nil {
 		return nil, err
 	}

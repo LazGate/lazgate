@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { domainLabel } from "@shared/domainname";
 import { message as contextualMessage } from '@shared/uiText';
 
 import { computed, inject, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
@@ -71,7 +72,7 @@ const rules = computed(()=>({
   name:[{required:true, whitespace:true, message:uiText("Enter a name"), trigger:'blur'},{max:80,message:uiText("No more than 80 characters"),trigger:'blur'}],
   provider:[{required:true,message:uiText("Select a provider"),trigger:'change'}],
   domain:[{required:true,message:uiText("DDNS: select a provider domain"),trigger:'change'}],
-  subdomain:[{required:true,pattern:/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/,message:uiText("DDNS: use 1 to 63 Latin letters, digits or hyphens, with no leading or trailing hyphen"),trigger:'blur'}],
+  subdomain:[{validator:(_rule:unknown,value:string,callback:(e?:Error)=>void)=>{try{domainLabel(value);callback()}catch{callback(new Error(uiText("DDNS: select a connection and enter a valid subdomain")))}},trigger:'blur'}],
   token:[{validator:(_rule:unknown,value:string,callback:(e?:Error)=>void)=>callback((!draft.id&&!value)|| (value && (value.length>4096||/[\s\0]/.test(value))) ? new Error(uiText("DDNS: enter a valid token")):undefined),trigger:'blur'}],
 }));
 let fetching=false;

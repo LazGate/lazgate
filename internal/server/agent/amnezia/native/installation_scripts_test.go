@@ -4,7 +4,18 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"laz/internal/server/agent/provisioning"
 )
+
+func TestAgentInstallationGrantsParentDirectoryTraversal(t *testing.T) {
+	script := RenderAgentInstallScript(provisioning.AgentInstallScriptInput{})
+	for _, command := range []string{"sudo chgrp lazgate-amnezia-agent /etc/amnezia\n", "sudo chmod g+x /etc/amnezia\n"} {
+		if !strings.Contains(script, command) {
+			t.Fatalf("missing parent directory access: %s", command)
+		}
+	}
+}
 
 func TestAWGProductionScripts(t *testing.T) {
 	s := InterfaceOptions{NodeName: "server ' quoted", Subnet: "10.8.1.0/24", ListenPort: 51820}

@@ -108,9 +108,11 @@ func singBoxRoutingRule(r model.RoutingRule) singBoxRule {
 	return out
 }
 func (singBoxAdapter) Build(out *Export, node model.Hysteria2NodeConfig, id util.UUID, password string, p model.ClientProfile) error {
-	if err := p.Config.Validate(); err != nil {
+	normalized, normalizeErr := p.Config.Normalized()
+	if normalizeErr != nil {
 		return CompatibilityError("Invalid routing profile")
 	}
+	p.Config = normalized
 	vpn, err := hysteriaSingBoxOutbound(node, id, password)
 	if err != nil {
 		return err

@@ -12,7 +12,7 @@ func (c *Client) InstallAgent(ctx context.Context, input agentprovisioning.Agent
 }
 
 func RenderAgentInstallScript(input agentprovisioning.AgentInstallScriptInput) string {
-	return "set -eu\nsudo chown -R lazgate-amnezia-agent:lazgate-amnezia-agent /etc/amnezia/amneziawg\n" + agentprovisioning.RenderAgentInstallScript(input, "lazgate-amnezia-agent", "lazgate-amnezia-agent", awgAgentUnit())
+	return "set -eu\nsudo chgrp lazgate-amnezia-agent /etc/amnezia\nsudo chmod g+x /etc/amnezia\nsudo chown -R lazgate-amnezia-agent:lazgate-amnezia-agent /etc/amnezia/amneziawg\n" + agentprovisioning.RenderAgentInstallScript(input, "lazgate-amnezia-agent", "lazgate-amnezia-agent", awgAgentUnit())
 }
 
 func awgAgentUnit() string {

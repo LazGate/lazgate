@@ -75,7 +75,7 @@ func TestDynv6ErrorsAndRedirect(t *testing.T) {
 	}
 }
 func TestValidation(t *testing.T) {
-	for _, name := range []string{"-bad", "bad-", "bad.name", "a/b", "русский", strings.Repeat("a", 64), ""} {
+	for _, name := range []string{"-bad", "bad-", "bad.name", "a/b", "xn--", strings.Repeat("a", 64), ""} {
 		e := Entry{Name: "test", Provider: Dynv6, Domain: "v6.rocks", Subdomain: name, Token: "secret"}
 		if Validate(&e) == nil {
 			t.Fatal(name)
@@ -88,5 +88,15 @@ func TestValidation(t *testing.T) {
 	e.Token = "secret\nheader"
 	if Validate(&e) == nil {
 		t.Fatal("accepted header injection")
+	}
+}
+
+func TestIDNEntryValidation(t *testing.T) {
+	e := Entry{Name: "test", Provider: Cloudflare, Domain: "Пример.РФ.", Subdomain: "узел", Token: "secret"}
+	if err := Validate(&e); err != nil {
+		t.Fatal(err)
+	}
+	if e.Domain != "xn--e1afmkfd.xn--p1ai" || e.Subdomain != "xn--e1adn3a" {
+		t.Fatal(e.Domain, e.Subdomain)
 	}
 }

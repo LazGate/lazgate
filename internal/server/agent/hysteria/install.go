@@ -167,6 +167,11 @@ func normalize(input Hysteria2Request) Hysteria2Request {
 		input.ObfsEnabled = copy.Obfs.Type != "off"
 		input.ObfsType = copy.Obfs.Type
 	}
+	if input.Settings != nil {
+		if normalized, err := input.Settings.NormalizeNames(); err == nil {
+			input.Settings = &normalized
+		}
+	}
 	input.SSHHost = strings.TrimSpace(input.SSHHost)
 	input.BootstrapUser = strings.TrimSpace(input.BootstrapUser)
 	if ip, err := agentprovisioning.NormalizeServerIP(input.SSHHost); err == nil {
@@ -176,6 +181,9 @@ func normalize(input Hysteria2Request) Hysteria2Request {
 		input.Region = region
 	}
 	input.PublicDomain = strings.TrimSpace(input.PublicDomain)
+	if normalized, err := hy2config.NormalizeDomain(input.PublicDomain); err == nil {
+		input.PublicDomain = normalized
+	}
 	input.MasqueradeURL = strings.TrimSpace(input.MasqueradeURL)
 	input.InstallVersion = strings.TrimSpace(input.InstallVersion)
 	input.ACMEEmail = strings.TrimSpace(input.ACMEEmail)
@@ -338,7 +346,9 @@ func validateCommand(command Hysteria2Command) error {
 }
 
 // Validate checks the same candidate used by the installer without starting it.
-func (command Hysteria2Command) Validate() error { return validateCommand(command) }
+func (command Hysteria2Command) Validate() error {
+	return validateCommand(normalizeCommand(command))
+}
 
 func validateRequest(input Hysteria2Request) error {
 	if err := model.ValidateName("node_name", input.NodeName); err != nil {
@@ -387,8 +397,11 @@ func validateInstallInput(input InstallInput) error {
 			return errors.New("invalid ACME email")
 		}
 	}
-	if _, err := url.ParseRequestURI(input.MasqueradeURL); err != nil {
-		return errors.New("invalid masquerade URL")
+	// Structured settings were validated above and are the configuration source.
+	if input.Settings == nil {
+		if _, err := url.ParseRequestURI(input.MasqueradeURL); err != nil {
+			return errors.New("invalid masquerade URL")
+		}
 	}
 	if input.PublicDomain != "" && !validDomain(input.PublicDomain) {
 		return errors.New("invalid public domain")
@@ -408,19 +421,7 @@ func generatedDomainForHost(host string) string {
 }
 
 func validDomain(domain string) bool {
-	if len(domain) > 253 || strings.ContainsAny(domain, "/:@ ") {
-		return false
-	}
-	parts := strings.Split(domain, ".")
-	if len(parts) < 2 {
-		return false
-	}
-	for _, p := range parts {
-		if p == "" || len(p) > 63 {
-			return false
-		}
-	}
-	return true
+	return hy2config.Domain(domain) && strings.Contains(domain, ".")
 }
 
 func (r *runner) start(stepType string) {

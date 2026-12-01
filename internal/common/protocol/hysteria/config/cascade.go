@@ -26,7 +26,10 @@ func ReadCascade(current map[string]any) (*CascadeOverlay, error) {
 		return nil, nil
 	}
 	acl, _ := current["acl"].(map[string]any)
-	rules, _ := acl["rules"].([]any)
+	rules, err := ReadACLRules(acl)
+	if err != nil {
+		return nil, err
+	}
 	overlay := &CascadeOverlay{}
 	for _, raw := range rules {
 		rule, ok := raw.(map[string]any)
@@ -64,14 +67,14 @@ func StripCascade(current map[string]any) error {
 	}
 	current["outbounds"] = kept
 	acl := current["acl"].(map[string]any)
-	inline := []any{}
+	ordinary := []any{}
 	for _, raw := range acl["rules"].([]any) {
-		if v, ok := raw.(map[string]any)["legacy"]; ok {
-			inline = append(inline, v)
+		if _, ok := raw.(map[string]any)["legacy"]; ok {
+			ordinary = append(ordinary, raw)
 		}
 	}
-	delete(acl, "rules")
-	acl["inline"] = inline
+	delete(acl, "inline")
+	acl["rules"] = ordinary
 	return nil
 }
 
@@ -86,34 +89,22 @@ func MergeCascade(current map[string]any, overlay *CascadeOverlay) error {
 			return errors.New("cascade outbound name is reserved")
 		}
 	}
-	current["outbounds"] = append(outbounds, map[string]any{"name": CascadeOutbound, "type": "hysteria2"})
 	acl, _ := current["acl"].(map[string]any)
 	if acl == nil {
 		acl = map[string]any{}
 	}
-	rules := []any{}
-	for _, raw := range asSlice(acl["inline"]) {
-		rules = append(rules, map[string]any{"legacy": raw})
+	rules, err := ReadACLRules(acl)
+	if err != nil {
+		return err
 	}
+	current["outbounds"] = append(outbounds, map[string]any{"name": CascadeOutbound, "type": "hysteria2"})
+	delete(acl, "file")
+	delete(acl, "rulesFile")
 	for _, r := range overlay.Rules {
 		rules = append(rules, r)
 	}
 	delete(acl, "inline")
 	acl["rules"] = rules
 	current["acl"] = acl
-	return nil
-}
-
-func asSlice(v any) []any {
-	if a, ok := v.([]any); ok {
-		return a
-	}
-	if a, ok := v.([]string); ok {
-		out := make([]any, len(a))
-		for i, s := range a {
-			out[i] = s
-		}
-		return out
-	}
 	return nil
 }

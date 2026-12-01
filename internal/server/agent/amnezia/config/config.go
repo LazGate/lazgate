@@ -4,11 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"regexp"
 	"strings"
 	"unicode"
 
-	"golang.org/x/net/idna"
+	"laz/internal/common/domainname"
 
 	awgconfig "laz/internal/common/protocol/amnezia/config"
 	"laz/internal/server/common/model"
@@ -154,19 +153,7 @@ func ValidateEndpointHost(value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.String(), nil
-	}
-	name, err := idna.Lookup.ToASCII(strings.TrimSuffix(host, "."))
-	if err != nil || len(name) > 253 || regexp.MustCompile(`^[0-9.]+$`).MatchString(name) {
-		return "", fmt.Errorf("invalid endpoint domain")
-	}
-	for _, label := range strings.Split(name, ".") {
-		if !regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`).MatchString(label) {
-			return "", fmt.Errorf("invalid endpoint domain")
-		}
-	}
-	return name, nil
+	return domainname.Host(host)
 }
 
 func ValidatePort(label string, port int) error {

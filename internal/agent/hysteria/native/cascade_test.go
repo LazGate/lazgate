@@ -36,7 +36,10 @@ func TestRenderPreservesCascadeAndLatestOrdinarySettings(t *testing.T) {
 		if err = hyconfig.StripCascade(values); err != nil {
 			t.Fatal(err)
 		}
-		entries := values["acl"].(map[string]any)["inline"].([]any)
+		entries, err := hyconfig.OrdinaryACL(values["acl"].(map[string]any))
+		if err != nil {
+			t.Fatal(err)
+		}
 		found := false
 		for _, entry := range entries {
 			if entry == "reject(192.0.2.0/24)" {

@@ -2,6 +2,7 @@ package hysteriasettings
 
 import (
 	"gopkg.in/yaml.v3"
+	hyconfig "laz/internal/common/protocol/hysteria/config"
 	"laz/internal/server/agent/common/cascade"
 	"testing"
 )
@@ -27,5 +28,51 @@ func TestCascadeConfigurationPreservesProtectionAndAddsOrderedRules(t *testing.T
 	}
 	if _, exists := acl["inline"]; exists {
 		t.Fatal("conflicting ACL representations")
+	}
+}
+
+func TestCascadeRulesOnlyAcrossEnableDisableAndUpdate(t *testing.T) {
+	cfg := hyconfig.Defaults()
+	cfg.ProtectInternal = false
+	cfg.ACLRules = []string{"reject(192.0.2.0/24)"}
+	current, err := cfg.Runtime(nil, "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := cascade.Policy{Default: cascade.Tunnel}
+	for i := 0; i < 3; i++ {
+		raw, err := yaml.Marshal(current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err = CascadeConfiguration(raw, policy, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = yaml.Unmarshal(raw, &current); err != nil {
+			t.Fatal(err)
+		}
+		acl := current["acl"].(map[string]any)
+		if _, ok := acl["inline"]; ok {
+			t.Fatal("inline emitted")
+		}
+		if len(acl["rules"].([]any)) != 2 {
+			t.Fatal("rules duplicated or lost")
+		}
+		if err = hyconfig.StripCascade(current); err != nil {
+			t.Fatal(err)
+		}
+		acl = current["acl"].(map[string]any)
+		if _, ok := acl["inline"]; ok {
+			t.Fatal("disable emitted inline")
+		}
+		ordinary, err := hyconfig.OrdinaryACL(acl)
+		if err != nil || len(ordinary) != 1 || ordinary[0] != cfg.ACLRules[0] {
+			t.Fatalf("ordinary rules lost: %v %v", ordinary, err)
+		}
+		current, err = cfg.Runtime(current, "example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }

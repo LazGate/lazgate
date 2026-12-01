@@ -2,8 +2,8 @@ package model
 
 import (
 	"fmt"
+	"laz/internal/common/domainname"
 	"net/netip"
-	"strings"
 )
 
 type RouteAction string
@@ -36,9 +36,19 @@ type RoutingConfig struct {
 	Default RouteAction   `json:"default"`
 }
 
+func validAction(a RouteAction) bool    { return a == RouteVPN || a == RouteDirect || a == RouteBlock }
+func (p RoutingConfig) Validate() error { _, err := p.Normalized(); return err }
 
-func validAction(a RouteAction) bool { return a == RouteVPN || a == RouteDirect || a == RouteBlock }
-func (p RoutingConfig) Validate() error {
+// Normalized returns an independent copy; rule order and actions are unchanged.
+func (p RoutingConfig) Normalized() (RoutingConfig, error) {
+	p.Rules = append([]RoutingRule(nil), p.Rules...)
+	if err := p.normalize(); err != nil {
+		return RoutingConfig{}, err
+	}
+	return p, nil
+}
+
+func (p *RoutingConfig) normalize() error {
 	if p.Version != 1 {
 		return fmt.Errorf("unsupported routing schema version")
 	}
@@ -51,9 +61,17 @@ func (p RoutingConfig) Validate() error {
 		}
 		switch r.Match {
 		case MatchDomain, MatchSuffix:
-			if r.Value == "" || strings.ContainsAny(r.Value, " :/\\\t\r\n") || strings.HasPrefix(r.Value, ".") || strings.HasSuffix(r.Value, ".") {
-				return fmt.Errorf("rule %d: invalid domain", i)
+			var value string
+			var err error
+			if r.Match == MatchSuffix {
+				value, err = domainname.Suffix(r.Value)
+			} else {
+				value, err = domainname.Domain(r.Value)
 			}
+			if err != nil {
+				return fmt.Errorf("rule %d: invalid domain: %w", i, err)
+			}
+			p.Rules[i].Value = value
 		case MatchIP:
 			if _, err := netip.ParseAddr(r.Value); err != nil {
 				return fmt.Errorf("rule %d: invalid IP", i)

@@ -2,8 +2,10 @@ package native
 
 import (
 	"context"
+	"errors"
 
 	"golang.org/x/crypto/ssh"
+	yaml "gopkg.in/yaml.v3"
 
 	agentprovisioning "laz/internal/server/agent/provisioning"
 )
@@ -21,11 +23,26 @@ func (c *Client) StartService(ctx context.Context, conn *ssh.Client, serviceName
 func (c *Client) CheckService(ctx context.Context, conn *ssh.Client, serviceName string, statsEnabled bool, statsListen string) error {
 
 	script := "sudo systemctl is-active --quiet " + agentprovisioning.ShellQuote(serviceName) + " && test -s /etc/hysteria/config.yaml && hysteria version >/dev/null 2>&1"
-	if statsEnabled {
-		script += " && sudo grep -q " + agentprovisioning.ShellQuote("listen: "+statsListen) + " /etc/hysteria/config.yaml"
-	}
 	_, err := c.runSSH(ctx, conn, script)
-	return err
+	if err != nil || !statsEnabled {
+		return err
+	}
+	raw, err := c.runSSH(ctx, conn, "sudo cat "+agentprovisioning.ShellQuote(ConfigPath))
+	if err != nil {
+		return c.SafeError(err)
+	}
+	var config struct {
+		TrafficStats struct {
+			Listen string `yaml:"listen"`
+		} `yaml:"trafficStats"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &config); err != nil {
+		return errors.New("cannot parse Hysteria configuration for traffic statistics verification")
+	}
+	if config.TrafficStats.Listen != statsListen {
+		return errors.New("Hysteria traffic statistics listener does not match the installation settings")
+	}
+	return nil
 }
 
 func (c *Client) Logs(ctx context.Context, conn *ssh.Client, serviceName string) (string, error) {

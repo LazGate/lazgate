@@ -2,9 +2,27 @@ import { describe, expect, it } from 'vitest';
 import { reactive } from 'vue';
 import { amneziaDraft, amneziaPayload, hysteriaDraft, hysteriaPayload, network } from './model';
 import { amneziaErrors, cpsError } from './amnezia';
-import { hysteriaSections, hysteriaSpeedFields, outboundFields } from './hysteria';
+import { hysteriaErrors, hysteriaSections, hysteriaSpeedFields, outboundFields } from './hysteria';
+import { sectionValidation } from './validation';
 
 describe('protocol settings editor', () => {
+  it('allows keeping the saved obfuscation password but validates new passwords', () => {
+    const draft = { endpoint_host: 'vpn.example.com', obfs_password_set: true, settings: {
+      obfs: { type: 'salamander', password: '' }, quic: {}, resolver: { type: 'system' },
+      sniff: {}, bandwidth: {}, masquerade: { type: 'off', headers: '{}' }, outbounds: [],
+    } };
+    const validate = () => sectionValidation(hysteriaSections.filter(s => s.id === 'obfs'), draft, hysteriaErrors(draft)).get('obfs');
+    expect(validate()).toBeUndefined();
+    draft.settings.obfs.password = 'abc';
+    expect(validate()).toBeTruthy();
+    draft.settings.obfs.password = 'new-secret';
+    expect(validate()).toBeUndefined();
+    draft.settings.obfs.password = '';
+    draft.obfs_password_set = false;
+    expect(validate()).toBeTruthy();
+    draft.settings.obfs.type = 'off';
+    expect(validate()).toBeUndefined();
+  });
   it('uses null for an absent file-set hash and preserves a supplied hash', () => {
     const draft = hysteriaDraft({ settings: { masquerade: {} } });
     expect(hysteriaPayload(draft).file_set_id).toBeNull();

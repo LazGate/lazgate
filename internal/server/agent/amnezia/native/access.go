@@ -19,6 +19,7 @@ func InstallationChecks(in InterfaceOptions) []InstallationCheck {
 		{"systemd", "test -d /run/systemd/system"},
 		{"platform", awgSelectPlatformScript() + `test "$(uname -m)" = x86_64 || { echo UNSUPPORTED_OS >&2; exit 1; }`},
 		{"kernel", `dpkg --compare-versions "$(uname -r | cut -d- -f1)" ge 6.7 || { echo UNSUPPORTED_KERNEL >&2; exit 1; }`},
+		{"package_index", "sudo -n apt-get -o APT::Update::Error-Mode=any update"},
 		{"headers", `test -d /lib/modules/"$(uname -r)"/build || apt-cache show "linux-headers-$(uname -r)" >/dev/null || { echo MISSING_KERNEL_HEADERS >&2; exit 1; }`},
 		{"dkms", "apt-cache show dkms >/dev/null"},
 		{"tools", "command -v curl\ncommand -v sha256sum\ncommand -v systemd-run"},

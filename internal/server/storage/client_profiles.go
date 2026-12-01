@@ -22,6 +22,11 @@ func scanClientProfile(row scanner, withConfig bool) (model.ClientProfile, error
 		if err := json.Unmarshal([]byte(config), &p.Config); err != nil {
 			return p, err
 		}
+		normalized, err := p.Config.Normalized()
+		if err != nil {
+			return p, err
+		}
+		p.Config = normalized
 	}
 	return p, nil
 }

@@ -141,3 +141,17 @@ func TestUnknownHostRejected(t *testing.T) {
 		t.Fatal("cannot safely share links without host identity")
 	}
 }
+
+func TestNormalizeIDNDomains(t *testing.T) {
+	p := Policy{Default: Direct, Rules: []Rule{{Kind: Domain, Action: Tunnel, Values: []string{"*.РФ.", "xn--p1ai", "пример.рф"}}}}
+	got, err := Normalize(p, model.NodeTypeNativeHy2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Rules[0].Values) != 2 || got.Rules[0].Values[0] != "xn--p1ai" || got.Rules[0].Values[1] != "xn--e1afmkfd.xn--p1ai" {
+		t.Fatal(got)
+	}
+	if p.Rules[0].Values[0] != "*.РФ." {
+		t.Fatal("mutated caller")
+	}
+}

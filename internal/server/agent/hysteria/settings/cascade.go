@@ -36,19 +36,12 @@ func CascadeConfiguration(raw []byte, policy cascade.Policy, countries map[strin
 	if !ok {
 		acl = map[string]any{}
 	}
-	if acl["file"] != nil || acl["rulesFile"] != nil {
-		return nil, errors.New("external ACL files must be imported before enabling cascade")
+	rules, err := hyconfig.ReadACLRules(acl)
+	if err != nil {
+		return nil, err
 	}
-	rules, _ := acl["rules"].([]any)
-	if inline, ok := acl["inline"].([]any); ok {
-		for _, rule := range inline {
-			value, ok := rule.(string)
-			if !ok {
-				return nil, errors.New("invalid Hysteria ACL entry")
-			}
-			rules = append(rules, map[string]any{"legacy": value})
-		}
-	}
+	delete(acl, "file")
+	delete(acl, "rulesFile")
 	delete(acl, "inline")
 	outbounds, _ := config["outbounds"].([]any)
 	for _, out := range outbounds {

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 
 	hy2config "laz/internal/common/protocol/hysteria/config"
 )
@@ -74,22 +73,9 @@ func settingsFromRuntime(runtime map[string]any) (hy2config.Config, error) {
 		}
 	}
 	if m := object("acl"); m != nil {
-		if _, ok := m["file"]; ok {
-			return c, fmt.Errorf("external ACL files must be imported before editing")
-		}
-		if rules, ok := m["inline"].([]any); ok {
-			c.ACLRules = nil
-			for _, v := range rules {
-				rule, ok := v.(string)
-				if !ok {
-					return c, fmt.Errorf("invalid ACL rule")
-				}
-				if strings.HasPrefix(rule, "reject(geoip:") && strings.HasSuffix(rule, ")") {
-					c.BlockedCountries = append(c.BlockedCountries, strings.TrimSuffix(strings.TrimPrefix(rule, "reject(geoip:"), ")"))
-				} else {
-					c.ACLRules = append(c.ACLRules, rule)
-				}
-			}
+		c.ACLRules, err = hy2config.OrdinaryACL(m)
+		if err != nil {
+			return c, err
 		}
 	}
 	if list, ok := runtime["outbounds"].([]any); ok {

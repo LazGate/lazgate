@@ -2,8 +2,8 @@ package subscriptions
 
 import (
 	"encoding/base64"
+	"laz/internal/common/domainname"
 	"net/url"
-	"strings"
 
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
@@ -20,8 +20,8 @@ type hysteriaAdapter interface {
 type uriAdapter struct{ client string }
 
 func hysteriaSingBoxOutbound(c model.Hysteria2NodeConfig, id util.UUID, password string) (singBoxOutbound, error) {
-	host := strings.Trim(c.EndpointHost, "[]")
-	if host == "" || c.EndpointPort < 1 || c.EndpointPort > 65535 {
+	host, hostErr := domainname.Host(c.EndpointHost)
+	if hostErr != nil || c.EndpointPort < 1 || c.EndpointPort > 65535 {
 		return singBoxOutbound{}, CompatibilityError("Invalid Hysteria endpoint")
 	}
 	vpn := singBoxOutbound{Type: "hysteria2", Tag: "vpn", Server: host, ServerPort: c.EndpointPort, Password: id.String() + ":" + password, TLS: &singBoxTLS{true, host}}
@@ -39,8 +39,9 @@ func (a uriAdapter) Build(out *Export, config model.Hysteria2NodeConfig, id util
 		}
 		out.ProfileMeta = meta
 	}
-	out.Body = URI(config, id, password, out.Name)
-	return nil
+	var err error
+	out.Body, err = URI(config, id, password, out.Name)
+	return err
 }
 func (a uriAdapter) ImportURL(subscription string) string {
 	switch a.client {

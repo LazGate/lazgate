@@ -1,10 +1,10 @@
 package subscriptions
 
 import (
+	"laz/internal/common/domainname"
 	"net"
 	"net/netip"
 	"strconv"
-	"strings"
 
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
@@ -18,8 +18,8 @@ func (mihomoAdapter) Compatible(enabled bool, obfs string) error {
 	return (singBoxAdapter{}).Compatible(enabled, obfs)
 }
 func (a mihomoAdapter) Build(out *Export, c model.Hysteria2NodeConfig, id util.UUID, password string, p model.ClientProfile) error {
-	host := strings.Trim(c.EndpointHost, "[]")
-	if host == "" || c.EndpointPort < 1 || c.EndpointPort > 65535 {
+	host, hostErr := domainname.Host(c.EndpointHost)
+	if hostErr != nil || c.EndpointPort < 1 || c.EndpointPort > 65535 {
 		return CompatibilityError("Invalid Hysteria endpoint")
 	}
 	proxy := map[string]any{"name": "vpn", "type": "hysteria2", "server": host, "port": c.EndpointPort, "password": id.String() + ":" + password, "sni": host, "skip-cert-verify": false}
@@ -65,9 +65,11 @@ func (a mihomoAdapter) BuildAmnezia(out *Export, c model.AmneziaWGNodeConfig, m 
 var mihomoExtraNames = map[string]string{"ContentPaddingAddition": "content-padding-addition", "RekeyAfterTime": "rekey-after-time", "RekeyTimeout": "rekey-timeout", "RejectAfterTime": "reject-after-time", "KeepaliveTimeout": "keepalive-timeout", "MaxHandshakeAttempts": "max-handshake-attempts"}
 
 func renderMihomo(out *Export, proxy map[string]any, p model.ClientProfile, ipv6 bool, dns []string) error {
-	if err := p.Config.Validate(); err != nil {
+	normalized, normalizeErr := p.Config.Normalized()
+	if normalizeErr != nil {
 		return CompatibilityError("Invalid routing profile")
 	}
+	p.Config = normalized
 	rules := make([]string, 0, len(p.Config.Rules)+1)
 	for _, r := range p.Config.Rules {
 		kind, value := "", r.Value

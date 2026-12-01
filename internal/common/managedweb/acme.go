@@ -2,6 +2,7 @@ package managedweb
 
 import (
 	"errors"
+	"laz/internal/common/domainname"
 	"laz/internal/common/util"
 	"net/netip"
 	"strings"
@@ -9,6 +10,11 @@ import (
 
 // ACMERoute serves only HTTP-01, leaving TLS and VPN ports to the VPN service.
 func ACMERoute(domain, address string) (string, error) {
+	name, nameErr := domainname.Domain(domain)
+	if nameErr != nil {
+		return "", errors.New("invalid ACME domain")
+	}
+	domain = name
 	a, err := netip.ParseAddrPort(address)
 	if !util.PublicDomain(domain) || err != nil || !a.Addr().IsLoopback() || a.Port() == 0 {
 		return "", errors.New("invalid ACME domain or local listener")

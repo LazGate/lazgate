@@ -42,6 +42,7 @@ func TestValidation(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := Defaults()
+			c.ProtectInternal = true
 			test.change(&c)
 			if Validate(c) == nil {
 				t.Fatal("accepted invalid configuration")
@@ -99,6 +100,10 @@ func TestNativeRendering(t *testing.T) {
 				t.Fatal("wrong client CA")
 			}
 			for _, p := range []targetPolicy{decoded.TCP.targetPolicy, decoded.UDP.targetPolicy, decoded.IP.targetPolicy} {
+				denied := "," + strings.Join(p.Deny, ",") + ","
+				if strings.Contains(denied, ",::ffff:0:0/96,") || !strings.Contains(denied, ",127.0.0.0/8,") || !strings.Contains(denied, ",10.0.0.0/8,") {
+					t.Fatal("internal policy must block private targets without blocking all mapped IPv4")
+				}
 				if strings.Contains(strings.Join(p.Deny, ","), "::/0") == ipv6 {
 					t.Fatal("incorrect egress policy")
 				}

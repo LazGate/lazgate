@@ -3,6 +3,7 @@ package ddns
 import (
 	"context"
 	"errors"
+	"laz/internal/common/domainname"
 	"regexp"
 	"slices"
 	"strings"
@@ -82,8 +83,15 @@ var label = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 func Validate(e *Entry) error {
 	e.Name = strings.TrimSpace(e.Name)
-	e.Domain = strings.ToLower(strings.TrimSpace(e.Domain))
-	e.Subdomain = strings.ToLower(strings.TrimSpace(e.Subdomain))
+	var err error
+	e.Domain, err = domainname.Domain(e.Domain)
+	if err != nil {
+		return errors.New("DDNS: некорректный домен")
+	}
+	e.Subdomain, err = domainname.Label(e.Subdomain)
+	if err != nil {
+		return errors.New("DDNS: некорректный поддомен")
+	}
 	if e.Name == "" || utf8.RuneCountInString(e.Name) > 80 || strings.ContainsAny(e.Name, "\r\n\x00") {
 		return errors.New("DDNS: название должно содержать от 1 до 80 символов")
 	}

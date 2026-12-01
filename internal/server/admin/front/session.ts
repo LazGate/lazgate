@@ -43,6 +43,7 @@ export function createAdminSession(prefix: string) {
   const seenOperations = new Set<string>();
   const csrf = () => localStorage.getItem(`laz_admin_csrf:${prefix}`) || '';
   let source: EventSource | undefined, timer: ReturnType<typeof setTimeout> | undefined;
+  let eventsRetry: ReturnType<typeof setTimeout> | undefined;
   let stopped = false, refreshing: Promise<void> | undefined, toastTimer: ReturnType<typeof setTimeout> | undefined;
   let statusRequest: Promise<void> | undefined;
   const statusController = new AbortController();
@@ -139,6 +140,8 @@ export function createAdminSession(prefix: string) {
     } catch { /* Ignore malformed events; EventSource handles reconnects. */ }
   }
   function connectEvents() {
+    clearTimeout(eventsRetry);
+    if (stopped || document.visibilityState === 'hidden') return;
     source?.close();
     source = new EventSource(`${prefix}/api/v1/events`);
     const current = source;
@@ -151,10 +154,16 @@ export function createAdminSession(prefix: string) {
       connection.value = 'offline';
       if (source?.readyState === EventSource.CLOSED) {
         void http.json('/auth/me').catch(() => {});
+        // HTTP errors during a restart can permanently close EventSource.
+        clearTimeout(eventsRetry);
+        eventsRetry = setTimeout(() => {
+          if (source === current) connectEvents();
+        }, 3000);
       }
     };
   }
   async function visible() {
+    clearTimeout(eventsRetry);
     clearTimeout(timer); source?.close(); source = undefined;
     if (document.visibilityState === 'hidden' || stopped || !ready.value) return;
     const due = Date.parse(localStorage.getItem(`laz_admin_refresh_after:${prefix}`) || '');
@@ -193,7 +202,7 @@ export function createAdminSession(prefix: string) {
     window.addEventListener('pageshow', visible);
     await visible();
   }
-  function suspend() { clearTimeout(timer); source?.close(); source = undefined }
+  function suspend() { clearTimeout(timer); clearTimeout(eventsRetry); source?.close(); source = undefined }
   function stop() {
     stopped = true; suspend(); clearTimeout(toastTimer); statusController.abort();
     operationChannel?.close(); operationChannel = undefined;
