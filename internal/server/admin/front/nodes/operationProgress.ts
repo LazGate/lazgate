@@ -59,7 +59,8 @@ const labels: Record<string, string> = {
 plans['hysteria2.addresses.update']=plans['hysteria2.update']!.filter(step=>step!=='settings.check');
 plans['amneziawg.addresses.update']=plans['amneziawg.update']!.filter(step=>step!=='settings.check');
 const cascadeLabels:Record<string,string>={prepare:"Preparing cascade",credentials:"Creating credentials",wait_credentials:"Waiting for the exit server to confirm credentials",tunnel:"Updating the outgoing tunnel",tunnel_verify:"Checking the outgoing tunnel",routing_verify:"Checking routing",apply:"Applying routes",verify:"Checking cascade connectivity",publish:"Saving cascade",cleanup:"Finalizing the cascade update",rollback:"Restoring cascade"};
-export const stepName = (type: string) => uiText(type.startsWith('cascade.') ? cascadeLabels[type.split('.').at(-1)!]||type : type === 'agent.settings.apply'
+const stageLabels: Record<string,string> = {system:'System upgrade',dependencies:'VPN packages and dependencies',prepare:'Preparing VPN sources',build:'Building VPN',install:'Installing VPN'};
+export const stepName = (type: string) => uiText(type.startsWith('provision.') ? stageLabels[type.slice(10)] || type : type.startsWith('cascade.') ? cascadeLabels[type.split('.').at(-1)!]||type : type === 'agent.settings.apply'
   ? "Applying VPN statistics and health check settings"
   : labels[type.split('.').at(-1) || ''] || type);
 export function stepDescription(type: string): string {
@@ -118,8 +119,25 @@ export function progressSteps(op: Operation): ProgressStep[] {
   const order = [...(op.planned_steps || plans[op.kind] || [])];
   // Unknown/conditional steps remain visible, including rollback and future protocols.
   for (const type of [...latest.keys(), op.current_step].filter(Boolean)) if (!order.includes(type)) order.push(type);
+  const durable = op.kind.endsWith('.install') || (op.actions || []).some(a => a.step.startsWith('provision.'));
+  if (durable) {
+    const index = Math.max(0, order.findIndex(type => type.endsWith('.bootstrap')) + 1);
+    order.splice(index, 0, ...['system','dependencies','prepare','build','install'].map(id => `provision.${id}`));
+  }
   const active = inProgress(op.state), current = order.indexOf(op.current_step);
   return order.map((type, i) => {
+    if (type.startsWith('provision.')) {
+      const actions=stageActions(op,type);
+      const last=actions.filter(a=>a.kind==='stage').at(-1)||actions.at(-1);
+      if (!last) {
+        const na=['provision.prepare','provision.build'].includes(type) && ['hysteria2.install','masque.install'].includes(op.kind);
+        return {type,state:na?'not_applicable':'planned',completed_at_ms:0,status:na?'skipped':'pending'};
+      }
+      const state=last.state;
+      const running=['running','waiting','waiting_reboot','verifying','recovering'].includes(state);
+      const status:ProgressStatus=state==='done'?'success':state==='not_applicable'?'skipped':running&&active?'active':['failed','stopped','intervention','plan_mismatch'].includes(state)||running&&!active?'error':'pending';
+      return {type,state,completed_at_ms:last.finished_at_ms||0,status,reason:last.output};
+    }
     const row = latest.get(type);
     if (active && type === op.current_step) return { type, state: op.state, completed_at_ms: 0, status: 'active' };
     if (row) return { ...row, status: ['applied', 'done', 'ok'].includes(row.state) ? (["Under maintenance: changes are saved and will be applied when the server resumes","The connection check is deferred until the exit server resumes"].includes(serverMessage(row.reason || '')) ? 'deferred' : 'success') : ['failed', 'expired'].includes(row.state) ? 'error' : 'pending' };
@@ -139,4 +157,8 @@ export function elapsedTime(start: number, end: number): string {
   const seconds = Math.max(0, Math.floor((end - start) / 1000));
   const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds % 3600 / 60);
   return `${hours ? `${hours} ${uiText("h")} ` : ''}${minutes ? `${minutes} ${uiText("min")} ` : ''}${seconds % 60} ${uiText("sec")}`;
+}
+
+export function stageActions(op:Operation,type:string):OperationAction[] {
+ return (op.actions||[]).filter(a=>a.step===type || (type==='provision.dependencies'&&a.step==='provision.compiler')).sort((a,b)=>a.started_at_ms-b.started_at_ms || (a.finished_at_ms||0)-(b.finished_at_ms||0));
 }

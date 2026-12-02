@@ -162,6 +162,7 @@ func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
 		Snapshot    *provisioning.ServerSnapshot `json:"snapshot"`
 	}
 	_ = json.Unmarshal(msg.Payload, &observation)
+	workCtx = provisioning.WithStages(workCtx, observation.OperationID, observation.RetryID)
 	workCtx = ddns.WithOperation(workCtx, observation.OperationID)
 	workCtx = provisioning.WithCertificateRetry(workCtx, observation.RetryID)
 	if observation.Snapshot != nil {
@@ -208,6 +209,10 @@ func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
 				result, err = h.HandleCancellation(workCtx, msg)
 			}
 		}
+	}
+	if reason := provisioning.StagePending(workCtx); reason != "" && intercepted == nil && result.OperationState != "cancelled" {
+		result = Result{Status: transportstore.StatusPending, RetryAt: time.Now().Add(10 * time.Second), PublicReason: reason}
+		err = nil
 	}
 	cancel()
 	if err != nil {

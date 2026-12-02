@@ -54,3 +54,14 @@ it('does not display deferred maintenance checks as remotely confirmed', () => {
  expect(rows[0]?.status).toBe('deferred');
  expect(rows[0]?.reason).toContain('сохранены');
 });
+
+it('shows five durable stages and explicitly marks prebuilt compilation inapplicable',()=>{
+ const rows=progressSteps(operation({kind:'hysteria2.install'})).filter(r=>r.type.startsWith('provision.'));
+ expect(rows).toHaveLength(5);
+ expect(rows.filter(r=>r.state==='not_applicable').map(r=>r.type)).toEqual(['provision.prepare','provision.build']);
+});
+it('uses remote observations after reload and does not display a stopped unit as running',()=>{
+ const op=operation({actions:[{id:'a',kind:'internal',step:'provision.build',executor:'VPS systemd',state:'stopped',started_at_ms:2000,output:'ExecMainStatus=9'}]});
+ const row=progressSteps(JSON.parse(JSON.stringify(op))).find(r=>r.type==='provision.build');
+ expect(row?.status).toBe('error');expect(row?.reason).toContain('ExecMainStatus=9');
+});

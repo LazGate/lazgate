@@ -330,7 +330,16 @@ func (i *Installer) execute(ctx context.Context, step string, s *installState) e
 		}
 		return ddns.New(i.store).Publish(ctx, s.NodeID, s.Input.DDNS)
 	case "masque.install.binary":
-		return i.withSSH(ctx, *s, func(run runner) error { _, err := run(ctx, native.InstallBinary); return err })
+		return i.withSSH(ctx, *s, func(run runner) error {
+			if provisioning.HasStages(ctx) {
+				if err := provisioning.SkipBuildStages(ctx); err != nil {
+					return err
+				}
+				return provisioning.RunStage(ctx, provisioning.RunCommand(run), native.BinaryStage())
+			}
+			_, err := run(ctx, native.InstallBinary)
+			return err
+		})
 	case "masque.install.dns_wait":
 		if s.Input.DDNS == nil {
 			return nil
@@ -481,6 +490,15 @@ func (i *Installer) HandleCancellation(ctx context.Context, m queue.Message) (op
 	var state installState
 	if err := json.Unmarshal(m.Payload, &state); err != nil {
 		return operations.Result{}, err
+	}
+	var running bool
+	err := i.withSSH(provisioning.CancellationContext(ctx), state, func(run runner) error {
+		var err error
+		running, err = provisioning.CancelStages(ctx, provisioning.RunCommand(run))
+		return err
+	})
+	if err != nil || running {
+		return operations.Result{Status: queue.StatusPending, RetryAt: time.Now().Add(10 * time.Second), PublicReason: "Waiting for remote stage to reach a safe cancellation point"}, err
 	}
 	if err := ddns.New(i.store).Cancel(ctx, state.NodeID, state.Input.DDNS); err != nil {
 		return operations.Result{}, err

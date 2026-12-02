@@ -14,18 +14,7 @@ set -eu
 umask 077
 cd /var/lib/lazgate-amnezia-agent/provision
 dpkg --compare-versions "$(uname -r | cut -d- -f1)" ge 6.7 || { echo UNSUPPORTED_KERNEL >&2; exit 1; }
-# Preserve uplink router advertisements before enabling forwarding.
-if [ -d /proc/sys/net/ipv6/conf ]; then
- : > /etc/sysctl.d/98-lazgate-awg-ipv6-ra.conf
- for f in /proc/sys/net/ipv6/conf/*/accept_ra; do
-  iface=${f%/accept_ra}; iface=${iface##*/}
-  case "$iface" in all|default|lo|awg*) continue;; esac
-  if [ "$(cat "$f")" = 2 ] || { [ "$(cat "$f")" = 1 ] && [ "$(cat "${f%/accept_ra}/forwarding")" = 0 ]; }; then
-   printf 'net.ipv6.conf.%s.accept_ra = 2\n' "$iface" >> /etc/sysctl.d/98-lazgate-awg-ipv6-ra.conf
-   printf 2 > "$f"
-  fi
- done
-fi
+` + preserveRouterAdvertisements + `
 modprobe ip_set_hash_net
 modprobe xt_set
 ` + awgSelectPlatformScript() + `
@@ -142,3 +131,17 @@ if test -f /root/awg/setup_state && ! test -f /var/lib/lazgate-amnezia-agent/pro
 fi
 test -s "$conf"
 AWG_COMMAND`
+
+const preserveRouterAdvertisements = `# Preserve uplink router advertisements before enabling forwarding.
+if [ -d /proc/sys/net/ipv6/conf ]; then
+ : > /etc/sysctl.d/98-lazgate-awg-ipv6-ra.conf
+ for f in /proc/sys/net/ipv6/conf/*/accept_ra; do
+  iface=${f%/accept_ra}; iface=${iface##*/}
+  case "$iface" in all|default|lo|awg*) continue;; esac
+  if [ "$(cat "$f")" = 2 ] || { [ "$(cat "$f")" = 1 ] && [ "$(cat "${f%/accept_ra}/forwarding")" = 0 ]; }; then
+   printf 'net.ipv6.conf.%s.accept_ra = 2\n' "$iface" >> /etc/sysctl.d/98-lazgate-awg-ipv6-ra.conf
+   printf 2 > "$f"
+  fi
+ done
+fi
+`

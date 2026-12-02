@@ -425,7 +425,7 @@ and m.status in ('pending','in_flight','expired')
 on conflict(message_id) do nothing`), append([]any{now, queue.ServerActorID}, expiredArgs...)...); err != nil {
 		return err
 	}
-	rows, err := s.queryTx(ctx, tx, `select id from server_operations where lock_key is not null and kind not like '%.update' and current_message_id in (select message_id from server_operation_results where state='expired')`)
+	rows, err := s.queryTx(ctx, tx, `select id from server_operations where lock_key is not null and kind not like '%.update' and state in ('running','waiting') and current_message_id in (select message_id from server_operation_results where state='expired')`)
 	if err != nil {
 		return err
 	}
@@ -443,8 +443,8 @@ on conflict(message_id) do nothing`), append([]any{now, queue.ServerActorID}, ex
 	if err != nil {
 		return err
 	}
-	if _, err := s.execTx(ctx, tx, s.bind(`update server_operations set state='failed',finished_at_ms=?,lock_key=null
-where lock_key is not null and kind not like '%.update' and current_message_id in
+	if _, err := s.execTx(ctx, tx, s.bind(`update server_operations set state='failed',finished_at_ms=?,lock_key=case when kind like '%.install' then lock_key else null end
+where lock_key is not null and kind not like '%.update' and state in ('running','waiting') and current_message_id in
 (select message_id from server_operation_results where state='expired')`), now); err != nil {
 		return err
 	}

@@ -116,7 +116,7 @@ func (h AWGInstallHandler) Handle(ctx context.Context, msg queue.Message) (agent
 }
 
 func (h AWGInstallHandler) HandleCancellation(ctx context.Context, msg queue.Message) (agentoperations.Result, error) {
-	if msg.Type == "awg.install.launch" || msg.Type == "awg.install.poll" {
+	if msg.Type != "awg.install.bootstrap" {
 		var p AWGInstallPayload
 		if err := json.Unmarshal(msg.Payload, &p); err != nil {
 			return agentoperations.Result{}, err

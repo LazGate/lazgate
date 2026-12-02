@@ -17,6 +17,7 @@ import (
 const InstallSystem = "install.system_packages"
 
 type InstallSystemState struct {
+	StageVersion int                       `json:"stage_version,omitempty"`
 	Plan         *provisioning.PackagePlan `json:"plan,omitempty"`
 	Retry        bool                      `json:"retry,omitempty"`
 	OperationID  util.UUID                 `json:"operation_id"`
@@ -32,7 +33,7 @@ type InstallSystemState struct {
 // The wrapper and its credentials are persisted in the existing encrypted outbox
 // before any upgrade is launched. Legacy queued messages do not get an upgrade.
 func PrepareInstallSystem(id util.UUID, ssh provisioning.SSHConfig, upgrade bool, deps []provisioning.Dependency, next queue.Message, plans ...*provisioning.PackagePlan) queue.Message {
-	state := InstallSystemState{OperationID: id, Host: ssh.Host, Port: ssh.Port, User: ssh.User, PrivateKey: ssh.PrivateKey, Upgrade: upgrade, Dependencies: deps, Next: next}
+	state := InstallSystemState{StageVersion: 1, OperationID: id, Host: ssh.Host, Port: ssh.Port, User: ssh.User, PrivateKey: ssh.PrivateKey, Upgrade: upgrade, Dependencies: deps, Next: next}
 	if len(plans) > 0 {
 		state.Plan = plans[0]
 	}
@@ -78,8 +79,17 @@ func (h InstallSystemHandler) Handle(ctx context.Context, m queue.Message) (Resu
 		}
 		return provisioning.RunSSH(ctx, conn, "sudo -n sh -c "+provisioning.ShellQuote(script))
 	}
+	if !s.Upgrade {
+		if err := provisioning.MarkStage(ctx, "system", "not_applicable", "System package upgrade declined by the user"); err != nil {
+			return Result{}, err
+		}
+	}
 	var output string
-	if s.Upgrade {
+	if s.Upgrade && s.StageVersion > 0 && provisioning.HasStages(ctx) {
+		if err := provisioning.RunStage(ctx, run, provisioning.SystemUpgradeStage()); err != nil {
+			return Result{Status: queue.StatusFailed, PublicReason: err.Error()}, nil
+		}
+	} else if s.Upgrade {
 		script := provisioning.UpgradeScript(s.OperationID)
 		if s.Retry {
 			script = provisioning.ResetUpgradeScript(s.OperationID) + "\n" + script
@@ -118,7 +128,13 @@ func (h InstallSystemHandler) Handle(ctx context.Context, m queue.Message) (Resu
 		ctx = provisioning.WithAcceptedPackagePlan(ctx, *s.Plan)
 	}
 	preparingDependencies = true
-	if err := provisioning.PreparePackages(ctx, run, s.Dependencies); err != nil {
+	prepare := provisioning.PreparePackages
+	if provisioning.HasStages(ctx) {
+		prepare = func(ctx context.Context, run provisioning.RunCommand, deps []provisioning.Dependency) error {
+			return provisioning.RunStage(ctx, run, provisioning.DependencyStage(deps))
+		}
+	}
+	if err := prepare(ctx, run, s.Dependencies); err != nil {
 		return Result{Status: queue.StatusFailed, PublicReason: diagnostics.Text(err.Error(), s.PrivateKey)}, nil
 	}
 	s.Next.AvailableAt = time.Now()
@@ -143,10 +159,13 @@ func (h InstallSystemHandler) HandleCancellation(ctx context.Context, m queue.Me
 	if err := json.Unmarshal(m.Payload, &s); err != nil {
 		return Result{}, err
 	}
-	if s.Upgrade {
+	if s.Upgrade || provisioning.HasStages(ctx) {
 		var out string
 		var err error
 		script := provisioning.CancelUpgradeScript(s.OperationID)
+		if provisioning.HasStages(ctx) {
+			script = provisioning.CancelAllStagesScript(s.OperationID)
+		}
 		if h.Run != nil {
 			out, err = h.Run(ctx, s, script)
 		} else {

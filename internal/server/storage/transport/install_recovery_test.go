@@ -207,3 +207,46 @@ func TestCompletionCannotPostponeRequestedCancellationForAnHour(t *testing.T) {
 		t.Fatal("cancellation postponed", next, err)
 	}
 }
+
+func TestExpiredRemoteInstallationKeepsReservationUntilReconciliation(t *testing.T) {
+	ctx := context.Background()
+	raw, err := queue.OpenSQLite(filepath.Join(t.TempDir(), "expired.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	st, err := New(raw, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := operations.Operation{ID: util.New(), Kind: "hysteria2.install", NodeID: util.New(), Initiator: util.New()}
+	payload, _ := json.Marshal(map[string]any{"operation_id": op.ID})
+	msg := queue.Message{ID: util.New(), ActorID: queue.ServerActorID, Type: "hysteria.install.install_or_detect", Payload: payload, Status: queue.StatusPending, AvailableAt: time.Now(), ExpirationBase: time.Now()}
+	if err = st.StartOperation(ctx, op, "host:remote-stage", msg); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.Complete(ctx, msg, operations.Result{Status: queue.StatusPending, RetryAt: time.Now().Add(time.Second), PublicReason: "Remote stage running"}); err != nil {
+		t.Fatal(err)
+	}
+	expired := time.Now().Add(-operations.ExpirationPolicy().Lifetime(msg.Type) - time.Minute).UnixMilli()
+	if _, err = raw.DB().Exec("update transport_outbox_messages set expiration_base_ms=? where id=?", expired, msg.ID.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.CleanupOperations(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	var state, lock string
+	if err = raw.DB().QueryRow("select state,lock_key from server_operations where id=?", op.ID.Bytes()).Scan(&state, &lock); err != nil {
+		t.Fatal(err)
+	}
+	if state != "failed" || lock != "host:remote-stage" {
+		t.Fatal("released an unobserved remote process", state, lock)
+	}
+	if err = st.RetryInstallation(ctx, op.ID); err != nil {
+		t.Fatal("same operation cannot reconcile", err)
+	}
+	got, err := st.GetOperation(ctx, op.ID)
+	if err != nil || got.NodeID != op.NodeID || got.State != "running" {
+		t.Fatal(got, err)
+	}
+}

@@ -162,3 +162,7 @@ func Ready(ip bool) string {
 func BootstrapAddress(ip string) string {
 	return "masque." + strings.ReplaceAll(ip, ".", "-") + ".sslip.io"
 }
+
+func BinaryStage() provisioning.Stage {
+	return provisioning.Stage{ID: "install", Version: 1, Actions: []provisioning.StageAction{{ID: "masque", Run: InstallBinary + "\nsha256sum /usr/local/bin/laz-masque-server /usr/local/bin/laz-masque-probe >binary.sha256.next; mv binary.sha256.next binary.sha256\n", Verify: "test -f binary.sha256\nsha256sum -c binary.sha256\nid masque"}}}
+}

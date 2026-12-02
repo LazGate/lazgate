@@ -218,6 +218,14 @@ func (h HysteriaInstallHandler) HandleCancellation(ctx context.Context, msg tran
 		return agentoperations.Result{}, err
 	}
 	if installer, ok := h.Installer.(interface {
+		CancelStages(context.Context, InstallState) (bool, error)
+	}); ok {
+		running, err := installer.CancelStages(provisioning.CancellationContext(ctx), payload.State)
+		if err != nil || running {
+			return agentoperations.Result{Status: transportstore.StatusPending, RetryAt: time.Now().Add(10 * time.Second), PublicReason: "Waiting for remote stage to reach a safe cancellation point"}, err
+		}
+	}
+	if installer, ok := h.Installer.(interface {
 		CancelDNS(context.Context, InstallState) error
 	}); ok {
 		if err := installer.CancelDNS(ctx, payload.State); err != nil {

@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"laz/internal/common/agentlayout"
 	"math/big"
 	"net"
@@ -148,7 +149,17 @@ func DialSSH(ctx context.Context, cfg SSHConfig) (*ssh.Client, error) {
 		}
 		auth = append(auth, ssh.PublicKeys(signer))
 	}
-	return connectSSH(ctx, net.JoinHostPort(temporarySSHHost(ctx, host, port), strconv.Itoa(port)), &ssh.ClientConfig{User: cfg.User, Auth: auth, HostKeyCallback: verifier})
+	if stage, _ := ctx.Value(stageContextKey{}).(*stageContext); stage != nil {
+		stage.Host = net.JoinHostPort(host, strconv.Itoa(port))
+	}
+	client, err := connectSSH(ctx, net.JoinHostPort(temporarySSHHost(ctx, host, port), strconv.Itoa(port)), &ssh.ClientConfig{User: cfg.User, Auth: auth, HostKeyCallback: verifier})
+	if err != nil && HasStages(ctx) && !errors.Is(err, ErrSSHTrust) {
+		var netErr net.Error
+		if errors.As(err, &netErr) || errors.Is(err, io.EOF) || errors.Is(err, context.DeadlineExceeded) {
+			_ = WaitForStage(ctx, "Связь потеряна, результат удалённого этапа уточняется")
+		}
+	}
+	return client, err
 }
 
 const maxSSHOutput = 4 << 20

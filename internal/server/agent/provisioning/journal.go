@@ -40,6 +40,7 @@ type actionContext struct {
 }
 type actionContextKey struct{}
 type actionNameKey struct{}
+type observationOnlyKey struct{}
 
 // Names are static descriptions supplied by the installer, never shell text.
 func withActionName(ctx context.Context, name string) context.Context {
@@ -83,6 +84,9 @@ type sshActionDetails struct {
 }
 
 func beginSSHAction(ctx context.Context, executor string, details ...*sshActionDetails) (func(error) error, error) {
+	if ctx.Value(observationOnlyKey{}) == true {
+		return func(error) error { return nil }, nil
+	}
 	journal, ok := ctx.Value(actionContextKey{}).(actionContext)
 	if !ok {
 		return func(error) error { return nil }, nil

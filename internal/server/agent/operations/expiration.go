@@ -10,14 +10,14 @@ const (
 	AuthRefreshLifetime  = 15 * time.Minute
 	RestartLifetime      = time.Hour
 	HysteriaStepLifetime = 30 * time.Minute
-	AWGOperationLifetime = 90 * time.Minute
+	AWGOperationLifetime = 26 * time.Hour
 	AWGQueueLifetime     = AWGOperationLifetime + 5*time.Minute
 )
 
 // ExpirationPolicy is shared by the worker and transactional completion/cleanup.
 func ExpirationPolicy() queue.ExpirationPolicy {
 	lifetimes := map[string]time.Duration{
-		InstallSystem:                  6 * time.Hour,
+		InstallSystem:                  13 * time.Hour,
 		"hysteria.install.certificate": 48 * time.Hour,
 		"masque.install.certificate":   48 * time.Hour,
 		SettingsCheck:                  SettingsStepLifetime,
@@ -44,5 +44,7 @@ func ExpirationPolicy() queue.ExpirationPolicy {
 	for _, step := range []string{"addresses", "dns", "dns_wait", "prepare", "launch", "poll", "handoff", "register", "agent", "verify", "wait_agent", "apply_settings", "done"} {
 		lifetimes["awg.install."+step] = AWGQueueLifetime
 	}
+	lifetimes["hysteria.install.install_or_detect"] = 6*time.Hour + 5*time.Minute
+	lifetimes["masque.install.binary"] = 6*time.Hour + 5*time.Minute
 	return queue.ExpirationPolicy{Lifetimes: lifetimes, DefaultLifetime: time.Hour}
 }

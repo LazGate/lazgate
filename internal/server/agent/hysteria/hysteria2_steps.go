@@ -447,3 +447,14 @@ func (i *Installer) CancelDNS(ctx context.Context, state InstallState) error {
 	}
 	return nil
 }
+
+func (i *Installer) CancelStages(ctx context.Context, state InstallState) (bool, error) {
+	conn, err := agentprovisioning.DialSSH(ctx, agentprovisioning.SSHConfig{Trust: i.store, Host: state.Input.SSHHost, Port: state.Input.SSHPort, User: native.AgentUser, PrivateKey: state.PrivateKey})
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	return agentprovisioning.CancelStages(ctx, func(ctx context.Context, script string) (string, error) {
+		return agentprovisioning.RunSSH(ctx, conn, "sudo -n sh -c "+agentprovisioning.ShellQuote(script))
+	})
+}

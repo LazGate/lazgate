@@ -6,7 +6,7 @@ import { Check, Clock, LoaderCircle, X, Minus } from '@lucide/vue';
 import OperationAction from './OperationAction.vue';
 import DDNSRecovery from './DDNSRecovery.vue';
 import { formatDateTime } from '@shared/datetime';
-import { elapsedTime, inProgress, operationReason, operationState, progressSteps, stepDescription, stepName, stepGroup, type Operation, type ProgressStep } from './operationProgress';
+import { stageActions, elapsedTime, inProgress, operationReason, operationState, progressSteps, stepDescription, stepName, stepGroup, type Operation, type ProgressStep } from './operationProgress';
 
 const props = defineProps<{ operation: Operation }>();
 const rows = computed(() => progressSteps(props.operation));
@@ -55,13 +55,13 @@ const statuses = { success: "Done", active: "In progress", error: "Error", pendi
       <li v-for="row in group.rows" :key="row.type" :class="row.status" :aria-current="row.status === 'active' ? 'step' : undefined">
         <span class="step-marker"><Check v-if="row.status === 'success'" aria-hidden="true" /><Clock v-else-if="row.status === 'deferred'" aria-hidden="true" /><LoaderCircle v-else-if="row.status === 'active'" class="spin" aria-hidden="true" /><X v-else-if="row.status === 'error'" aria-hidden="true" /><Minus v-else-if="row.status === 'skipped'" aria-hidden="true" /><span v-else class="pending-ring" /></span>
         <details class="step-content" :open="row.status === 'active' || row.status === 'error'" @toggle="row.status === 'error' && (($event.target as HTMLDetailsElement).open = true)"><summary><strong>{{ stepName(row.type) }}</strong></summary><p v-if="row.reason" class="step-reason">{{ operationReason(row.reason) }}</p><p v-else-if="row.status === 'active' && stepDescription(row.type)" class="muted">{{ stepDescription(row.type) }}</p>
-          <ul v-if="operation.actions?.some(action => action.step === row.type)" class="execution-actions">
-            <li v-for="action in operation.actions.filter(action => action.step === row.type)" :key="action.id">
-              <OperationAction :action="action" :current="active && action.step === operation.current_step" />
+          <ul v-if="stageActions(operation,row.type).length" class="execution-actions">
+            <li v-for="action in stageActions(operation,row.type)" :key="action.id">
+              <OperationAction :action="action" :current="active && (action.step === operation.current_step || row.status === 'active')" />
             </li>
           </ul>
         </details>
-        <div class="step-meta"><span>{{ row.state === 'expired' ? uiText("Timed out") : row.status === 'active' && operation.state === 'waiting' ? uiText("Awaiting confirmation") : uiText(statuses[row.status]) }}</span><time v-if="row.completed_at_ms" class="muted" :datetime="new Date(row.completed_at_ms).toISOString()">{{ formatDateTime(row.completed_at_ms, uiLanguage) }}</time></div>
+        <div class="step-meta"><span>{{ row.state === 'not_applicable' ? uiText('Not applicable') : row.state === 'expired' ? uiText("Timed out") : row.status === 'active' && operation.state === 'waiting' ? uiText("Awaiting confirmation") : uiText(statuses[row.status]) }}</span><time v-if="row.completed_at_ms" class="muted" :datetime="new Date(row.completed_at_ms).toISOString()">{{ formatDateTime(row.completed_at_ms, uiLanguage) }}</time></div>
       </li>
     </ol>
     </section>

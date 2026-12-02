@@ -11,6 +11,13 @@ const status = computed(() => {
     case 'done': return { text: 'Succeeded', tone: 'success' };
     case 'failed': return { text: 'Error', tone: 'error' };
     case 'interrupted': return { text: 'Interrupted', tone: 'warning' };
+    case 'waiting_reboot': return {text:'Waiting for server reboot',tone:'active'};
+    case 'waiting': return {text:'Waiting for resource',tone:'active'};
+    case 'verifying': return {text:'Verifying result',tone:'active'};
+    case 'recovering': return {text:'Recovering',tone:'active'};
+    case 'intervention': return {text:'Intervention required',tone:'error'};
+    case 'stopped': return {text:'Service stopped; result unknown',tone:'warning'};
+    case 'not_applicable': return {text:'Not applicable',tone:'muted'};
     case 'running': return props.current ? { text: 'In progress', tone: 'active' } : { text: 'Result unknown', tone: 'warning' };
     case 'pending': return { text: 'Waiting', tone: 'muted' };
     case 'cancelled': return { text: 'Cancelled', tone: 'warning' };
@@ -33,7 +40,7 @@ const preview = computed(() => {
     </div>
     <div class="action-result">
       <span v-if="action.kind === 'http' && action.http_status">HTTP {{ action.http_status }}</span>
-      <span v-else-if="ssh && action.exit_code !== undefined">{{ uiText('Code') }}: {{ action.exit_code }}</span>
+      <span v-else-if="action.kind !== 'http' && action.exit_code !== undefined">{{ uiText('Code') }}: {{ action.exit_code }}</span>
       <strong class="action-status" role="status">{{ uiText(status.text) }}</strong>
       <span v-if="ssh && action.exit_code === undefined && action.state !== 'running'" class="muted">{{ uiText('No exit status received') }}</span>
     </div>

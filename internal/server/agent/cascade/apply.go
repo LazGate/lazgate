@@ -198,7 +198,16 @@ func (s *Service) ApplyTunnel(ctx context.Context, p operations.CascadeUpdate) e
 			return err
 		}
 		if p.Plan.CreateLink {
-			if _, err = s.runOperation(ctx, p, awgNative.CascadePackagesScript()); err != nil {
+			if provisioning.HasStages(ctx) {
+				run := func(ctx context.Context, script string) (string, error) { return s.runOperation(ctx, p, script) }
+				deps := append(append([]provisioning.Dependency{}, provisioning.BaseDependencies...), awgNative.Dependencies...)
+				if err := provisioning.RunStage(ctx, run, provisioning.DependencyStage(deps)); err != nil {
+					return err
+				}
+				if err := awgNative.RunModuleStages(ctx, run); err != nil {
+					return err
+				}
+			} else if _, err = s.runOperation(ctx, p, awgNative.CascadePackagesScript()); err != nil {
 				return err
 			}
 		}

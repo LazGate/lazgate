@@ -11,6 +11,14 @@ import (
 )
 
 func (c *Client) InstallHysteria(ctx context.Context, conn *ssh.Client) error {
+	if provisioning.HasStages(ctx) {
+		if err := provisioning.SkipBuildStages(ctx); err != nil {
+			return err
+		}
+		return provisioning.RunStage(ctx, func(ctx context.Context, script string) (string, error) {
+			return c.runSSH(ctx, conn, "sudo -n sh -c "+provisioning.ShellQuote(script))
+		}, provisioning.Stage{ID: "install", Version: 1, Actions: []provisioning.StageAction{{ID: "hysteria", Run: installHysteriaScript + "\nsha256sum /usr/local/bin/hysteria /etc/systemd/system/hysteria-server.service >binary.sha256.next; mv binary.sha256.next binary.sha256\n", Verify: "test -f binary.sha256\nsha256sum -c binary.sha256\n/usr/local/bin/hysteria version | grep -F " + provisioning.ShellQuote(Release) + "\nsystemd-analyze verify /etc/systemd/system/hysteria-server.service"}}})
+	}
 	if _, err := c.runSSH(ctx, conn, installHysteriaScript); err != nil {
 
 		return c.SafeError(err)

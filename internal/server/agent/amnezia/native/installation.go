@@ -4,11 +4,12 @@ import (
 	"context"
 	"fmt"
 	"laz/internal/common/diagnostics"
+	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/common/model"
 	"strings"
 )
 
-const AWGInstallerVersion = "lazgate-native-1"
+const AWGInstallerVersion = "lazgate-native-2"
 
 type InstallerState uint8
 
@@ -54,7 +55,7 @@ func (c *Client) Launch(ctx context.Context, input InterfaceOptions) error {
 }
 
 func (c *Client) Poll(ctx context.Context) (InstallerStatus, error) {
-	out, err := c.runSSH(ctx, `sudo -n sh -c 'cat /proc/sys/kernel/random/boot_id; if test -f /root/awg/setup_state && ! test -f /var/lib/lazgate-amnezia-agent/provision/native-installer; then cat /root/awg/setup_state; else echo absent; fi; cat /var/lib/lazgate-amnezia-agent/provision/exit-code 2>/dev/null || echo running'`)
+	out, err := c.runSSH(ctx, `sudo -n sh -c 'cat /proc/sys/kernel/random/boot_id; if test -f /root/awg/setup_state && ! test -f /var/lib/lazgate-amnezia-agent/provision/native-installer; then cat /root/awg/setup_state; else echo absent; fi; cat /var/lib/lazgate-amnezia-agent/provision/exit-code 2>/dev/null || { `+legacyProcessProbe+`; }'`)
 	if err != nil {
 		return InstallerStatus{}, err
 	}
@@ -76,4 +77,10 @@ func (c *Client) VerifyInstaller(ctx context.Context) error {
 func (c *Client) InstallerRunning(ctx context.Context) (bool, error) {
 	out, err := c.runSSH(ctx, `sudo -n sh -c 'if systemctl is-active --quiet lazgate-amnezia-agent-install.service || test "$(systemctl show -p ActiveState --value lazgate-amnezia-agent-install.service)" = activating; then echo RUNNING; else echo STOPPED; fi'`)
 	return strings.TrimSpace(out) != "STOPPED", err
+}
+
+func (c *Client) CancelStages(ctx context.Context) (bool, error) {
+	return provisioning.CancelStages(ctx, func(ctx context.Context, script string) (string, error) {
+		return c.runSSH(ctx, "sudo -n sh -c "+provisioning.ShellQuote(script))
+	})
 }

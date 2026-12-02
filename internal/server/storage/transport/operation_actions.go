@@ -27,7 +27,7 @@ func (s *Store) RecordAction(ctx context.Context, messageID util.UUID, action pr
 		return err
 	}
 	_, err = s.execTx(ctx, tx, s.bind(`insert into server_operation_actions(id,operation_id,name,step,executor,state,started_at_ms,finished_at_ms,exit_code,host,command,output,truncated,kind,http_status) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-on conflict(id) do update set state=excluded.state,finished_at_ms=excluded.finished_at_ms,exit_code=excluded.exit_code,output=excluded.output,truncated=excluded.truncated,http_status=excluded.http_status`), action.ID, operationID, diagnostics.Text(action.Name), diagnostics.Text(action.Step), diagnostics.Text(action.Executor), action.State, action.StartedAtMS, action.FinishedAtMS, action.ExitCode, diagnostics.Text(action.Host), diagnostics.Text(action.Command), diagnostics.Text(action.Output), boolAction(action.Truncated), action.Kind, action.HTTPStatus)
+on conflict(id) do update set name=excluded.name,command=excluded.command,host=excluded.host,state=excluded.state,finished_at_ms=excluded.finished_at_ms,exit_code=excluded.exit_code,output=excluded.output,truncated=excluded.truncated,http_status=excluded.http_status`), action.ID, operationID, diagnostics.Text(action.Name), diagnostics.Text(action.Step), diagnostics.Text(action.Executor), action.State, action.StartedAtMS, action.FinishedAtMS, action.ExitCode, diagnostics.Text(action.Host), diagnostics.Text(action.Command), diagnostics.Text(action.Output), boolAction(action.Truncated), action.Kind, action.HTTPStatus)
 	if err != nil {
 		return err
 	}

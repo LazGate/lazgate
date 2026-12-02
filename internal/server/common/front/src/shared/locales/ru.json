@@ -1653,5 +1653,16 @@
   "Save recovery plan": "Сохранить план восстановления",
   "The DNS plan is saved. Continue the existing installation to apply it.": "План DNS сохранён. Продолжите существующую установку для его применения.",
   "Continue DNS step": "Продолжить этап DNS",
-  "The DNS plan is saved. Continue the existing operation to apply it.": "План DNS сохранён. Продолжите существующую операцию для его применения."
+  "The DNS plan is saved. Continue the existing operation to apply it.": "План DNS сохранён. Продолжите существующую операцию для его применения.",
+  "System upgrade": "Обновление системы",
+  "VPN packages and dependencies": "Пакеты и зависимости VPN",
+  "Preparing VPN sources": "Подготовка исходников VPN",
+  "Building VPN": "Сборка VPN",
+  "Installing VPN": "Установка VPN",
+  "Not applicable": "Неприменимо",
+  "Waiting for resource": "Ожидание ресурса",
+  "Verifying result": "Проверка результата",
+  "Recovering": "Восстановление",
+  "Intervention required": "Требуется вмешательство",
+  "Service stopped; result unknown": "Служба остановилась; результат неизвестен"
 }

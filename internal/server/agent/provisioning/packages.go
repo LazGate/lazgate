@@ -92,6 +92,9 @@ func PlanPackages(ctx context.Context, run RunCommand, dependencies []Dependency
 // PreparePackages always refreshes at the start of installation, including a
 // resumed bootstrap. apt installs only absent dependencies and verifies commands.
 func PreparePackages(ctx context.Context, run RunCommand, dependencies []Dependency) error {
+	if HasStages(ctx) {
+		return RunStage(ctx, run, DependencyStage(dependencies))
+	}
 	plan, accepted := ctx.Value(acceptedPackagePlanKey{}).(PackagePlan)
 	if accepted {
 		if out, err := run(withActionName(ctx, "Refresh package index"), "set -eu\n"+RefreshPackageIndex); err != nil {
@@ -136,6 +139,14 @@ func WithAcceptedPackagePlan(ctx context.Context, plan PackagePlan) context.Cont
 // access. The full protocol dependencies are installed after the upgrade phase.
 func PrepareBootstrapAccess(ctx context.Context, run RunCommand) error {
 	dependencies := []Dependency{{"sudo", []string{"sudo", "visudo"}}, {"passwd", []string{"useradd"}}, {"coreutils", []string{"install", "base64"}}, {"util-linux", []string{"flock"}}}
+	// The bootstrap boundary precedes persistent SSH access and may lack flock.
+	// It remains synchronous, journalled and restricted to access prerequisites.
+	if HasStages(ctx) {
+		if _, err := run(ctx, "set -eu\n"+PackageRecovery); err != nil {
+			return err
+		}
+		ctx = context.WithValue(ctx, stageContextKey{}, (*stageContext)(nil))
+	}
 	// Reuse only the accepted subset needed for management access.
 	if full := AcceptedPackagePlan(ctx); full != nil {
 		plan := *full

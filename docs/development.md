@@ -144,6 +144,24 @@ Keep readable English strings in application code, translations in locale catalo
 and context for ambiguous strings. Validate all three interfaces: admin, client,
 installer. Never generate translated copies of source files.
 
+### VPN recovery checks
+
+Run installation, recovery and cleanup probes in disposable fixtures.
+Use Docker for service, firewall and network checks. Use an Ubuntu amd64 VM
+with matching headers to load AmneziaWG, reboot into another kernel and verify
+tunnel traffic again. Use dedicated VPS instances, public staging ACME,
+test DNS accounts and real devices to validate those integrations.
+
+```bash
+LAZ_TEST_AWG_STAGES=1 go test ./internal/server/agent/amnezia/native -run '^TestStagedAWGPackageLifecycle$' -count=1
+go test -race ./internal/server/common/ddns
+```
+
+Record the revision, local changes, OS, architecture, commands, results and
+limitations. Keep credentials, private diagnostics and incident notes outside
+the repository. Identify the fixture type in results so they can be understood
+alongside separate checks with real infrastructure.
+
 ## Release Work
 
 Release installers are stamped with the release version. Build all protocol agents,

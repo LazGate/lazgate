@@ -254,6 +254,11 @@ func (i *Installer) ExecuteAWGStep(ctx context.Context, step string, s AWGState)
 		err = ddns.WaitDNS(ctx, s.Input.EndpointHost, s.Input.DDNS)
 		result.Next = "awg.install.done"
 	case "awg.install.prepare":
+		if s.Input.InstallerVersion == native.AWGInstallerVersion && agentprovisioning.HasStages(ctx) {
+			err = client.ProvisionStages(ctx, interfaceSetup(s))
+			result.Next = "awg.install.handoff"
+			break
+		}
 		var out string
 		out, err = client.Prepare(ctx)
 		if err == nil {
@@ -286,7 +291,7 @@ func (i *Installer) ExecuteAWGStep(ctx context.Context, step string, s AWGState)
 		switch {
 		case status.State == native.InstallerComplete:
 			result.Next = "awg.install.handoff"
-		case status.BootID != s.BootID && (status.RebootStage || s.Input.InstallerVersion == native.AWGInstallerVersion):
+		case status.BootID != s.BootID && (status.RebootStage || (s.Input.InstallerVersion == native.AWGInstallerVersion || s.Input.InstallerVersion == "lazgate-native-1")):
 			s.BootID = status.BootID
 			result.Next = "awg.install.launch"
 		case status.State == native.InstallerPending:
@@ -530,6 +535,10 @@ func agentSetup(s AWGState, serverCA string, source any) (agentprovisioning.Agen
 func (i *Installer) CancelAWGInstallation(ctx context.Context, s AWGState) (bool, error) {
 	client := i.nativeClient(s)
 	defer client.Close()
+	running, err := client.CancelStages(ctx)
+	if err != nil || running {
+		return running, err
+	}
 	return client.InstallerRunning(agentprovisioning.CancellationContext(ctx))
 }
 
