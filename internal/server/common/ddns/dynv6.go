@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"laz/internal/common/domainname"
+	"net"
 	"net/http"
 	"strconv"
 	"time"
@@ -29,17 +31,21 @@ type zone struct {
 func (c *Dynv6Client) Connect(ctx context.Context, e Entry, create bool) (ZoneRef, error) {
 	var found zone
 	status, err := c.request(ctx, http.MethodGet, "/zones/by-name/"+e.Zone(), e.Token, nil, &found)
-	if err != nil {
+	if err != nil && !(create && isProviderStatus(err, 404)) {
 		return "", err
 	}
 	if status == http.StatusNotFound && create {
 		status, err = c.request(ctx, http.MethodPost, "/zones", e.Token, map[string]string{"name": e.Zone()}, &found)
-		if err != nil {
+		if err != nil && !isProviderStatus(err, 409, 422) {
 			return "", err
 		}
 		// Another request, or an interrupted attempt, may already have registered the zone.
 		if status == 409 || status == 422 {
+			createErr := err
 			status, err = c.request(ctx, http.MethodGet, "/zones/by-name/"+e.Zone(), e.Token, nil, &found)
+			if isProviderStatus(err, 404) && createErr != nil {
+				return "", createErr
+			}
 			if err != nil {
 				return "", err
 			}
@@ -51,33 +57,37 @@ func (c *Dynv6Client) Connect(ctx context.Context, e Entry, create bool) (ZoneRe
 	if err = providerStatus(status); err != nil {
 		return "", err
 	}
-	if found.ID <= 0 || found.Name != e.Zone() {
+	normalized, _ := domainname.Domain(found.Name)
+	if found.ID <= 0 || normalized != e.Zone() {
 		return "", errors.New("DDNS: провайдер вернул некорректный ответ")
 	}
 	return ZoneRef(strconv.FormatInt(found.ID, 10)), nil
 }
 func providerStatus(status int) error {
-	switch status {
-	case 200, 201:
+	if status >= 200 && status < 300 {
 		return nil
-	case 401, 403:
-		return errors.New("DDNS: токен недействителен или не даёт доступа к зоне")
-	case 400:
-		return errors.New("DDNS: провайдер отклонил запрос. Проверьте права токена")
-	case 404:
-		return errors.New("DDNS: зона не найдена у провайдера")
-	case 409, 422:
-		return errors.New("DDNS: поддомен занят или недоступен для регистрации")
-	case 429:
-		return errors.New("DDNS: превышен лимит запросов провайдера. Повторите позже")
-	default:
-		return errors.New("DDNS: провайдер временно недоступен. Повторите позже")
 	}
+	reason := "провайдер временно недоступен; повторите чтение"
+	switch status {
+	case 401:
+		reason = "токен недействителен; замените токен"
+	case 403:
+		reason = "токен не даёт доступа к выбранному ресурсу; проверьте права"
+	case 404:
+		reason = "ресурс не найден или недоступен токену; проверьте зону"
+	case 400, 422:
+		reason = "провайдер отклонил параметры запроса; проверьте параметры"
+	case 409:
+		reason = "конфликт состояния ресурса; обновите план"
+	case 429:
+		reason = "превышен лимит запросов; повторите позже"
+	}
+	return &ProviderError{Status: status, Reason: reason}
 }
-func (c *Dynv6Client) request(ctx context.Context, method, path string, token Token, body any, result any) (int, error) {
-	return requestJSON(ctx, c.client, c.base, "Bearer", method, path, token, body, result)
+func (c *Dynv6Client) request(ctx context.Context, method, path string, token Token, body any, result any, allowed ...int) (int, error) {
+	return requestJSON(ctx, c.client, c.base, "Bearer", method, path, token, body, result, allowed...)
 }
-func requestJSON(ctx context.Context, client *http.Client, base, scheme, method, path string, token Token, body, result any) (status int, requestErr error) {
+func requestJSONPage(ctx context.Context, client *http.Client, base, scheme, method, path string, token Token, body, result any, headers *http.Header) (status int, requestErr error) {
 	var raw []byte
 	if body != nil {
 		var err error
@@ -96,7 +106,11 @@ func requestJSON(ctx context.Context, client *http.Client, base, scheme, method,
 			return 0, err
 		}
 		defer func() {
-			if e := finish(status, requestErr); e != nil && requestErr == nil {
+			observedErr := requestErr
+			if observedErr == nil && status >= 400 {
+				observedErr = providerStatus(status)
+			}
+			if e := finish(status, observedErr); e != nil && requestErr == nil {
 				requestErr = e
 			}
 		}()
@@ -111,14 +125,31 @@ func requestJSON(ctx context.Context, client *http.Client, base, scheme, method,
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
 		}
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			return 0, errors.New("DDNS: таймаут ответа провайдера; повторите чтение состояния")
+		}
 		return 0, errors.New("DDNS: не удалось связаться с провайдером")
 	}
 	defer res.Body.Close()
+	if headers != nil {
+		*headers = res.Header.Clone()
+	}
+	if res.StatusCode >= 400 {
+		e := providerStatus(res.StatusCode).(*ProviderError)
+		if detail := providerDiagnostic(res.Body, token, body); detail != "" {
+			e.Reason += ": " + detail
+		}
+		e.RetryAt = retryAfter(res.Header.Get("Retry-After"), time.Now())
+		e.Method = method
+		e.Resource = req.URL.Host + req.URL.EscapedPath()
+		return res.StatusCode, e
+	}
 	if (res.StatusCode == 200 || res.StatusCode == 201) && result != nil {
 		if err = json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(result); err != nil {
-			return 0, errors.New("DDNS: провайдер вернул некорректный ответ")
+			return res.StatusCode, errors.New("DDNS: провайдер вернул некорректный ответ")
 		}
 	}
-	// Never expose the provider's response body: it can contain credentials.
+	// Successful response bodies are decoded only into the requested schema.
 	return res.StatusCode, nil
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"laz/internal/common/util"
+	"laz/internal/server/agent/provisioning"
 	auditsvc "laz/internal/server/common/audit"
 	"laz/internal/server/common/ddns"
 	httpx "laz/internal/server/common/web"
@@ -150,15 +151,58 @@ func (a *App) ddnsZones(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, 200, map[string]any{"zones": zones})
 }
 func (a *App) ddnsInspectInstallation(w http.ResponseWriter, r *http.Request) {
-	var in ddns.Installation
+	var in struct {
+		ddns.Installation
+		SSH *struct {
+			Host     string `json:"host"`
+			Port     int    `json:"port"`
+			User     string `json:"user"`
+			Password string `json:"password"`
+		} `json:"ssh,omitempty"`
+	}
 	if !httpx.DecodeStrict(w, r, &in) {
 		return
 	}
-	records, err := a.ddns.InspectInstallation(r.Context(), &in)
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	if err := in.Installation.Validate(); err != nil {
+		ddnsError(w, err)
+		return
+	}
+	if in.IPv4 == "auto" || in.IPv6 == "auto" {
+		if in.SSH == nil {
+			httpx.Error(w, 400, "DDNS: укажите публичные адреса вручную или параметры SSH сервера")
+			return
+		}
+		if _, err := provisioning.NormalizeServerIP(in.SSH.Host); err != nil {
+			httpx.Error(w, 400, "DDNS: некорректный адрес сервера")
+			return
+		}
+		conn, err := provisioning.DialSSH(ctx, provisioning.SSHConfig{Trust: a.store, Host: in.SSH.Host, Port: in.SSH.Port, User: in.SSH.User, Password: in.SSH.Password})
+		if err != nil {
+			ddnsError(w, err)
+			return
+		}
+		defer conn.Close()
+		if err = provisioning.ResolveDDNSAddresses(ctx, &in.Installation, func(ctx context.Context, script string) (string, error) {
+			return provisioning.RunSSH(ctx, conn, script)
+		}); err != nil {
+			ddnsError(w, err)
+			return
+		}
+	}
+	plan, err := a.ddns.Preview(ctx, &in.Installation)
 	if err != nil {
 		ddnsError(w, err)
 		return
 	}
+	if in.SSH != nil {
+		plan.Target = in.SSH.Host
+		if err = a.store.(ddns.PlanStore).SaveDDNSPlan(ctx, plan); err != nil {
+			ddnsError(w, err)
+			return
+		}
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpx.JSON(w, 200, map[string]any{"records": records})
+	httpx.JSON(w, 200, map[string]any{"plan": plan, "resolved": in.Installation})
 }

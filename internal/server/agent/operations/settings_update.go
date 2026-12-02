@@ -110,20 +110,19 @@ func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (R
 		}
 	case SettingsDNS:
 		if err = h.DNS(ctx, p, false); err != nil {
-			reason = err.Error()
-			err = nil
-			next = SettingsRollback
+			if wait, ok := DNSProviderWait(err); ok {
+				return wait, err
+			}
+			return Result{RetryAt: time.Now().Add(10 * time.Second), PublicReason: err.Error()}, err
 		} else {
 			next = SettingsDNSWait
 		}
 	case SettingsDNSWait:
 		if err = h.WaitDNS(ctx, p); err != nil {
 			if time.Now().UnixMilli() < p.DNSDeadlineMS {
-				return Result{RetryAt: time.Now().Add(10 * time.Second)}, nil
+				return Result{RetryAt: time.Now().Add(10 * time.Second), PublicReason: err.Error()}, nil
 			}
-			reason = "DDNS: DNS-записи не распространились за отведённое время"
-			err = nil
-			next = SettingsRollback
+			return Result{Status: queue.StatusFailed, PublicReason: err.Error(), KeepOperationLock: true}, nil
 		} else {
 			next = applyStep
 		}
@@ -156,9 +155,10 @@ func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (R
 		}
 	case SettingsCleanup:
 		if err = h.Cleanup(ctx, p); err != nil {
-			reason = err.Error()
-			err = nil
-			next = SettingsRollback
+			if wait, ok := DNSProviderWait(err); ok {
+				return wait, err
+			}
+			return Result{RetryAt: time.Now().Add(10 * time.Second), PublicReason: err.Error()}, err
 		} else {
 			next = SettingsPublish
 		}

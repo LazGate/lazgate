@@ -16,7 +16,7 @@ watch(()=>props.model,d=>{
 const endpoint=computed(()=>{
  if(address.mode==='manual')return address.manual;
  const entry=props.choices.find(e=>e.id===address.entry_id);
- return entry&&address.subdomain?`${address.subdomain}.${entry.subdomain}.${entry.domain}`:'';
+ return entry&&address.subdomain?[address.subdomain,entry.subdomain,entry.domain].filter(Boolean).join('.'):'';
 });
 watch([()=>({...address}),endpoint],()=>{
  props.model.network.ddns=ddnsPayload(address)??null;

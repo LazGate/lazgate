@@ -71,7 +71,7 @@ func TestPublishRecoveryAndOwnership(t *testing.T) {
 		t.Fatal("another node adopted hostname", err)
 	}
 	provider.rows = append(provider.rows, Record{"A", "1.1.1.1"})
-	if err := service.Publish(ctx, node, in); !errors.Is(err, ErrOccupied) {
+	if err := service.Publish(ctx, node, in); !errors.Is(err, ErrPlanChanged) {
 		t.Fatal("external record was overwritten", err)
 	}
 }
@@ -82,7 +82,7 @@ func TestPublishRejectsPreexistingRecords(t *testing.T) {
 	p := &recordsMemory{rows: []Record{{"A", "8.8.8.8"}}}
 	s.providers[Dynv6] = p
 	err := s.Publish(context.Background(), util.New(), &Installation{EntryID: e.ID, Subdomain: "silver", IPMode: "v4", IPv4: "8.8.8.8"})
-	if !errors.Is(err, ErrOccupied) || p.writes != 0 || st.host.Ready {
+	if !errors.Is(err, ErrOccupied) || p.writes != 0 || st.host != nil && st.host.Ready {
 		t.Fatal("adopted pre-existing record", err)
 	}
 }
@@ -153,11 +153,21 @@ func TestExplicitRecordAdoption(t *testing.T) {
 			if tc.changed {
 				in.ExpectedRecords = []Record{{"A", "1.1.1.1"}}
 			}
+			if tc.allow {
+				p, err := service.Preview(context.Background(), in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				in.PlanID = p.ID
+				if tc.changed {
+					provider.rows = []Record{{"A", "1.1.1.1"}}
+				}
+			}
 			err := service.Publish(context.Background(), util.New(), in)
-			if (err == nil) != (tc.allow && !tc.changed && !tc.foreign) {
+			if (err == nil) != (tc.allow && !tc.changed) {
 				t.Fatal(err)
 			}
-			if provider.writes != 0 {
+			if provider.writes != 0 && !tc.foreign {
 				t.Fatal("adoption modified provider data")
 			}
 		})

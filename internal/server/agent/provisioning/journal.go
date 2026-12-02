@@ -60,6 +60,9 @@ func WithActionRecorder(ctx context.Context, recorder ActionRecorder, messageID 
 		}
 		return func(status int, err error) error {
 			action.HTTPStatus = status
+			if err != nil {
+				action.Output = executionDiagnostics(ctx, err.Error())
+			}
 			action.FinishedAtMS = time.Now().UnixMilli()
 			action.State = "done"
 			if err != nil || status >= 400 {

@@ -64,6 +64,9 @@ func (h AWGInstallHandler) Handle(ctx context.Context, msg queue.Message) (agent
 		return agentoperations.Result{Status: queue.StatusApplied, Next: []queue.Message{awgMessage(p.OperationID, p.State, awgCompletionStep(p.State), 0)}}, nil
 	}
 	r, err := h.Installer.ExecuteAWGStep(ctx, msg.Type, p.State)
+	if result, ok := agentoperations.DNSProviderWait(err); ok {
+		return result, err
+	}
 	if errors.Is(err, ddns.ErrDNSPending) {
 		return agentoperations.Result{RetryAt: time.Now().Add(15 * time.Second), PublicReason: err.Error()}, err
 	}
@@ -125,6 +128,17 @@ func (h AWGInstallHandler) HandleCancellation(ctx context.Context, msg queue.Mes
 			if err != nil || running {
 				return agentoperations.Result{Status: queue.StatusPending, RetryAt: time.Now().Add(15 * time.Second), PublicReason: "Waiting for package manager to finish before cancellation"}, err
 			}
+		}
+	}
+	var payload AWGInstallPayload
+	if err := json.Unmarshal(msg.Payload, &payload); err != nil {
+		return agentoperations.Result{}, err
+	}
+	if installer, ok := h.Installer.(interface {
+		CancelDNS(context.Context, AWGState) error
+	}); ok {
+		if err := installer.CancelDNS(ctx, payload.State); err != nil {
+			return agentoperations.Result{}, err
 		}
 	}
 	return agentoperations.Result{Status: queue.StatusFailed, OperationState: "cancelled", PublicReason: "Installation cancelled"}, nil

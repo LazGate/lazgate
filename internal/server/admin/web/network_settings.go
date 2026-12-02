@@ -31,7 +31,16 @@ func (a *App) networkEndpoint(r *http.Request, v *provisioning.NetworkSettings, 
 		v.OutgoingIPv6 = provisioning.IPv6Auto
 	}
 	if v.DDNS != nil {
-		return a.networkDNS().InstallationName(r.Context(), v.DDNS)
+		name, err := a.networkDNS().InstallationName(r.Context(), v.DDNS)
+		if err != nil {
+			return "", err
+		}
+		if !v.DDNS.PlanID.IsZero() {
+			if err = a.networkDNS().AcceptPreview(r.Context(), v.DDNS, ""); err != nil {
+				return "", err
+			}
+		}
+		return name, nil
 	}
 	return domainname.Host(endpoint)
 }

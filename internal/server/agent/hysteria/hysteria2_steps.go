@@ -440,3 +440,10 @@ func (i *Installer) CancelCertificate(ctx context.Context, state InstallState) e
 		}, state.InstallationID)
 	})
 }
+
+func (i *Installer) CancelDNS(ctx context.Context, state InstallState) error {
+	if st, ok := i.store.(ddns.Store); ok {
+		return ddns.New(st).Cancel(ctx, state.NodeID, state.Input.DDNS)
+	}
+	return nil
+}

@@ -38,6 +38,28 @@ also use an IP address. IPv6 ingress and IPv6 egress are separate concerns:
 the VPN. Automatic mode checks IPv6 connectivity and enables it when the server
 can reach IPv6 destinations. You can also explicitly allow or disable outbound IPv6.
 
+### Reuse an existing DDNS name
+
+1. Attach the original zone as described in [Dynamic DNS](settings.md#dynamic-dns).
+   Select it in the wizard and enter the name relative to the zone. For
+   `vpn.home.dedyn.io` in the zone `home.dedyn.io`, enter `vpn`. The zone apex
+   cannot be used as the VPN name.
+2. Select the address families and preview the existing DNS records. Automatic
+   detection checks the VPS over SSH. Enter the addresses manually if the VPS
+   has multiple candidates.
+3. Check every A and AAAA value in the proposed changes. An arrow to `∅` removes
+   an address, including when you disable an address family. Matching addresses
+   require no change. Compatible unrelated records are preserved.
+4. Confirm the plan, run the preflight checks and start the installation within
+   180 seconds. Changing the server, name, zone or addresses requires a fresh preview.
+
+The operation log tracks the provider API response, DNS resolution and
+certificate issuance separately. If DNS is still propagating, retry the DNS
+step after allowing for TTL and resolver caching. If someone changed the
+records independently, refresh and confirm the recovery plan before retrying.
+Cancelling after a partial change keeps the saved plan for recovery. Check any
+unfinished operation before starting another change for the same name.
+
 ## Protocol Choices
 
 | Protocol | Important decisions |

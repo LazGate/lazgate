@@ -4,6 +4,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { ElAlert } from 'element-plus';
 import { Check, Clock, LoaderCircle, X, Minus } from '@lucide/vue';
 import OperationAction from './OperationAction.vue';
+import DDNSRecovery from './DDNSRecovery.vue';
 import { formatDateTime } from '@shared/datetime';
 import { elapsedTime, inProgress, operationReason, operationState, progressSteps, stepDescription, stepName, stepGroup, type Operation, type ProgressStep } from './operationProgress';
 
@@ -64,6 +65,7 @@ const statuses = { success: "Done", active: "In progress", error: "Error", pendi
       </li>
     </ol>
     </section>
+    <DDNSRecovery :operation="operation" />
     <p v-if="operation.actions?.length" class="muted">{{ uiText('The latest 500 actions are retained. Commands without a recorded result may still be running or may have been interrupted. Commands and output are filtered before saving.') }}</p>
     <ElAlert v-if="active" :title="uiText('You can close this page. The operation will continue on the server, and its progress and result will be saved in the operation log.')" type="info" :closable="false" show-icon />
     <ElAlert v-else-if="operation.state === 'restored'" :title="uiText('Changes were not applied. Previous settings were restored; the reason for the failure is shown in the corresponding step.')" type="warning" :closable="false" show-icon />

@@ -59,7 +59,13 @@ func (s *Service) Save(ctx context.Context, id util.UUID, in Input) (Entry, erro
 		if err != nil {
 			return Entry{}, err
 		}
-		if in.Provider != old.Provider || in.Domain != old.Domain || in.Subdomain != old.Subdomain {
+		if e.Token == "" {
+			e.Token = old.Token
+		}
+		if err := Validate(&e); err != nil {
+			return Entry{}, err
+		}
+		if e.Provider != old.Provider || e.Domain != old.Domain || e.Subdomain != old.Subdomain {
 			return Entry{}, errors.New("DDNS: для другого домена или поддомена добавьте новую запись")
 		}
 		if e.Token == "" {

@@ -1638,5 +1638,20 @@
   "Connect the selected existing zone. No DNS records will be changed.": "Подключить выбранную существующую зону. DNS-записи не изменятся.",
   "Result unknown": "Результат неизвестен",
   "Full command": "Полная команда",
-  "End time": "Окончание"
+  "End time": "Окончание",
+  "Desired addresses": "Желаемые адреса",
+  "Preserved record types": "Сохраняются записи типов",
+  "Confirm this plan: adopt the name and apply only the displayed address changes.": "Подтверждаю план: принять имя и применить только показанные изменения адресов.",
+  "Connect existing zone": "Подключить существующую зону",
+  "Create a new zone (if permitted)": "Создать новую зону (если разрешено)",
+  "Enter the zone manually if listing is unavailable": "Если список недоступен, введите зону вручную",
+  "The token returned no zones. Enter a known zone manually to check access.": "Токен вернул пустой список. Введите известную зону вручную для проверки доступа.",
+  "New zone registration depends on provider availability and token permissions. Connect an existing zone to reuse a name.": "Регистрация новой зоны зависит от возможностей провайдера и прав токена. Для повторного использования имени подключите существующую зону.",
+  "A token is saved. Leave blank to keep it.": "Токен сохранён. Оставьте поле пустым, чтобы сохранить его.",
+  "Enter the previous name relative to the connected zone. The zone apex is not supported as a VPN address.": "Введите прежнее имя относительно подключённой зоны. Сама зона без поддомена пока не поддерживается как адрес VPN.",
+  "Refresh DNS recovery plan": "Обновить план восстановления DNS",
+  "Save recovery plan": "Сохранить план восстановления",
+  "The DNS plan is saved. Continue the existing installation to apply it.": "План DNS сохранён. Продолжите существующую установку для его применения.",
+  "Continue DNS step": "Продолжить этап DNS",
+  "The DNS plan is saved. Continue the existing operation to apply it.": "План DNS сохранён. Продолжите существующую операцию для его применения."
 }

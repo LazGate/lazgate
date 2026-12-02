@@ -532,3 +532,10 @@ func (i *Installer) CancelAWGInstallation(ctx context.Context, s AWGState) (bool
 	defer client.Close()
 	return client.InstallerRunning(agentprovisioning.CancellationContext(ctx))
 }
+
+func (i *Installer) CancelDNS(ctx context.Context, state AWGState) error {
+	if st, ok := i.store.(ddns.Store); ok {
+		return ddns.New(st).Cancel(ctx, state.Identity.NodeID, state.Input.DDNS)
+	}
+	return nil
+}

@@ -58,6 +58,9 @@ func (h HysteriaInstallHandler) Handle(ctx context.Context, msg transportstore.M
 	if result, ok := agentoperations.CertificateWait(err); ok {
 		return result, nil
 	}
+	if result, ok := agentoperations.DNSProviderWait(err); ok {
+		return result, err
+	}
 	if errors.Is(err, ddns.ErrDNSPending) {
 		return agentoperations.Result{RetryAt: time.Now().Add(15 * time.Second), PublicReason: err.Error()}, err
 	}
@@ -208,6 +211,17 @@ func (h HysteriaInstallHandler) HandleCancellation(ctx context.Context, msg tran
 			if err != nil {
 				return agentoperations.Result{Status: transportstore.StatusPending, RetryAt: time.Now().Add(15 * time.Second), PublicReason: "Waiting for certificate issuance before cancellation"}, err
 			}
+		}
+	}
+	var payload HysteriaInstallPayload
+	if err := json.Unmarshal(msg.Payload, &payload); err != nil {
+		return agentoperations.Result{}, err
+	}
+	if installer, ok := h.Installer.(interface {
+		CancelDNS(context.Context, InstallState) error
+	}); ok {
+		if err := installer.CancelDNS(ctx, payload.State); err != nil {
+			return agentoperations.Result{}, err
 		}
 	}
 	return agentoperations.Result{Status: transportstore.StatusFailed, OperationState: "cancelled", PublicReason: "Installation cancelled"}, nil

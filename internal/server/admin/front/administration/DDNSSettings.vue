@@ -39,16 +39,17 @@ async function regenerateSubdomain() {
     if(generationRequest===request&&!request.signal.aborted)generationError.value="Could not generate a subdomain. Enter one manually or try again.";
   } finally { if(generationRequest===request){generationRequest=undefined;generating.value=false} }
 }
-watch(editing,value=>{if(!value)cancelGeneration()},{flush:'sync'});
+watch(editing,value=>{if(!value){zoneRequest++;zonesBusy.value=false;cancelGeneration()}},{flush:'sync'});
 const writable = computed(()=>session.can('settings:write'));
 const provider = computed(()=>providers.value.find(p=>p.id===draft.provider));
 const ownDomain = computed(()=>!!provider.value?.existing_domain);
-const existingZone=ref(false), existingZones=ref<string[]>([]), zonesBusy=ref(false);
+const existingZone=ref(true), existingZones=ref<string[]>([]), zonesBusy=ref(false), zonesLoaded=ref(false);let zoneRequest=0;
 async function loadExistingZones(){
- if(!draft.token)return;zonesBusy.value=true;dialogError.value='';
- try{const response=await session.json<{zones:string[]}>('/ddns/zones',{method:'POST',body:{provider:draft.provider,token:draft.token}});existingZones.value=response.zones}
- catch(e){dialogError.value=message(e)}finally{zonesBusy.value=false}
+ if(!draft.token)return;const request=++zoneRequest;zonesBusy.value=true;dialogError.value='';zonesLoaded.value=false;
+ try{const response=await session.json<{zones:string[]}>('/ddns/zones',{method:'POST',body:{provider:draft.provider,token:draft.token}});if(request!==zoneRequest)return;existingZones.value=response.zones;zonesLoaded.value=true}
+ catch(e){if(request===zoneRequest)dialogError.value=message(e)}finally{if(request===zoneRequest)zonesBusy.value=false}
 }
+function connectionMode(existing:boolean){cancelGeneration();existingZone.value=existing;draft.subdomain='';draft.domain=existing?'':provider.value?.domains[0]||'';if(!existing)void regenerateSubdomain()}
 function chooseExistingZone(zone:string){cancelGeneration();existingZone.value=true;draft.domain=zone;draft.subdomain=''}
 const accountDomains=ref<string[]>([]), domainsLoading=ref(false), domainsLoaded=ref(false);
 let domainRequest:AbortController|undefined;
@@ -60,9 +61,9 @@ const zone = computed(()=>draft.subdomain.trim().toLowerCase() ? `${draft.subdom
 const controller = new AbortController();
 const emit=defineEmits<{busy:[value:boolean]}>();
 watch([busy,loading,domainsLoading],()=>emit('busy',busy.value||loading.value||domainsLoading.value),{immediate:true});
-function clearDomains(){existingZones.value=[];domainRequest?.abort();domainRequest=undefined;domainsLoading.value=false;domainsLoaded.value=false;accountDomains.value=[];if(!draft.id&&ownDomain.value)draft.domain=''}
+function clearDomains(){zoneRequest++;zonesBusy.value=false;zonesLoaded.value=false;existingZones.value=[];domainRequest?.abort();domainRequest=undefined;domainsLoading.value=false;domainsLoaded.value=false;accountDomains.value=[];if(!draft.id&&ownDomain.value)draft.domain=''}
 watch(()=>draft.token,()=>{fieldErrors.token='';clearDomains()});
-function changeProvider(){existingZone.value=false;clearDomains();draft.token='';draft.domain=provider.value?.domains[0]||'';dialogError.value='';form.value?.clearValidate()}
+function changeProvider(){existingZone.value=['dynv6','desec'].includes(draft.provider);clearDomains();draft.token='';draft.domain=existingZone.value?'':provider.value?.domains[0]||'';dialogError.value='';form.value?.clearValidate()}
 async function loadDomains(){
  if(!draft.token||domainsLoading.value)return;
  if(!(await form.value?.validateField('token').catch(()=>false)))return;
@@ -72,7 +73,7 @@ async function loadDomains(){
 }
 watch(()=>draft.subdomain,()=>{fieldErrors.subdomain=''});
 function message(e:unknown) {
-  if(e instanceof APIError && Object.hasOwn(serverDiagnostics.ddns,e.detail)) return uiText(e.detail);
+  if(e instanceof APIError && e.detail.startsWith('DDNS:')) return uiText(e.detail);
   return publicError(e,t);
 }
 const rules = computed(()=>({
@@ -91,12 +92,12 @@ async function load(){
   catch(e){if(!controller.signal.aborted)error.value=message(e)}finally{loading.value=false;fetching=false}
 }
 function edit(row?:Entry){
- existingZone.value=!!row && row.subdomain==='';
+ existingZone.value=!row || row.subdomain==='';
   cancelGeneration();generationError.value='';
   clearDomains();
   Object.assign(draft,row ? {...row,token:''} : {id:'',name:'',provider:'dynv6',domain:'dynv6.net',subdomain:'',token:''});
   dialogError.value='';fieldErrors.token='';fieldErrors.subdomain='';editing.value=true;
-  if(!row)void regenerateSubdomain();
+  if(!row)draft.domain='';
 }
 async function save(){
   if(busy.value||!writable.value||!(await form.value?.validate().catch(()=>false)))return;
@@ -164,14 +165,17 @@ defineExpose({load});
         <ElFormItem :label="uiText(contextualMessage('Name', 'resource'))" prop="name"><ElInput v-model="draft.name" maxlength="80" /></ElFormItem>
         <ElFormItem :label="uiText('Provider')" prop="provider"><ElSelect v-model="draft.provider" :disabled="!!draft.id" @change="changeProvider"><ElOption v-for="p in providers" :key="p.id" :value="p.id" :label="p.name" /></ElSelect></ElFormItem>
         <ElFormItem :label="tokenLabel" prop="token" :required="!draft.id" :error="fieldErrors.token"><ElInput v-model="draft.token" type="password" show-password autocomplete="new-password" data-lpignore="true" data-1p-ignore maxlength="4096" /></ElFormItem>
-        <p v-if="draft.id" class="helper">{{uiText("Leave blank to keep the current token.")}}</p>
+        <p v-if="draft.id" class="helper">{{uiText("A token is saved. Leave blank to keep it.")}}</p>
         <p v-if="draft.provider==='cloudflare'" class="helper">{{uiText("Token permissions: Zone:Read and DNS:Edit for the selected domain. The domain must use Cloudflare DNS.")}}</p>
         <p v-if="draft.provider==='timeweb'" class="helper">{{uiText("The token must allow domain and DNS management. The domain must use Timeweb Cloud DNS.")}}</p>
-        <p v-if="draft.provider==='desec'" class="helper">{{uiText("Registration requires a token with domain creation permission. deSEC provides one dedyn.io subdomain per account.")}}</p>
+        <p v-if="draft.provider==='desec'" class="helper">{{uiText("New zone registration depends on provider availability and token permissions. Connect an existing zone to reuse a name.")}}</p>
         <p class="helper"><a :href="tokenURL" target="_blank" rel="noopener noreferrer">{{uiText("Get a token")}}</a></p>
         <ElButton v-if="ownDomain&&!draft.id" :icon="RefreshCw" :loading="domainsLoading" :disabled="!draft.token" @click="loadDomains">{{uiText("Load domains")}}</ElButton>
         <ElAlert v-if="domainsLoaded&&!accountDomains.length&&!draft.id" :title="uiText('No domains available. Check the token permissions and that the domain uses this provider\'s DNS.')" type="warning" :closable="false" class="form-error" />
         <template v-if="!draft.id && ['dynv6','desec'].includes(draft.provider)">
+          <ElSelect data-testid="ddns-mode" aria-label="DDNS connection mode" :model-value="existingZone ? 'existing' : 'create'" @change="connectionMode($event==='existing')"><ElOption value="existing" :label="uiText('Connect existing zone')"/><ElOption value="create" :label="uiText('Create a new zone (if permitted)')"/></ElSelect>
+          <ElFormItem v-if="existingZone" :label="uiText('Existing zone')" prop="domain"><ElInput v-model="draft.domain" :placeholder="uiText('Enter the zone manually if listing is unavailable')" /></ElFormItem>
+          <p v-if="zonesLoaded && !existingZones.length">{{uiText('The token returned no zones. Enter a known zone manually to check access.')}}</p>
           <ElButton :loading="zonesBusy" :disabled="!draft.token" @click="loadExistingZones">{{uiText('Load existing zones')}}</ElButton>
           <ElSelect v-if="existingZones.length" :model-value="existingZone ? draft.domain : ''" @change="chooseExistingZone"><ElOption v-for="zone in existingZones" :key="zone" :value="zone" :label="zone" /></ElSelect>
           <p v-if="existingZone" class="helper">{{uiText('Connect the selected existing zone. No DNS records will be changed.')}}</p>

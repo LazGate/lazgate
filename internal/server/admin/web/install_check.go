@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	masqueconfig "laz/internal/common/protocol/masque/config"
@@ -211,5 +212,20 @@ func (a *App) writeInstallationCheck(w http.ResponseWriter, r *http.Request, p p
 			}
 		}
 	}
-	a.saveInstallationCheck(w, r, preflight.CheckInstallation(r.Context(), p, nil), input)
+	report := preflight.CheckInstallation(r.Context(), p, nil)
+	if report.OK && p.DDNS != nil {
+		resolved := *p.DDNS
+		ctx := r.Context()
+		if report.Snapshot != nil {
+			ctx = provisioning.WithServerSnapshot(ctx, *report.Snapshot)
+		}
+		err := provisioning.ResolveDDNSAddresses(ctx, &resolved, func(context.Context, string) (string, error) {
+			return "", errors.New("DDNS: повторите определение адресов сервера")
+		})
+		if err == nil {
+			err = a.networkDNS().CheckPreview(ctx, &resolved, p.SSH.Host)
+		}
+		report.Add(preflight.Check{ID: "ddns-plan", Title: "План DNS", Recommendation: "Обновите просмотр имени и подтвердите план изменений адресов."}, err)
+	}
+	a.saveInstallationCheck(w, r, report, input)
 }

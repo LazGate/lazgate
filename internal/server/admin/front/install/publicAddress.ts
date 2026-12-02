@@ -7,7 +7,7 @@ import type { SettingsModel } from '../settings/model';
 import { automaticDomain, parseIP, type Identity, type Protocol } from './model';
 
 export interface DDNSChoice {id:string;name:string;domain:string;subdomain:string}
-export interface PublicAddress {adopt_existing?:boolean;expected_records?:{Type:string;Value:string}[];mode:'auto'|'manual'|'ddns';entry_id:string;subdomain:string;ip_mode:'dual'|'v4'|'v6';ipv4:string;ipv6:string;manual:string}
+export interface PublicAddress {plan_id?:string;adopt_existing?:boolean;expected_records?:{Type:string;Value:string}[];mode:'auto'|'manual'|'ddns';entry_id:string;subdomain:string;ip_mode:'dual'|'v4'|'v6';ipv4:string;ipv6:string;manual:string}
 export function publicIP(value:string,family:4|6):boolean{
  if(family===4&&value.includes(':'))return false;
  const ip=parseIP(value);if(!ip||ip.kind()!==`ipv${family}`||ip.range()!=='unicast')return false;
@@ -28,7 +28,7 @@ export function addressErrors(value:PublicAddress,choices:DDNSChoice[]):Record<s
 }
 export function ddnsPayload(value:PublicAddress){
  if(value.mode!=='ddns')return undefined;
- return {...(value.adopt_existing ? {adopt_existing:true,expected_records:value.expected_records}:{}),entry_id:value.entry_id,subdomain:domainLabel(value.subdomain),ip_mode:value.ip_mode,ipv4:value.ip_mode==='v6'?'':value.ipv4,ipv6:value.ip_mode==='v4'?'':value.ipv6};
+ return {...(value.adopt_existing ? {adopt_existing:true,expected_records:value.expected_records,plan_id:value.plan_id}:{}),entry_id:value.entry_id,subdomain:domainLabel(value.subdomain),ip_mode:value.ip_mode,ipv4:value.ip_mode==='v6'?'':value.ipv4,ipv6:value.ip_mode==='v4'?'':value.ipv6};
 }
 export function usePublicAddress(protocol:Protocol,identity:Identity,draft:Ref<SettingsModel>,session:AdminSession,signal:AbortSignal){
  const value=reactive<PublicAddress>({mode:'auto',entry_id:'',subdomain:'',ip_mode:'dual',ipv4:'auto',ipv6:'auto',manual:''});

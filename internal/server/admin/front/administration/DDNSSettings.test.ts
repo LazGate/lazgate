@@ -8,7 +8,7 @@ import { APIError } from '@shared/api';
 import DDNSSettings from './DDNSSettings.vue';
 import { generateSubdomain } from '@shared/subdomainGenerator';
 vi.mock('@shared/subdomainGenerator',()=>({generateSubdomain:vi.fn()}));
-beforeEach(()=>vi.mocked(generateSubdomain).mockReset().mockResolvedValue('harbor'));
+beforeEach(()=>{vi.mocked(generateSubdomain).mockReset().mockResolvedValue('harbor')});
 
 it('generates on creation, preserves manual input, and allows retry after failure',async()=>{
   vi.stubGlobal('matchMedia',()=>({matches:false,addEventListener(){},removeEventListener(){}}));
@@ -19,7 +19,7 @@ it('generates on creation, preserves manual input, and allows retry after failur
   try {
     const add=()=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.trim()==='Добавить DDNS')!;
     await vi.waitFor(()=>expect(add()?.disabled).toBe(false));add().click();await nextTick();
-    await vi.waitFor(()=>expect(generateSubdomain).toHaveBeenCalledTimes(1));
+    await chooseCreation();await vi.waitFor(()=>expect(generateSubdomain).toHaveBeenCalledTimes(1));
     const input=document.querySelector<HTMLInputElement>('.el-dialog input[maxlength="63"]')!;
     input.value='mine';input.dispatchEvent(new Event('input',{bubbles:true}));await nextTick();resolveName('late');await nextTick();await nextTick();expect(input.value).toBe('mine');
     const button=()=>document.querySelector<HTMLButtonElement>('button[aria-label="Перегенерировать поддомен"]')!;
@@ -51,7 +51,7 @@ it('adds, validates, translates and edits DDNS without receiving a token',async(
     await vi.waitFor(()=>expect(button('Добавить DDNS')?.disabled).toBe(false));
     button('Добавить DDNS').click();await nextTick();
     await vi.waitFor(()=>expect(document.querySelector('.el-dialog input')).toBeTruthy());
-    let dialog=document.querySelector('.el-dialog')!;
+    await chooseCreation();let dialog=document.querySelector('.el-dialog')!;
     button('Подключить',dialog).click();await vi.waitFor(()=>expect(dialog.textContent).toContain('Введите название'));
     expect(json.mock.calls.filter(c=>c[1]?.method==='POST')).toHaveLength(0);
     await input(dialog.querySelectorAll<HTMLInputElement>('.el-input__inner')[0]!,'Primary');
@@ -104,4 +104,32 @@ it('loads registered domains with a token and clears stale choices when the toke
     await vi.waitFor(()=>expect(document.body.textContent).toContain('my.example'));
     expect(document.querySelector('.el-dialog')!.textContent).not.toMatch(/[А-Яа-яЁё]/);
   }finally{app.unmount();host.remove()}
+});
+
+async function chooseCreation(){
+ (document.querySelector('[data-testid="ddns-mode"] .el-select__wrapper') as HTMLElement).click();await nextTick();
+ const option=[...document.querySelectorAll<HTMLElement>('.el-select-dropdown__item')].find(o=>o.textContent?.includes('Создать новую зону')||o.textContent?.includes('Create a new zone'))!;option.click();await nextTick();
+}
+
+it('connects a manually entered existing zone when listing is denied and ignores old-token responses',async()=>{
+ vi.stubGlobal('matchMedia',()=>({matches:false,addEventListener(){},removeEventListener(){}}));
+ let resolve:(value:unknown)=>void=()=>{};let listCalls=0;let saved:Record<string,string>|undefined;
+ const json=vi.fn(async(path:string,options?:{method?:string;body?:Record<string,string>})=>{
+  if(path==='/ddns/zones'){listCalls++;if(listCalls===1)return new Promise(r=>{resolve=r});throw new APIError(400,'','DDNS: HTTP 403: list denied')}
+  if(path==='/ddns'&&options?.method==='POST'){saved=options.body;return {}}
+  return {items:[],default_id:null,providers:[{id:'dynv6',name:'dynv6',domains:['dynv6.net']}]};
+ });
+ const host=document.createElement('div');document.body.append(host);const app=createApp(()=>h(DDNSSettings));app.use(createAppI18n('en'));app.provide(adminContext,{json,can:()=>true} as unknown as AdminSession);app.mount(host);
+ const button=(name:string)=>[...document.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.trim()===name)!;
+ const fill=async(el:HTMLInputElement,value:string)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));await nextTick()};
+ try{
+  await vi.waitFor(()=>expect(button('Add DDNS')?.disabled).toBe(false));button('Add DDNS').click();await nextTick();
+  const dialog=document.querySelector('.el-dialog')!;const token=dialog.querySelector<HTMLInputElement>('input[type="password"]')!;
+  expect(generateSubdomain).not.toHaveBeenCalled();await fill(token,'fixture-first');button('Load existing zones').click();await nextTick();
+  await fill(token,'fixture-second');resolve({zones:['stale.example']});await nextTick();await nextTick();expect(document.body.textContent).not.toContain('stale.example');
+  button('Load existing zones').click();await vi.waitFor(()=>expect(dialog.textContent).toContain('list denied'));
+  await fill(dialog.querySelector<HTMLInputElement>('input[maxlength="80"]')!,'Existing');
+  await fill(dialog.querySelector<HTMLInputElement>('input[placeholder="Enter the zone manually if listing is unavailable"]')!,'owned.example');
+  button('Connect').click();await vi.waitFor(()=>expect(saved).toMatchObject({domain:'owned.example',subdomain:'',token:'fixture-second'}));
+ }finally{app.unmount();host.remove()}
 });

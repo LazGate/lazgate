@@ -11,6 +11,7 @@ import (
 	transportstore "laz/internal/common/queue"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/common/ddns"
 	"laz/internal/server/common/model"
 	"laz/internal/server/common/problems"
 	"laz/internal/server/common/tasks"
@@ -156,10 +157,12 @@ func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
 	workCtx, cancel := context.WithDeadline(ctx, msg.Deadline)
 	workCtx = provisioning.WithExecutionSecrets(workCtx, msg.Payload)
 	var observation struct {
-		RetryID  util.UUID                    `json:"retry_id"`
-		Snapshot *provisioning.ServerSnapshot `json:"snapshot"`
+		OperationID util.UUID                    `json:"operation_id"`
+		RetryID     util.UUID                    `json:"retry_id"`
+		Snapshot    *provisioning.ServerSnapshot `json:"snapshot"`
 	}
 	_ = json.Unmarshal(msg.Payload, &observation)
+	workCtx = ddns.WithOperation(workCtx, observation.OperationID)
 	workCtx = provisioning.WithCertificateRetry(workCtx, observation.RetryID)
 	if observation.Snapshot != nil {
 		workCtx = provisioning.WithServerSnapshot(workCtx, *observation.Snapshot)
@@ -209,6 +212,10 @@ func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
 	cancel()
 	if err != nil {
 		retryAt := result.RetryAt
+		var providerError *ddns.ProviderError
+		if errors.As(err, &providerError) && providerError.RetryAt.After(retryAt) {
+			retryAt = providerError.RetryAt
+		}
 		if retryAt.IsZero() {
 			retryAt = time.Now().UTC().Add(10 * time.Second)
 		}

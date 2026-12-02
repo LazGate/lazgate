@@ -1,22 +1,32 @@
 <script setup lang="ts">
-import { inject, onUnmounted, ref, watch } from 'vue';
+import { inject, nextTick, onUnmounted, ref, watch } from 'vue';
 import { ElCheckbox, ElFormItem, ElInput, ElSelect, ElOption, ElButton, ElTooltip, ElAlert } from 'element-plus';
 import { RefreshCw } from '@lucide/vue';
 import { uiText } from '@shared/uiText';
 import IPAddressInput from '@shared/IPAddressInput.vue';
 import { generateSubdomain } from '@shared/subdomainGenerator';
 import { ddnsPayload, type PublicAddress, type DDNSChoice } from './publicAddress';
+import { APIError } from '@shared/api';
+import type { Identity } from './model';
 import { adminContext } from '../context';
 const session=inject(adminContext);
+interface DNSPlan {id:string;name:string;initial:{Type:string;Value:string}[];desired:{Type:string;Value:string}[];preserved_types:string[];actions:{before:{Type:string;Value:string}[];after:{Type:string;Value:string}[]}[]}
+const plan=ref<DNSPlan>();let inspection=0;
 const records=ref<{Type:string;Value:string}[]>([]),recordsLoaded=ref(false),recordsBusy=ref(false),recordsError=ref('');
-const props=defineProps<{model:PublicAddress;choices:DDNSChoice[];endpoint:string;errors:Record<string,string>;endpointError?:string;loadError:boolean;loading:boolean;allowAutomatic?:boolean}>();
+const props=defineProps<{identity?:Identity;model:PublicAddress;choices:DDNSChoice[];endpoint:string;errors:Record<string,string>;endpointError?:string;loadError:boolean;loading:boolean;allowAutomatic?:boolean}>();
 async function inspectRecords(){
- if(!session)return;const request=JSON.stringify(ddnsPayload(props.model));recordsBusy.value=true;recordsError.value='';
- try{const result=await session.json<{records:{Type:string;Value:string}[]}>('/nodes/install-dns-records',{method:'POST',body:ddnsPayload(props.model)});if(request!==JSON.stringify(ddnsPayload(props.model)))return;records.value=result.records || [];recordsLoaded.value=true;props.model.expected_records=records.value}
- catch{recordsError.value=uiText('Could not inspect DNS records')}
- finally{recordsBusy.value=false}
+ if(!session)return;const id=++inspection;recordsBusy.value=true;recordsError.value='';props.model.adopt_existing=false;
+ const body={...ddnsPayload(props.model),...(props.identity?{ssh:{host:props.identity.ssh_host,port:props.identity.ssh_port,user:props.identity.bootstrap_user,password:props.identity.bootstrap_password}}:{})};
+ try{
+  const result=await session.json<{plan:DNSPlan;resolved:{ipv4:string;ipv6:string}}>('/nodes/install-dns-records',{method:'POST',body});
+  if(id!==inspection)return;
+  props.model.ipv4=result.resolved.ipv4;props.model.ipv6=result.resolved.ipv6;
+  const revision=inspection;await nextTick();if(revision!==inspection)return;
+  plan.value=result.plan;records.value=result.plan.initial || [];recordsLoaded.value=true;props.model.plan_id=result.plan.id;
+ }catch(e){if(id===inspection)recordsError.value=e instanceof APIError?e.detail:uiText('Could not inspect DNS records')}
+ finally{if(id===inspection || recordsLoaded.value)recordsBusy.value=false}
 }
-watch(()=>[props.model.entry_id,props.model.subdomain,props.model.ipv4,props.model.ipv6,props.model.ip_mode],()=>{recordsLoaded.value=false;records.value=[];props.model.adopt_existing=false;props.model.expected_records=undefined});
+watch(()=>[props.model.mode,props.model.entry_id,props.model.subdomain,props.model.ipv4,props.model.ipv6,props.model.ip_mode,props.identity?.ssh_host,props.identity?.ssh_port,props.identity?.bootstrap_user],()=>{inspection++;recordsBusy.value=false;recordsError.value='';recordsLoaded.value=false;records.value=[];plan.value=undefined;props.model.adopt_existing=false;props.model.expected_records=undefined;props.model.plan_id=undefined},{flush:'sync'});
 defineEmits<{reload:[]}>();
 const generating=ref(false),generationError=ref(false);let request:AbortController|undefined;
 function cancel(){request?.abort();request=undefined;generating.value=false}
@@ -27,7 +37,7 @@ async function generate(){
  catch{if(request===current&&!current.signal.aborted)generationError.value=true}
  finally{if(request===current){request=undefined;generating.value=false}}
 }
-watch(()=>props.model.mode,mode=>{if(mode==='ddns'&&!props.model.subdomain)void generate();else if(mode!=='ddns')cancel()},{immediate:true});onUnmounted(cancel);
+watch(()=>props.model.mode,mode=>{if(mode==='ddns'&&!props.model.subdomain)void generate();else if(mode!=='ddns')cancel()},{immediate:true});onUnmounted(()=>{inspection++;cancel()});
 </script>
 <template>
  <ElAlert v-if="loadError" class="settings-field-wide" type="error" :closable="false"><span>{{uiText("Could not load DDNS settings")}}</span> <ElButton link @click="$emit('reload')">{{uiText("Retry")}}</ElButton></ElAlert>
@@ -43,9 +53,13 @@ watch(()=>props.model.mode,mode=>{if(mode==='ddns'&&!props.model.subdomain)void 
    <ElButton :loading="recordsBusy" :disabled="!model.entry_id || !model.subdomain" @click="inspectRecords">{{uiText('Inspect existing DNS records')}}</ElButton>
    <p v-if="recordsError">{{recordsError}}</p>
    <template v-if="recordsLoaded"><pre>{{records.map(record=>`${record.Type} ${record.Value}`).join('\n') || uiText('No existing DNS records')}}</pre>
-    <ElCheckbox v-if="records.length" v-model="model.adopt_existing">{{uiText('Adopt these records only if their addresses match this installation. No records will be deleted or replaced.')}}</ElCheckbox>
+    <template v-if="plan"><p>{{plan.name}}</p><p>{{uiText('Desired addresses')}}</p><pre>{{plan.desired.map(r=>`${r.Type} ${r.Value}`).join('\n')}}</pre>
+    <p v-for="(action,index) in plan.actions" :key="index">{{(action.before || []).map(r=>`${r.Type} ${r.Value}`).join(', ') || '∅'}} → {{(action.after || []).map(r=>`${r.Type} ${r.Value}`).join(', ') || '∅'}}</p>
+    <p v-if="plan.preserved_types?.length">{{uiText('Preserved record types')}}: {{plan.preserved_types.join(', ')}}</p></template>
+    <ElCheckbox v-model="model.adopt_existing">{{uiText('Confirm this plan: adopt the name and apply only the displayed address changes.')}}</ElCheckbox>
    </template>
   </div>
+  <p class="helper settings-field-wide">{{uiText("Enter the previous name relative to the connected zone. The zone apex is not supported as a VPN address.")}}</p>
   <p class="helper settings-field-wide">{{uiText("Automatic addresses are detected on the VPN server. If a selected IP version is unavailable or multiple addresses are found, the operation stops with an explanation.")}}</p>
  </template>
  <ElFormItem v-else :label="uiText('Public VPN address')" required :error="endpointError"><ElInput v-if="model.mode==='manual'" v-model="model.manual" autocomplete="off"/><ElInput v-else :model-value="endpoint" readonly/></ElFormItem>

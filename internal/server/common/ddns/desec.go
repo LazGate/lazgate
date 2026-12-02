@@ -3,6 +3,7 @@ package ddns
 import (
 	"context"
 	"errors"
+	"laz/internal/common/domainname"
 	"net/http"
 )
 
@@ -23,16 +24,20 @@ func (c *DesecClient) Connect(ctx context.Context, e Entry, create bool) (ZoneRe
 		return requestJSON(ctx, c.client, c.base, "Token", method, path, e.Token, body, &found)
 	}
 	status, err := request("GET", path, nil)
-	if err != nil {
+	if err != nil && !(create && isProviderStatus(err, 404)) {
 		return "", err
 	}
 	if status == 404 && create {
 		status, err = request("POST", "/domains/", map[string]string{"name": e.Zone()})
-		if err != nil {
+		if err != nil && !isProviderStatus(err, 400, 409) {
 			return "", err
 		}
 		if status == 400 || status == 409 {
+			createErr := err
 			status, err = request("GET", path, nil)
+			if isProviderStatus(err, 404) && createErr != nil {
+				return "", createErr
+			}
 			if err != nil {
 				return "", err
 			}
@@ -44,8 +49,9 @@ func (c *DesecClient) Connect(ctx context.Context, e Entry, create bool) (ZoneRe
 	if err = providerStatus(status); err != nil {
 		return "", err
 	}
-	if found.Name != e.Zone() {
+	normalized, _ := domainname.Domain(found.Name)
+	if normalized != e.Zone() {
 		return "", errors.New("DDNS: провайдер вернул некорректный ответ")
 	}
-	return ZoneRef(found.Name), nil
+	return ZoneRef(normalized), nil
 }

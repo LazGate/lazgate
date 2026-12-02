@@ -63,6 +63,11 @@ A VPN server named `banana` then uses `banana.myservice.dynv6.net`.
 | Cloudflare | An existing domain managed by Cloudflare DNS. The token needs `Zone:Read` and `DNS:Edit` permissions for that domain. Click **Load domains**, then select it. |
 | Timeweb Cloud | An existing domain managed by Timeweb Cloud DNS and a token permitting domain and DNS management. Click **Load domains**, then select it. |
 
+For dynv6 and deSEC, you can enter the full name of an existing zone manually
+if the token cannot list zones. Connecting an existing zone checks access
+without changing DNS. See [reuse an existing DDNS name](add-server.md#reuse-an-existing-ddns-name)
+for the installation workflow.
+
 ### Use and Manage Providers
 
 **DDNS for new servers** selects the provider suggested during installation.

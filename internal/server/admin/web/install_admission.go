@@ -11,6 +11,7 @@ import (
 	adminauth "laz/internal/server/admin"
 	"laz/internal/server/agent/preflight"
 	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/common/ddns"
 	httpx "laz/internal/server/common/web"
 )
 
@@ -80,6 +81,21 @@ func (a *App) acceptInstallationCheck(w http.ResponseWriter, r *http.Request, in
 	if !ok || !time.Now().Before(entry.Expires) || entry.Principal != principal.IdentityID || entry.Fingerprint != installationFingerprint(r.URL.Path, input) {
 		httpx.Error(w, http.StatusConflict, "Run installation checks again (valid for 180 seconds)")
 		return false
+	}
+	var dnsInput struct {
+		DDNS *ddns.Installation `json:"ddns"`
+		Host string             `json:"ssh_host"`
+	}
+	raw, _ := json.Marshal(input)
+	if err := json.Unmarshal(raw, &dnsInput); err != nil {
+		httpx.Error(w, 400, "Invalid installation input")
+		return false
+	}
+	if dnsInput.DDNS != nil && !dnsInput.DDNS.PlanID.IsZero() {
+		if err := a.networkDNS().AcceptPreview(r.Context(), dnsInput.DDNS, dnsInput.Host); err != nil {
+			ddnsError(w, err)
+			return false
+		}
 	}
 	delete(cache.entries, id)
 	if entry.Report.Snapshot != nil {

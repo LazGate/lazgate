@@ -485,7 +485,7 @@ func (s *Store) expireSettingsSteps(ctx context.Context, tx *sql.Tx, now int64) 
 	expiredFilter, expiredArgs := workqueue.ExpirationPolicy().FilterSQL("m", time.UnixMilli(now), true)
 	query := `select o.id,o.current_message_id,o.current_step,o.draft from server_operations o
 join transport_outbox_messages m on m.actor_id=? and m.id=o.current_message_id
-where o.lock_key is not null and o.kind like '%.update' and o.state<>'restore_failed'
+where o.lock_key is not null and o.kind like '%.update' and o.state not in ('restore_failed','failed','expired')
 and ` + expiredFilter + ` and m.status in ('pending','in_flight','expired')`
 	if s.dialect == persistence.DialectPostgres {
 		query += " for update of m,o"
@@ -514,7 +514,10 @@ and ` + expiredFilter + ` and m.status in ('pending','in_flight','expired')`
 	}
 	for _, v := range steps {
 		result := workqueue.Result{Status: queue.StatusExpired, PublicReason: "Истекло время ожидания шага; запускается откат"}
-		if v.step == workqueue.SettingsCheck {
+		if v.step == workqueue.SettingsDNS || v.step == workqueue.SettingsDNSWait || v.step == workqueue.SettingsCleanup {
+			result.PublicReason = "DDNS: время этапа истекло; выполненные изменения сохранены. Продолжите этап DNS"
+			result.KeepOperationLock = true
+		} else if v.step == workqueue.SettingsCheck {
 			result.PublicReason = "Истекло время ожидания проверки. Настройки не изменены"
 		} else if v.step == workqueue.SettingsRollback || v.step == workqueue.CascadeRollback || v.step == workqueue.CascadeCleanup || v.step == workqueue.SettingsCascadeCleanup {
 			result.PublicReason = "Откат не подтверждён до истечения времени ожидания"

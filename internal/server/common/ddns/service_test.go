@@ -10,6 +10,7 @@ import (
 
 type memoryStore struct {
 	Store
+	plans   map[util.UUID]Plan
 	entries map[util.UUID]Entry
 	fail    bool
 }
@@ -93,6 +94,52 @@ func TestServiceTokenReplacementAndRecovery(t *testing.T) {
 		t.Fatal("duplicate reached provider", err)
 	}
 	if _, err = s.Check(ctx, e.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (s *memoryStore) SaveDDNSPlan(_ context.Context, p Plan) error {
+	if s.plans == nil {
+		s.plans = map[util.UUID]Plan{}
+	}
+	s.plans[p.ID] = p
+	return nil
+}
+func (s *memoryStore) GetDDNSPlan(_ context.Context, id util.UUID) (Plan, error) {
+	p, ok := s.plans[id]
+	if !ok {
+		return p, ErrPlanChanged
+	}
+	return p, nil
+}
+func (s *memoryStore) ActiveDDNSPlan(_ context.Context, name string, node util.UUID) (*Plan, error) {
+	for _, p := range s.plans {
+		if p.Started && !p.Done && p.Name == name {
+			if p.NodeID != node {
+				return nil, ErrOccupied
+			}
+			return &p, nil
+		}
+	}
+	return nil, nil
+}
+
+func TestIDNEquivalentZoneEditAndDuplicate(t *testing.T) {
+	e := Entry{ID: util.New(), Name: "fixture", Provider: Desec, Domain: "xn--bcher-kva.example", Token: "fixture-only"}
+	st := &memoryStore{entries: map[util.UUID]Entry{e.ID: e}}
+	s := New(st)
+	s.providers[Desec] = registrarFunc(func(_ context.Context, e Entry, create bool) (ZoneRef, error) {
+		if create || e.Domain != "xn--bcher-kva.example" {
+			t.Fatal(e.Domain, create)
+		}
+		return ZoneRef(e.Domain), nil
+	})
+	in := Input{Name: "updated", Provider: Desec, Domain: "BÜCHER.example.", Token: ""}
+	if _, err := s.Save(context.Background(), e.ID, in); err != nil {
+		t.Fatal(err)
+	}
+	in.Token = "fixture-only"
+	if _, err := s.Save(context.Background(), util.UUID{}, in); !errors.Is(err, ErrDuplicate) {
 		t.Fatal(err)
 	}
 }

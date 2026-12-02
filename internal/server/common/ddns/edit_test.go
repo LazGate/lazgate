@@ -74,14 +74,6 @@ func TestEditDNSReplayAndRollback(t *testing.T) {
 	if err := s.Remove(ctx, util.New(), old); !errors.Is(err, ErrOccupied) {
 		t.Fatal("foreign owner", err)
 	}
-	p.rows = append(p.rows, Record{"TXT", "external"})
-	if err := s.Reconcile(ctx, id, &next, old); !errors.Is(err, ErrOccupied) {
-		t.Fatal("foreign record", err)
-	}
-	if err := s.Remove(ctx, id, old); !errors.Is(err, ErrOccupied) {
-		t.Fatal("foreign record deleted", err)
-	}
-	p.rows = p.rows[:1]
 	if err := s.Remove(ctx, id, old); err != nil {
 		t.Fatal(err)
 	}

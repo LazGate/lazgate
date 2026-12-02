@@ -281,6 +281,9 @@ func (i *Installer) Handle(ctx context.Context, m queue.Message) (operations.Res
 	if result, ok := operations.CertificateWait(err); ok {
 		return result, nil
 	}
+	if result, ok := operations.DNSProviderWait(err); ok {
+		return result, err
+	}
 	if errors.Is(err, ddns.ErrDNSPending) {
 		return operations.Result{RetryAt: time.Now().Add(15 * time.Second), PublicReason: err.Error()}, err
 	}
@@ -474,6 +477,13 @@ func (i *Installer) HandleCancellation(ctx context.Context, m queue.Message) (op
 		if err != nil {
 			return operations.Result{Status: queue.StatusPending, RetryAt: time.Now().Add(15 * time.Second), PublicReason: "Waiting for certificate issuance before cancellation"}, err
 		}
+	}
+	var state installState
+	if err := json.Unmarshal(m.Payload, &state); err != nil {
+		return operations.Result{}, err
+	}
+	if err := ddns.New(i.store).Cancel(ctx, state.NodeID, state.Input.DDNS); err != nil {
+		return operations.Result{}, err
 	}
 	return operations.Result{Status: queue.StatusFailed, OperationState: "cancelled", PublicReason: "Installation cancelled"}, nil
 }

@@ -13,7 +13,7 @@ func TestFreshDatabaseBaseline(t *testing.T) {
 		source  fs.FS
 		version int
 	}{
-		{"main", migrationDir, migrationFS, 2},
+		{"main", migrationDir, migrationFS, 3},
 		{"auth", authMigrationDir, authMigrationFS, 1},
 	} {
 		items, err := fs.ReadDir(source.source, source.dir)
@@ -30,7 +30,7 @@ func TestFreshDatabaseBaseline(t *testing.T) {
 	for name, db := range map[string]*sql.DB{"main": st.db, "auth": st.authDB} {
 		expected := 1
 		if name == "main" {
-			expected = 2
+			expected = 3
 		}
 		var count, maxVersion int
 		if err := db.QueryRow(`select count(*), max(version_id) from goose_db_version where is_applied = true and version_id > 0`).Scan(&count, &maxVersion); err != nil || count != expected || maxVersion != expected {

@@ -137,6 +137,8 @@ python3 -m unittest discover -s deploy/dev -p 'test_*.py'
 PostgreSQL integration requires `LAZ_TEST_POSTGRES_URL`; an unset variable means
 those tests are skipped, not passed against PostgreSQL.
 
+For the integration database, use a UTF-8 locale with Unicode-aware case mapping, such as `en_US.UTF-8`. The unlocalized `C` locale does not exercise Cyrillic case-insensitive search correctly.
+
 Use `make frontend-dev` for the existing Vite development flow.
 Keep readable English strings in application code, translations in locale catalogs,
 and context for ambiguous strings. Validate all three interfaces: admin, client,

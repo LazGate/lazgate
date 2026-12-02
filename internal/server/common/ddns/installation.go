@@ -3,6 +3,7 @@ package ddns
 import (
 	"context"
 	"errors"
+	"fmt"
 	"laz/internal/common/domainname"
 	"net"
 	"net/netip"
@@ -14,6 +15,7 @@ import (
 
 // Installation contains no provider credentials. It is safe to persist in the operation.
 type Installation struct {
+	PlanID          util.UUID `json:"plan_id,omitempty"`
 	AdoptExisting   bool      `json:"adopt_existing,omitempty"`
 	ExpectedRecords []Record  `json:"expected_records,omitempty"`
 	EntryID         util.UUID `json:"entry_id"`
@@ -41,7 +43,7 @@ type RecordProvider interface {
 	CreateRecord(context.Context, Entry, string, Record) error
 }
 
-var ErrOccupied = errors.New("DDNS: имя уже занято. Выберите другой поддомен")
+var ErrOccupied = errors.New("DDNS: имя связано с другой нодой или требует просмотра и подтверждения плана")
 var ErrDNSPending = errors.New("DDNS: ожидание распространения DNS-записей")
 
 func PublicIP(value string, v4 bool) bool {
@@ -120,111 +122,9 @@ func (s *Service) InstallationName(ctx context.Context, in *Installation) (strin
 	return name, nil
 }
 
-// Publish adopts only explicitly selected, unchanged, matching records. Ready is persisted before the first write,
-// allowing a replay to recognize an exact subset of its own desired records.
+// Publish uses the same durable plan executor as edits and removal.
 func (s *Service) Publish(ctx context.Context, nodeID util.UUID, in *Installation) error {
-	if in == nil {
-		return nil
-	}
-	if nodeID.IsZero() {
-		return errors.New("DDNS: не указан сервер для DNS-записей")
-	}
-	name, err := s.InstallationName(ctx, in)
-	if err != nil {
-		return err
-	}
-	if in.IPv4 == "auto" || in.IPv6 == "auto" {
-		return errors.New("DDNS: публичные адреса ещё не определены")
-	}
-	hs, ok := s.store.(HostStore)
-	if !ok {
-		return errors.New("DDNS: хранилище адресов недоступно")
-	}
-	host, err := hs.ReserveDDNSHost(ctx, Host{Name: name, EntryID: in.EntryID, NodeID: nodeID, IPv4: in.IPv4, IPv6: in.IPv6})
-	if err != nil {
-		return err
-	}
-	e, err := s.store.GetDDNS(ctx, in.EntryID)
-	if err != nil {
-		return errors.New("DDNS: выбранная запись не найдена")
-	}
-	provider, ok := s.providers[e.Provider].(RecordProvider)
-	if !ok {
-		return errors.New("DDNS: провайдер не поддерживается")
-	}
-	records, err := provider.Records(ctx, e, in.Subdomain)
-	if err != nil {
-		return err
-	}
-	desired := []Record{}
-	if in.IPv4 != "" {
-		desired = append(desired, Record{"A", in.IPv4})
-	}
-	if in.IPv6 != "" {
-		desired = append(desired, Record{"AAAA", in.IPv6})
-	}
-	if !host.Ready {
-		if len(records) > 0 && (!in.AdoptExisting || !sameRecords(records, in.ExpectedRecords)) {
-			return ErrOccupied
-		}
-		// Adoption is limited to already matching A/AAAA data. No external
-		// record is deleted or overwritten, even with explicit adoption.
-		for _, record := range records {
-			matched := false
-			for _, want := range desired {
-				if record.Type == want.Type && equalIP(record.Value, want.Value) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				return ErrOccupied
-			}
-		}
-		if err = hs.ReadyDDNSHost(ctx, host); err != nil {
-			return err
-		}
-	}
-	seen := map[string]bool{}
-	for _, r := range records {
-		matched := false
-		for _, want := range desired {
-			if r.Type == want.Type && equalIP(r.Value, want.Value) && !seen[r.Type] {
-				matched = true
-				seen[r.Type] = true
-				break
-			}
-		}
-		if !matched {
-			return ErrOccupied
-		}
-	}
-	for _, r := range desired {
-		if !seen[r.Type] {
-			if err = provider.CreateRecord(ctx, e, in.Subdomain, r); err != nil {
-				return err
-			}
-		}
-	}
-	actual, err := provider.Records(ctx, e, in.Subdomain)
-	if err != nil {
-		return err
-	}
-	if len(actual) != len(desired) {
-		return ErrOccupied
-	}
-	for _, want := range desired {
-		count := 0
-		for _, r := range actual {
-			if want.Type == r.Type && equalIP(want.Value, r.Value) {
-				count++
-			}
-		}
-		if count != 1 {
-			return ErrOccupied
-		}
-	}
-	return nil
+	return s.change(ctx, nodeID, in, nil, false)
 }
 func equalIP(a, b string) bool {
 	x, e := netip.ParseAddr(a)
@@ -232,16 +132,63 @@ func equalIP(a, b string) bool {
 	return e == nil && f == nil && x == y
 }
 
+// DNSObservation is independent from provider API confirmation and certificates.
+type DNSObservation struct {
+	Family   string
+	Expected string
+	Actual   []string
+	Reason   string
+}
+type DNSPendingError struct {
+	Host         string
+	Observations []DNSObservation
+}
+
+func (e *DNSPendingError) Error() string {
+	return fmt.Sprintf("%s: %s; точка проверки: системный резолвер LazGate; ответы: %+v; повторите этап DNS", ErrDNSPending, e.Host, e.Observations)
+}
+func (e *DNSPendingError) Unwrap() error { return ErrDNSPending }
 func WaitDNS(ctx context.Context, host string, in *Installation) error {
 	if in == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if DNSMatches(ctx, net.DefaultResolver, host, in) {
+	observations, matched := ObserveDNS(ctx, net.DefaultResolver, host, in)
+	if matched {
 		return nil
 	}
-	return ErrDNSPending
+	return &DNSPendingError{host, observations}
+}
+func ObserveDNS(ctx context.Context, r Resolver, host string, in *Installation) ([]DNSObservation, bool) {
+	out := []DNSObservation{}
+	matched := true
+	for _, family := range []string{"ip4", "ip6"} {
+		want := in.IPv4
+		if family == "ip6" {
+			want = in.IPv6
+		}
+		ips, err := r.LookupNetIP(ctx, family, host)
+		observation := DNSObservation{Family: family, Expected: want, Actual: []string{}}
+		for _, ip := range ips {
+			observation.Actual = append(observation.Actual, ip.String())
+		}
+		var dnsErr *net.DNSError
+		missing := errors.As(err, &dnsErr) && dnsErr.IsNotFound
+		if err != nil && !missing {
+			observation.Reason = "ошибка или таймаут резолвера"
+			matched = false
+		}
+		if want == "" {
+			if len(ips) > 0 {
+				matched = false
+			}
+		} else if err != nil || len(ips) != 1 || !equalIP(ips[0].String(), want) {
+			matched = false
+		}
+		out = append(out, observation)
+	}
+	return out, matched
 }
 
 type Resolver interface {
@@ -249,27 +196,8 @@ type Resolver interface {
 }
 
 func DNSMatches(ctx context.Context, r Resolver, host string, in *Installation) bool {
-	for _, family := range []string{"ip4", "ip6"} {
-		want := in.IPv4
-		if family == "ip6" {
-			want = in.IPv6
-		}
-		ips, err := r.LookupNetIP(ctx, family, host)
-		if want == "" {
-			var dnsErr *net.DNSError
-			if err != nil && !(errors.As(err, &dnsErr) && dnsErr.IsNotFound) {
-				return false
-			}
-			if len(ips) > 0 {
-				return false
-			}
-			continue
-		}
-		if err != nil || len(ips) != 1 || !equalIP(ips[0].String(), want) {
-			return false
-		}
-	}
-	return true
+	_, ok := ObserveDNS(ctx, r, host, in)
+	return ok
 }
 
 func sameRecords(left, right []Record) bool {
@@ -280,7 +208,7 @@ func sameRecords(left, right []Record) bool {
 	for _, a := range left {
 		found := false
 		for i, b := range right {
-			if !used[i] && a.Type == b.Type && a.Value == b.Value {
+			if !used[i] && a.Type == b.Type && (a.Value == b.Value || (a.Type == "A" || a.Type == "AAAA") && equalIP(a.Value, b.Value)) {
 				used[i] = true
 				found = true
 				break

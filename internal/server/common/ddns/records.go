@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"laz/internal/common/domainname"
 	"net/url"
 	"strconv"
 	"strings"
@@ -23,7 +24,7 @@ func (c *Dynv6Client) Records(ctx context.Context, e Entry, name string) ([]Reco
 	}
 	out := []Record{}
 	for _, r := range rows {
-		if r.Name == name || strings.TrimSuffix(r.Name, ".") == name+"."+e.Zone() {
+		if recordNameMatches(r.Name, name, e.Zone()) {
 			out = append(out, Record{r.Type, r.Data})
 		}
 	}
@@ -51,7 +52,7 @@ func (c *DesecClient) Records(ctx context.Context, e Entry, name string) ([]Reco
 	}
 	out := []Record{}
 	for _, r := range rows {
-		if r.Subname == name {
+		if recordNameMatches(r.Subname, name, e.Zone()) {
 			for _, v := range r.Records {
 				out = append(out, Record{r.Type, v})
 			}
@@ -82,7 +83,7 @@ func (c *CloudflareClient) Records(ctx context.Context, e Entry, name string) ([
 			return nil, err
 		}
 		for _, row := range r.Result {
-			if row.Name == fqdn {
+			if recordNameMatches(row.Name, name, e.Zone()) {
 				if row.Proxied {
 					return nil, ErrOccupied
 				}
@@ -101,32 +102,19 @@ func (c *CloudflareClient) CreateRecord(ctx context.Context, e Entry, name strin
 }
 
 func (c *TimewebClient) Records(ctx context.Context, e Entry, name string) ([]Record, error) {
-	fqdn := name + "." + e.Zone()
-	var result struct {
-		DNSRecords []struct {
-			Type string
-			Data struct{ Value string }
-		} `json:"dns_records"`
-	}
-	status, err := requestJSON(ctx, c.client, c.base, "Bearer", "GET", "/domains/"+fqdn+"/dns-records", e.Token, nil, &result)
+	rows, err := c.listRecords(ctx, e, name)
 	if err != nil {
 		return nil, err
 	}
-	if status == 404 {
-		return []Record{}, nil
-	}
-	if err = providerStatus(status); err != nil {
-		return nil, err
-	}
 	out := []Record{}
-	for _, r := range result.DNSRecords {
+	for _, r := range rows {
 		out = append(out, Record{r.Type, r.Data.Value})
 	}
 	return out, nil
 }
 func (c *TimewebClient) CreateRecord(ctx context.Context, e Entry, name string, r Record) error {
 	// Timeweb requires the subdomain to exist before records can be added.
-	status, err := requestJSON(ctx, c.client, c.base, "Bearer", "POST", "/domains/"+e.Domain+"/subdomains/"+name+"."+e.Subdomain, e.Token, nil, nil)
+	status, err := requestJSON(ctx, c.client, c.base, "Bearer", "POST", "/domains/"+e.Domain+"/subdomains/"+name+"."+e.Subdomain, e.Token, nil, nil, 400, 409)
 	if err != nil {
 		return err
 	}
@@ -140,4 +128,23 @@ func (c *TimewebClient) CreateRecord(ctx context.Context, e Entry, name string, 
 		return err
 	}
 	return providerStatus(status)
+}
+
+func recordNameMatches(value, name, zone string) bool {
+	normalize := func(value string) (string, error) {
+		if !strings.Contains(strings.TrimSuffix(strings.TrimSpace(value), "."), ".") {
+			return domainname.Label(value)
+		}
+		return domainname.Domain(value)
+	}
+	v, err := normalize(value)
+	if err != nil {
+		return false
+	}
+	n, err := normalize(name)
+	if err != nil {
+		return false
+	}
+	z, err := domainname.Domain(zone)
+	return err == nil && (v == n || v == n+"."+z)
 }

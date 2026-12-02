@@ -5,6 +5,8 @@ import { uiLanguage } from '@shared/uiText';
 import { uiText } from '@shared/uiText';
 import { addressErrors, ddnsPayload, publicIP, type PublicAddress } from './publicAddress';
 import PublicAddressFields from './PublicAddressFields.vue';
+import { adminContext } from '../context';
+import type { AdminSession } from '../session';
 import { generateSubdomain } from '@shared/subdomainGenerator';
 vi.mock('@shared/subdomainGenerator',()=>({generateSubdomain:vi.fn(async()=> 'silver-comet')}));
 afterEach(()=>{uiLanguage.value='ru';vi.unstubAllGlobals()});
@@ -51,5 +53,22 @@ it('shows generated name and localized auto values without overwriting manual in
   v4.value='auto';v4.dispatchEvent(new Event('input',{bubbles:true}));await nextTick();expect(d.ipv4).toBe('auto');
   i18n.global.locale.value='ru';await nextTick();expect(v4.value).toBe('Автоматически');
   d.ip_mode='v4';await nextTick();expect(host.querySelector('input[aria-label="IPv6"]')).toBeNull();
+ }finally{app.unmount();host.remove()}
+});
+
+it('discards late plan responses after parameter changes and clears confirmation',async()=>{
+ vi.stubGlobal('matchMedia',()=>({matches:false,addEventListener(){},removeEventListener(){}}));
+ let resolve:(value:unknown)=>void=()=>{};
+ const json=vi.fn(()=>new Promise(r=>{resolve=r}));
+ const d=reactive(draft());d.ipv4='8.8.8.8';d.ip_mode='v4';d.ipv6='';
+ const host=document.createElement('div');document.body.append(host);
+ const app=createApp(()=>h(PublicAddressFields,{model:d,choices,endpoint:'vpn.example',errors:{},loading:false,loadError:false}));
+ app.use(createAppI18n('en'));app.provide(adminContext,{json} as unknown as AdminSession);app.mount(host);
+ const inspect=()=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.includes('Inspect existing DNS records'))!;
+ const result={plan:{id:'plan-1',name:'vpn.example',initial:[{Type:'A',Value:'1.1.1.1'}],desired:[{Type:'A',Value:'8.8.8.8'}],actions:[],preserved_types:[]},resolved:{ipv4:'8.8.8.8',ipv6:''}};
+ try{
+  inspect().click();await nextTick();d.subdomain='different';await nextTick();resolve(result);await nextTick();await nextTick();expect(d.plan_id).toBeUndefined();expect(host.textContent).not.toContain('1.1.1.1');
+  inspect().click();await nextTick();resolve(result);await vi.waitFor(()=>expect(d.plan_id).toBe('plan-1'));
+  d.adopt_existing=true;d.ipv4='9.9.9.9';await nextTick();expect(d.plan_id).toBeUndefined();expect(d.adopt_existing).toBe(false);
  }finally{app.unmount();host.remove()}
 });

@@ -2,7 +2,6 @@ package operations
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"laz/internal/common/queue"
 	"laz/internal/common/util"
@@ -68,6 +67,9 @@ func TestNetworkUpdateOrderAndRollback(t *testing.T) {
 			for i := 0; i < 10; i++ {
 				r, err := h.Handle(context.Background(), msg)
 				if err != nil {
+					if (fail == SettingsDNS || fail == SettingsCleanup) && !r.RetryAt.IsZero() && len(r.Next) == 0 {
+						break
+					}
 					t.Fatal(err)
 				}
 				if len(r.Next) == 0 {
@@ -81,6 +83,12 @@ func TestNetworkUpdateOrderAndRollback(t *testing.T) {
 			if fail == "" {
 				if !reflect.DeepEqual(calls, []string{"network", "dns", "waitDNS", "apply", "cleanup", "publish"}) {
 					t.Fatal(calls)
+				}
+			} else if fail == SettingsDNS || fail == SettingsCleanup {
+				for _, call := range calls {
+					if call == "restoreDNS" || call == "restoreVPN" {
+						t.Fatal("rolled back unknown DNS result")
+					}
 				}
 			} else {
 				if calls[len(calls)-2] != "restoreDNS" || calls[len(calls)-1] != "restoreVPN" {
@@ -104,11 +112,7 @@ func TestDNSWaitDoesNotApplyBeforePropagation(t *testing.T) {
 	}
 	p.DNSDeadlineMS = 1
 	r, err = h.Handle(context.Background(), p.Message(SettingsDNSWait))
-	if err != nil || r.Status != queue.StatusFailed || r.Next[0].Type != SettingsRollback {
+	if err != nil || r.Status != queue.StatusFailed || len(r.Next) != 0 || !r.KeepOperationLock || r.PublicReason == "" {
 		t.Fatal(r, err)
-	}
-	var restored SettingsUpdate
-	if err = json.Unmarshal(r.Next[0].Payload, &restored); err != nil || restored.OperationID != p.OperationID {
-		t.Fatal(err)
 	}
 }
