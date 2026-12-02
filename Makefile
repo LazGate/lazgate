@@ -70,3 +70,4 @@ installer-check:
 	python3 deploy/test_installer_engine.py
 	python3 deploy/test_dependency_pins.py
 	shellcheck deploy/install.sh deploy/install-server.sh deploy/installer-bootstrap.sh internal/installer/native.sh
+	shellcheck -s sh internal/installer/host-lock.sh

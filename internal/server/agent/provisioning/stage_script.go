@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"laz/internal/common/util"
+	"laz/internal/server/agent/provisioning/uninstall"
 	"strings"
 )
 
@@ -168,8 +169,7 @@ rm input-values
 atomic state running
 atomic state waiting
 # Node-wide serialization includes all protocols and operations.
-exec 9>` + ShellQuote(stageRoot+"/execution.lock") + `
-flock -w 300 9 || { echo 'Another provisioning stage holds the host lock; wait exceeded'; exit 75; }
+` + uninstall.HostLockScript + `
 atomic state running
 perform() {
  cancelled

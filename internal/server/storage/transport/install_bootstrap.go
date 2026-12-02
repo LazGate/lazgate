@@ -11,8 +11,9 @@ import (
 )
 
 type installationCheckpoint struct {
-	Message queue.Message `json:"message"`
-	LockKey string        `json:"lock_key"`
+	CleanupOperationID util.UUID     `json:"cleanup_operation_id,omitempty"`
+	Message            queue.Message `json:"message"`
+	LockKey            string        `json:"lock_key"`
 }
 
 func (s *Store) QueueBootstrap(ctx context.Context, id, nodeID util.UUID, m queue.Message) error {
@@ -25,7 +26,7 @@ func (s *Store) QueueBootstrap(ctx context.Context, id, nodeID util.UUID, m queu
 	if err = s.queryRowTx(ctx, tx, s.bind("select lock_key from server_operations where id=? and current_step='install.bootstrap' and state='running'"), id).Scan(&lock); err != nil {
 		return err
 	}
-	raw, err := json.Marshal(installationCheckpoint{m, lock})
+	raw, err := json.Marshal(installationCheckpoint{Message: m, LockKey: lock})
 	if err != nil {
 		return err
 	}

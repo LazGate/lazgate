@@ -88,6 +88,18 @@ values(?,?,'install.bootstrap',?,?,?)`), bootstrapID, id, state, reason, now); e
 }
 
 func (s *Store) StartOperation(ctx context.Context, op workqueue.Operation, lockKey string, first queue.Message) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = s.startOperationTx(ctx, tx, op, lockKey, first); err != nil {
+		return err
+	}
+	return s.commitOutbox(tx)
+}
+
+func (s *Store) startOperationTx(ctx context.Context, tx *sql.Tx, op workqueue.Operation, lockKey string, first queue.Message) error {
 	var draft string
 	if first.Type == workqueue.SettingsCheck || first.Type == workqueue.SettingsApply || first.Type == workqueue.SettingsNetwork || first.Type == workqueue.CascadePrepare {
 		if s.box == nil {
@@ -99,11 +111,6 @@ func (s *Store) StartOperation(ctx context.Context, op workqueue.Operation, lock
 		}
 		draft = string(sealed)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	result, err := s.execTx(ctx, tx, s.bind(`insert into server_operations
 (id,node_id,node_name,kind,initiator,state,current_step,current_message_id,lock_key,draft,started_at_ms)
 values(?,?,?,?,?,'running',?,?,?,?,?) on conflict(lock_key) do nothing`),
@@ -127,7 +134,7 @@ values(?,?,?,?,?,'running',?,?,?,?,?) on conflict(lock_key) do nothing`),
 	if err := s.operationChanged(ctx, tx, op.ID); err != nil {
 		return err
 	}
-	return s.commitOutbox(tx)
+	return nil
 }
 
 func (s *Store) OperationDraft(ctx context.Context, id util.UUID) (workqueue.SettingsUpdate, error) {
@@ -253,6 +260,23 @@ func (s *Store) GetOperation(ctx context.Context, id util.UUID) (workqueue.Opera
 	op, err := scanOperation(s.queryRowTx(ctx, tx, s.bind("select "+operationColumns+" from server_operations where id=?"), id))
 	if err != nil {
 		return op, err
+	}
+	if strings.HasSuffix(op.Kind, ".install") {
+		var raw string
+		if err = s.queryRowTx(ctx, tx, s.bind("select draft from server_operations where id=?"), id).Scan(&raw); err != nil {
+			return op, err
+		}
+		if raw != "" {
+			plain, e := s.box.Decrypt([]byte(raw))
+			if e != nil {
+				return op, e
+			}
+			var checkpoint installationCheckpoint
+			if e = json.Unmarshal(plain, &checkpoint); e != nil {
+				return op, e
+			}
+			op.CleanupOperationID = checkpoint.CleanupOperationID
+		}
 	}
 	if op.Kind == "cascade.update" || strings.HasSuffix(op.Kind, ".update") {
 		var raw string

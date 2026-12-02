@@ -57,6 +57,9 @@ class NativeLifecycleTest(unittest.TestCase):
                 'set -- '+extra_env.pop('TEST_PHASE', 'reserve')+'\nLAZ_INSTALLER_STATE='+str(self.base)+'\nLAZ_DOMAIN=panel.example.com\nLAZ_NAME=LazGate\nLAZ_TIMEZONE=UTC\nLAZ_INSTALLER_RELEASE=v1.2.3\nroot=/opt/lazgate'
                 + source.split("root=/opt/lazgate", 1)[1].split('safe "$root"; safe "$root/.lazgate-installation"; safe "$sites"\nlock\nexport', 1)[0]
             )
+        # Host lock is exercised by the disposable root fixtures; this harness
+        # mocks privileged commands and redirects only the ownership filesystem.
+        source = source.replace('source "$(dirname "$0")/host-lock.sh"', ":")
         source = source.replace("/opt/lazgate", str(self.root))
         source = source.replace("/etc/systemd/system", str(self.units))
         mocks = r'''

@@ -41,6 +41,7 @@ func ExpirationPolicy() queue.ExpirationPolicy {
 		lifetimes[step] = SettingsStepLifetime
 	}
 	lifetimes["hysteria.uninstall.cleanup"] = HysteriaStepLifetime
+	lifetimes["vpn.cleanup.adopt"] = HysteriaStepLifetime
 	for _, step := range []string{"addresses", "dns", "dns_wait", "prepare", "launch", "poll", "handoff", "register", "agent", "verify", "wait_agent", "apply_settings", "done"} {
 		lifetimes["awg.install."+step] = AWGQueueLifetime
 	}

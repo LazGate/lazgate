@@ -66,6 +66,9 @@ func (s *Store) RetryInstallation(ctx context.Context, id util.UUID) error {
 	if err = json.Unmarshal(plain, &checkpoint); err != nil {
 		return err
 	}
+	if !checkpoint.CleanupOperationID.IsZero() {
+		return errors.New("installation cleanup was requested; this checkpoint cannot be resumed; start a new installation")
+	}
 	m := checkpoint.Message
 	if !installationStep(m.Type) || checkpoint.LockKey == "" {
 		return errors.New("installation recovery state is unavailable")

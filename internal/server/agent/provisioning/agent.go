@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"laz/internal/common/agentlayout"
+	"laz/internal/server/agent/provisioning/uninstall"
 	"math/big"
 	"net"
 	"strconv"
@@ -106,7 +107,7 @@ func AgentActivationScript(binary string) string {
 	default:
 		panic("invalid agent namespace")
 	}
-	return "set -eu\nsudo systemd-analyze verify /etc/systemd/system/" + binary + ".service\nsudo systemctl daemon-reload\nsudo systemctl enable " + binary + "\nsudo systemctl restart " + binary + "\nsudo systemctl is-active --quiet " + binary
+	return "set -eu\nsudo systemd-analyze verify /etc/systemd/system/" + binary + ".service\nsudo systemctl daemon-reload\nsudo systemctl enable " + binary + "\nsudo systemctl restart " + binary + "\nsudo systemctl is-active --quiet " + binary + "\nsudo -n sh -c " + ShellQuote(uninstall.FinishScript(uninstall.Component(strings.TrimSuffix(strings.TrimPrefix(binary, "lazgate-"), "-agent"))))
 }
 
 func initialAgentFiles(input AgentInstallScriptInput, user, binary, unit string) string {
@@ -182,7 +183,7 @@ func (b *sshOutput) Write(p []byte) (int, error) {
 
 func RunSSH(ctx context.Context, conn *ssh.Client, script string) (output string, runErr error) {
 	details := &sshActionDetails{Host: conn.RemoteAddr().String(), Command: script}
-	finish, err := beginSSHAction(ctx, conn.User(), details)
+	finish, err := beginSSHAction(ctx, "root", details)
 	if err != nil {
 		return "", fmt.Errorf("persist SSH action start: %w", err)
 	}
@@ -206,7 +207,14 @@ func RunSSH(ctx context.Context, conn *ssh.Client, script string) (output string
 	var stdout, stderr sshOutput
 	session.Stdout, session.Stderr = &stdout, &stderr
 	session.Stdin = strings.NewReader(script)
-	err = session.Run("sh -s")
+	command := "sh -s"
+	if ctx.Value(observationOnlyKey{}) != true && ctx.Value(hostLockBypassKey{}) != true {
+		command = "sh -c " + ShellQuote(uninstall.HostLockScript+"exec sh -s")
+		if conn.User() != "root" {
+			command = "sudo -n " + command
+		}
+	}
+	err = session.Run(command)
 	var exit *ssh.ExitError
 	if err == nil {
 		code := 0

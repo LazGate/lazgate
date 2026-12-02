@@ -3,6 +3,7 @@ package native
 import (
 	"fmt"
 	agentprovisioning "laz/internal/server/agent/provisioning"
+	"laz/internal/server/agent/provisioning/uninstall"
 	"strings"
 )
 
@@ -38,7 +39,7 @@ func awgLaunchScript(s InterfaceOptions) string {
 		return "echo 'Invalid AWG subnet' >&2; exit 1"
 	}
 	command := fmt.Sprintf(`#!/bin/sh
-set -eu
+`+strings.ReplaceAll(uninstall.HostLockScript+uninstall.PrepareScript(uninstall.AmneziaModule)+uninstall.PrepareScript(uninstall.AmneziaTools), "%", "%%")+`set -eu
 umask 077
 cd /var/lib/lazgate-amnezia-agent/provision
 exec 9>install.lock

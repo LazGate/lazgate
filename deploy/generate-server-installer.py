@@ -46,7 +46,7 @@ trap 'rm -rf "$runtime"' EXIT
 trap 'exit 130' HUP INT TERM
 '''
 header = header.replace("release='@LAZGATE_RELEASE@'", "release='" + (args.release or '@LAZGATE_RELEASE@') + "'")
-for name in ('runner.py', 'reserve.py', 'native.sh', 'defaults.json', 'release.json'):
+for name in ('runner.py', 'reserve.py', 'native.sh', 'defaults.json', 'release.json', 'caddy-uninstall.sh', 'host-lock.sh'):
     data = (runtime / name).read_bytes()
     if name == 'release.json' and args.release:
         data = (json.dumps({'version': args.release}) + '\n').encode()

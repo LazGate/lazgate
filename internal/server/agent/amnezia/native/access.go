@@ -62,18 +62,11 @@ func (c *Client) ProvisionAccess(ctx context.Context, conn *ssh.Client, state Ac
 	if err != nil {
 		return err
 	}
-	script := fmt.Sprintf(`set -eu
-owner=%s
-if test -f /var/lib/lazgate-amnezia-agent/provision/owner; then
- test "$(cat /var/lib/lazgate-amnezia-agent/provision/owner)" = "$owner"
-else
-%s
- install -d -m 700 /var/lib/lazgate-amnezia-agent/provision
- printf '%%s\n' "$owner" > /var/lib/lazgate-amnezia-agent/provision/owner
- chmod 600 /var/lib/lazgate-amnezia-agent/provision/owner
-fi
-%s
-`, agentprovisioning.ShellQuote(state.InstallationID.String()), accessGuards(in), userScript)
+	script, err := agentprovisioning.OwnBootstrap(state.InstallationID, awgAdmin, accessGuards(in), userScript)
+	if err != nil {
+		return err
+	}
+
 	if _, err := agentprovisioning.RunSSH(ctx, conn, script); err != nil {
 		return err
 	}

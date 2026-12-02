@@ -604,11 +604,18 @@ func (a *App) uninstallHysteria2Node(w http.ResponseWriter, r *http.Request, nod
 	principal, _ := adminauthsvc.PrincipalFromContext(r.Context())
 	state.EventPrincipal = principal.IdentityID
 	msg := agenthysteria.NewHysteriaUninstallMessage(operationID, state)
-	if !a.startOperation(w, r, workqueue.Operation{ID: operationID, NodeID: nodeID, NodeName: state.Node.Name, Kind: "hysteria2.uninstall"}, "node:"+nodeID.String(), msg) {
+	kind := "vpn.cleanup"
+	scheduled := "Очистка VPS запланирована. Регистрация ноды будет сохранена."
+	if strings.HasSuffix(r.URL.Path, "/adopt-uninstall") {
+		msg = agenthysteria.NewUninstallAdoptionMessage(operationID, state)
+		kind = "vpn.cleanup.adopt"
+		scheduled = "Запланирована проверка происхождения установки. Удаление не выполняется."
+	}
+	if !a.startOperation(w, r, workqueue.Operation{ID: operationID, NodeID: nodeID, NodeName: state.Node.Name, Kind: kind}, "node:"+nodeID.String(), msg) {
 		return
 	}
 	a.recordAudit(r, auditsvc.Event{
-		Action:     "nodes.hysteria_uninstall",
+		Action:     "nodes." + kind,
 		EntityType: "node",
 		EntityID:   nodeID,
 		Details:    map[string]any{"operation_id": operationID, "name": state.Node.Name},
@@ -617,11 +624,11 @@ func (a *App) uninstallHysteria2Node(w http.ResponseWriter, r *http.Request, nod
 		Type:        "hysteria.uninstall.scheduled",
 		EntityType:  "node",
 		EntityID:    nodeID,
-		Message:     "Удаление Hysteria2 VPS запланировано.",
+		Message:     scheduled,
 		PayloadJSON: jsonString(map[string]any{"operation_id": operationID, "status": "scheduled", "node_id": nodeID, "node_name": state.Node.Name}),
 	})
 	httpx.JSON(w, http.StatusAccepted, map[string]any{
-		"operation":    map[string]any{"id": operationID, "type": "hysteria2.uninstall", "status": "scheduled"},
+		"operation":    map[string]any{"id": operationID, "type": kind, "status": "scheduled"},
 		"operation_id": operationID,
 		"node":         NodeItem(state.Node),
 	})
@@ -674,7 +681,7 @@ func (a *App) nodeSubroutes(w http.ResponseWriter, r *http.Request) {
 		a.createNodeCommand(w, r, id)
 		return
 	}
-	if len(parts) == 2 && parts[1] == "uninstall-hysteria2" {
+	if len(parts) == 2 && (parts[1] == "uninstall-hysteria2" || parts[1] == "cleanup-vps" || parts[1] == "adopt-uninstall") {
 		a.uninstallHysteria2Node(w, r, id)
 		return
 	}

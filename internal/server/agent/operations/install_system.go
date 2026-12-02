@@ -94,7 +94,7 @@ func (h InstallSystemHandler) Handle(ctx context.Context, m queue.Message) (Resu
 		if s.Retry {
 			script = provisioning.ResetUpgradeScript(s.OperationID) + "\n" + script
 		}
-		out, err := run(ctx, script)
+		out, err := run(provisioning.DetachedControlContext(ctx), script)
 		if err != nil {
 			var commandFailure *ssh.ExitError
 			if errors.As(err, &commandFailure) {

@@ -26,6 +26,8 @@ export const auditActions: Record<string, string> = {
   "nodes.command": "Server command",
   "nodes.ssh_key.confirm": "Server SSH key confirmation",
   "nodes.hysteria_uninstall": "Hysteria2 removal",
+  "nodes.vpn.cleanup": "VPN cleanup",
+  "nodes.vpn.cleanup.adopt": "Prepare legacy cleanup",
   "nodes.hysteria.files.upload": "Masquerade files uploaded",
   "connections.provision": "Connection provisioned",
   get "application.settings.update"() { return uiText('Settings updated for {serviceName}', { serviceName: serviceName.value }); },

@@ -236,6 +236,7 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 	}
 	hysteriaUninstallHandler := agenthysteria.HysteriaUninstallHandler{Uninstaller: nodeInstall}
 	worker.Register(agenthysteria.TypeHysteriaUninstallCleanup, hysteriaUninstallHandler)
+	worker.Register(agenthysteria.StepTypeUninstallAdopt, hysteriaUninstallHandler)
 	server := &Server{
 		settingsCheck:     settingsCheck,
 		problems:          problemStore,

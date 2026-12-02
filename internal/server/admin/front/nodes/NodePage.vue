@@ -148,6 +148,19 @@ function selectAction(action: string) {
     confirmation.value = {title:uiText(resume ? "Return to service" : "Enter maintenance mode"), confirm:uiText(resume ? "Return to service" : "Enter maintenance mode"), message:uiText(resume ? "All saved settings will be applied. The VPN may start temporarily. If a step fails, the server will remain in maintenance." : "The server will stop its VPN after receiving the status. Until it reconnects, the VPN may continue running. Settings can be saved without applying them to the server."), action:()=>changeLifecycle(resume)};
     return;
   }
+  if (action === 'cleanup-vps' || action === 'adopt-uninstall') {
+    const adopt = action === 'adopt-uninstall';
+    confirmation.value = { title: uiText(adopt ? "Prepare legacy cleanup?" : "Clean VPN installation from VPS?"),
+      message: uiText(adopt ? "Verify installer ownership and save removal procedures. No services will be removed." : "VPN services and unused LazGate components will be removed. The node registration and operation history will be kept."),
+      confirm: uiText(adopt ? "Prepare legacy cleanup" : "Clean VPS"), action: async () => {
+        busy.value = true;
+        try {
+          const result = await session.json<{operation_id: string}>(`/nodes/${encodeURIComponent(id.value)}/${adopt ? 'adopt-uninstall' : 'cleanup-vps'}`, {method: 'POST'});
+          await router.push(`/nodes/operations/${encodeURIComponent(result.operation_id)}`);
+        } finally { busy.value = false }
+      }};
+    return;
+  }
   if (action === 'edit') void router.push(`/nodes/${encodeURIComponent(id.value)}/settings`);
   else if (action === 'addresses' && !runtimeBlocked.value) addressDialog.value = true;
   else if ([commands.value.logs, commands.value.dump, commands.value.restart].includes(action)) run(action);
@@ -176,6 +189,8 @@ onUnmounted(() => { controller?.abort(); actionController.abort(); diagnosticReq
             <ElDropdownItem v-if="canWrite && native" divided command="edit" :disabled="commandsBlocked">{{ uiText("Edit settings") }}</ElDropdownItem>
             <ElDropdownItem v-if="canWrite && native && details.node.type !== 'native_masque'" command="addresses" :disabled="runtimeBlocked">{{ uiText("Update IP addresses") }}</ElDropdownItem>
             <ElDropdownItem v-if="canWrite && native" divided :command="maintenance ? 'resume' : 'maintenance'" :disabled="commandsBlocked || details.node.status === 'resuming'">{{ uiText(maintenance ? "Return to service" : "Enter maintenance mode") }}</ElDropdownItem>
+            <ElDropdownItem v-if="canWrite && native" divided command="adopt-uninstall" :disabled="commandsBlocked">{{ uiText("Prepare legacy cleanup") }}</ElDropdownItem>
+            <ElDropdownItem v-if="canWrite && native" divided command="cleanup-vps" :disabled="commandsBlocked">{{ uiText("Clean VPS") }}</ElDropdownItem>
           </ElDropdownMenu>
         </template>
       </ElDropdown>

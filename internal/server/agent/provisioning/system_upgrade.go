@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"laz/internal/common/util"
+	"laz/internal/server/agent/provisioning/uninstall"
 )
 
 // UpgradeScript installs an operation-owned service. Its state survives SSH and
@@ -67,7 +68,7 @@ fi
 
 func upgradeJob(name, dir string) string {
 	return `#!/bin/sh
-set -eu
+` + uninstall.HostLockScript + `set -eu
 umask 077
 cd ` + dir + `
 exec 9>lock

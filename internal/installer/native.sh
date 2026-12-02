@@ -14,6 +14,9 @@ esac
 root=/opt/lazgate
 sites=$root/caddy-sites
 command -v flock >/dev/null || fail 'Install util-linux (flock) first.'
+# Generated companion asset; checked separately by installer-check.
+# shellcheck source=/dev/null
+source "$(dirname "$0")/host-lock.sh"
 safe() {
   [[ -e $1 && ! -L $1 && $(stat -c %u "$1") == 0 ]] || fail "Unsafe managed path: $1"
   [[ -z $(find "$1" -maxdepth 0 -perm /022 -print) ]] || fail "Writable managed path: $1"
@@ -197,6 +200,8 @@ printf 'shared_caddy=%q\n' "$shared_caddy" >>"$state/plan.download"
 mv "$state/plan.download" "$state/plan"
 ;;
 files)
+python3 --version >/dev/null
+/bin/sh "$(dirname "$0")/caddy-uninstall.sh" prepare "$(dirname "$0")/caddy-uninstall.sh"
 id lazgate >/dev/null 2>&1 || useradd --system --user-group --home-dir "$root" --shell /usr/sbin/nologin lazgate
 if [[ $shared_caddy == 0 ]]; then
   id lazgate-caddy >/dev/null 2>&1 || useradd --system --user-group --home-dir "$root/caddy" --shell /usr/sbin/nologin lazgate-caddy

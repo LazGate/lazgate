@@ -73,6 +73,7 @@ func (a *App) mountAPI(router chi.Router, prefix string) {
 		r.Get("/nodes/operations/{id}/draft", a.getOperationDraft)
 		r.Post("/nodes/operations/{id}/rollback", a.retryOperationRollback)
 		r.Post("/nodes/operations/{id}/retry-install", a.retryInstallation)
+		r.Post("/nodes/operations/{id}/cleanup-vps", a.cleanupInstallation)
 		r.Post("/nodes/operations/{id}/retry-dns", a.retryDNS)
 		r.Get("/nodes/operations/{id}/dns-plan", a.installationDNSPlan)
 		r.Post("/nodes/operations/{id}/dns-plan", a.installationDNSPlan)

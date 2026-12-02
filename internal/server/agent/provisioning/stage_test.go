@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"laz/internal/common/util"
+	"laz/internal/server/agent/provisioning/uninstall"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -100,7 +101,7 @@ func TestStageJobCrashRecovery(t *testing.T) {
 			write("apply.verify", "test -f applied\n")
 			write("apply.recover", "echo recovered >>recoveries\n")
 			p := Stage{ID: "build", Version: 1, Actions: []StageAction{{ID: "apply", Run: action, Verify: "test -f applied"}}}
-			body := strings.ReplaceAll(stageJob(dir, p), stageRoot+"/execution.lock", filepath.Join(dir, "execution.lock"))
+			body := strings.ReplaceAll(stageJob(dir, p), uninstall.HostLockScript, "exec 7>"+ShellQuote(filepath.Join(dir, "execution.lock"))+"\nflock 7\n")
 			write("job", body)
 			run := func() error {
 				cmd := exec.Command("sh", filepath.Join(dir, "job"))
@@ -200,7 +201,7 @@ case "$*" in *ActiveState*) echo inactive;; *ExecMainCode*) echo 1;; *ExecMainSt
 		write(a.ID+".verify", a.Verify)
 		write(a.ID+".recover", "true")
 	}
-	replace := strings.NewReplacer(remote, dir, stageRoot+"/execution.lock", dir+"/lock", "/proc/sys/kernel/random/boot_id", dir+"/boot")
+	replace := strings.NewReplacer(uninstall.HostLockScript, "exec 7>"+ShellQuote(dir+"/lock")+"\nflock 7\n", remote, dir, "/proc/sys/kernel/random/boot_id", dir+"/boot")
 	run := func(body string) string {
 		t.Helper()
 		c := exec.Command("sh", "-ec", replace.Replace(body))

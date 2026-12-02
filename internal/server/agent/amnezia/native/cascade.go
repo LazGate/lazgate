@@ -1,9 +1,11 @@
 package native
 
+import "laz/internal/server/agent/provisioning/uninstall"
+
 // CascadePackagesScript installs the client runtime without creating an inbound
 // VPN, enrolling it in LazGate, changing the host's DNS or rebooting the host.
 func CascadePackagesScript() string {
-	return `set -eu
+	return uninstall.PrepareScript(uninstall.AmneziaModule) + uninstall.PrepareScript(uninstall.AmneziaTools) + `set -eu
 if command -v awg >/dev/null && command -v awg-quick >/dev/null; then
  for tool in curl sha256sum flock ipset ip iptables ip6tables; do
   if ! command -v "$tool" >/dev/null; then

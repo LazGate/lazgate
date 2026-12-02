@@ -48,6 +48,7 @@ var BaseDependencies = []Dependency{
 	{"coreutils", []string{"sha256sum", "install", "mktemp"}},
 	{"passwd", []string{"useradd", "usermod"}},
 	{"util-linux", []string{"flock"}},
+	{"python3", []string{"python3"}},
 }
 
 // PlanPackages refreshes even if nothing is missing. No packages are installed
@@ -136,9 +137,9 @@ func WithAcceptedPackagePlan(ctx context.Context, plan PackagePlan) context.Cont
 }
 
 // Bootstrap installs only the tools needed to establish persistent management
-// access. The full protocol dependencies are installed after the upgrade phase.
+// access and durable provenance. The full protocol dependencies are installed after the upgrade phase.
 func PrepareBootstrapAccess(ctx context.Context, run RunCommand) error {
-	dependencies := []Dependency{{"sudo", []string{"sudo", "visudo"}}, {"passwd", []string{"useradd"}}, {"coreutils", []string{"install", "base64"}}, {"util-linux", []string{"flock"}}}
+	dependencies := []Dependency{{"sudo", []string{"sudo", "visudo"}}, {"passwd", []string{"useradd"}}, {"coreutils", []string{"install", "base64"}}, {"util-linux", []string{"flock"}}, {"python3", []string{"python3"}}}
 	// The bootstrap boundary precedes persistent SSH access and may lack flock.
 	// It remains synchronous, journalled and restricted to access prerequisites.
 	if HasStages(ctx) {

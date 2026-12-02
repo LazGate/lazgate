@@ -76,6 +76,21 @@ The execution queue is not another copy of the complete operation journal.
 
 ![Administration page](images/en/administration.png)
 
+### Operation recovery and cleanup
+
+Use **Clean VPS** when you want to remove the resources of a stopped VPN
+installation. The action is available on eligible failed, expired or cancelled
+installations, including before server registration, and from eligible registered
+servers. Cleanup is a separate operation. It uses saved SSH access and removes
+resources that belong to the selected installation. Operation history and any
+server registration stay in LazGate. Once cleanup is requested, the original
+installation cannot be continued. See [cascade recovery](cascades.md#change-and-recover)
+for shared tunnels.
+
+For an older registered server, use **Prepare legacy cleanup** if it is
+offered in the server menu. LazGate checks evidence of the original
+installation before enabling cleanup and preserves unrecognized resources.
+
 ## Settings
 
 See [LazGate settings](settings.md) for all fields and defaults.

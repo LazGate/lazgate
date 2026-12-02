@@ -162,6 +162,25 @@ limitations. Keep credentials, private diagnostics and incident notes outside
 the repository. Identify the fixture type in results so they can be understood
 alongside separate checks with real infrastructure.
 
+### VPN resource ownership and recovery
+
+When provisioning changes a resource, update its versioned removal procedure
+and real-host consumer probes in
+[`host.py`](../internal/server/agent/provisioning/uninstall/host.py). Bump the Go
+`ProcedureVersion` and matching host version when a shipped procedure changes.
+Keep published procedure versions and saved operation plans immutable. Persist
+intent before modifying host state. Use the common host lock and preserve its
+lock file. On continuation, validate the active operation and ownership before
+modifying the host. Preserve unknown resources and shared resources with active
+consumers. Keep the cleanup receipt until the operation journal acknowledges it
+and preserve the server registration.
+
+```bash
+go run ./tools/uninstall-gen
+python3 deploy/generate-server-installer.py
+make installer-check
+```
+
 ## Release Work
 
 Release installers are stamped with the release version. Build all protocol agents,

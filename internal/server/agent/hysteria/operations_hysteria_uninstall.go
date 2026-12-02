@@ -18,7 +18,6 @@ const (
 )
 
 type HysteriaUninstaller interface {
-	SoftDeletePreparedNode(UninstallState) (model.Node, error)
 	ExecuteHysteriaUninstallStep(context.Context, string, UninstallState) error
 }
 
@@ -33,6 +32,10 @@ type HysteriaUninstallPayload struct {
 
 func NewHysteriaUninstallMessage(operationID util.UUID, state UninstallState) transportstore.Message {
 	return newHysteriaRemovalMessage(operationID, state, TypeHysteriaUninstallCleanup, "hy2uninst")
+}
+
+func NewUninstallAdoptionMessage(operationID util.UUID, state UninstallState) transportstore.Message {
+	return newHysteriaRemovalMessage(operationID, state, StepTypeUninstallAdopt, "adopt")
 }
 
 func newHysteriaRemovalMessage(operationID util.UUID, state UninstallState, typ string, prefix string) transportstore.Message {
@@ -54,20 +57,19 @@ func (h HysteriaUninstallHandler) Handle(ctx context.Context, msg transportstore
 		return agentoperations.Result{Status: transportstore.StatusFailed}, err
 	}
 	eventPrefix := "hysteria.uninstall"
-	deletedNode, err := h.Uninstaller.SoftDeletePreparedNode(payload.State)
-	if err != nil {
-		return agentoperations.Result{
-			Events:  []model.Event{hysteriaUninstallEvent(payload.OperationID, payload.State, eventPrefix+".failed", hysteriaRemovalMessage(false))},
-			RetryAt: time.Now().UTC().Add(30 * time.Second),
-		}, err
+	failure := hysteriaRemovalMessage(false)
+	if msg.Type == StepTypeUninstallAdopt {
+		failure = "Не удалось подтвердить происхождение установки. Удаление не выполнялось."
 	}
-	payload.State.Node = deletedNode
 
 	if err := h.Uninstaller.ExecuteHysteriaUninstallStep(ctx, msg.Type, payload.State); err != nil {
 		return agentoperations.Result{
-			Events:  []model.Event{hysteriaUninstallEvent(payload.OperationID, payload.State, eventPrefix+".failed", hysteriaRemovalMessage(false))},
+			Events:  []model.Event{hysteriaUninstallEvent(payload.OperationID, payload.State, eventPrefix+".failed", failure)},
 			RetryAt: time.Now().UTC().Add(30 * time.Second),
 		}, err
+	}
+	if msg.Type == StepTypeUninstallAdopt {
+		return agentoperations.Result{Status: transportstore.StatusApplied, Events: []model.Event{hysteriaUninstallEvent(payload.OperationID, payload.State, eventPrefix+".done", "Установка принята в механизм очистки. Удаление не выполнялось.")}}, nil
 	}
 	return agentoperations.Result{
 		Status: transportstore.StatusApplied,
@@ -100,7 +102,7 @@ func uninstallEventStatus(typ string) string {
 
 func hysteriaRemovalMessage(done bool) string {
 	if done {
-		return "Удаление Hysteria2 VPS завершено."
+		return "Очистка VPN на VPS завершена. Регистрация ноды сохранена."
 	}
-	return "Не удалось удалить Hysteria2 VPS."
+	return "Не удалось очистить VPN на VPS. Регистрация ноды сохранена."
 }

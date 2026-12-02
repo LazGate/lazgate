@@ -42,7 +42,7 @@ func backupScript(p operations.CascadeUpdate, hy bool) string {
 }
 
 func resumeSources(p operations.CascadeUpdate) string {
-	return "for service in awg-quick@awg0 laz-masque; do\n if test -f " + provisioning.ShellQuote(backupDir(p)) + "/active-$service; then systemctl start \"$service\"; systemctl is-active --quiet \"$service\"; fi\ndone\n"
+	return "flock -u 7\nfor service in awg-quick@awg0 laz-masque; do\n if test -f " + provisioning.ShellQuote(backupDir(p)) + "/active-$service; then systemctl start \"$service\"; systemctl is-active --quiet \"$service\"; fi\ndone\n"
 }
 
 const linuxTeardown = `set -eu
@@ -110,7 +110,7 @@ func restoreScript(p operations.CascadeUpdate, hy bool) string {
 else
 ` + linuxTeardown + "fi\n"
 	}
-	return b + "flock -u 9\nif test -f /etc/systemd/system/lazgate-cascade-utils.service; then systemctl enable lazgate-cascade-utils.service; systemctl restart lazgate-cascade-utils.service; else systemctl disable --now lazgate-cascade-utils.timer 2>/dev/null || true; systemctl stop lazgate-cascade-utils.service 2>/dev/null || true; fi\n" + resumeSources(p) + "touch \"$backup/restored\"\n"
+	return b + "flock -u 9\nif test -f /etc/systemd/system/lazgate-cascade-utils.service; then systemctl enable lazgate-cascade-utils.service; systemctl restart --no-block lazgate-cascade-utils.service; else systemctl disable --now lazgate-cascade-utils.timer 2>/dev/null || true; systemctl stop lazgate-cascade-utils.service 2>/dev/null || true; fi\n" + resumeSources(p) + "touch \"$backup/restored\"\n"
 }
 
 const geoIPUnit = `[Unit]

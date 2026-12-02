@@ -12,13 +12,14 @@ import (
 var ErrOperationBusy = errors.New("server already has an active operation")
 
 type Operation struct {
-	WaitReason      string                       `json:"wait_reason,omitempty"`
-	RetryAtMS       int64                        `json:"retry_at_ms,omitempty"`
-	Snapshot        *provisioning.ServerSnapshot `json:"snapshot,omitempty"`
-	CancelRequested bool                         `json:"cancel_requested,omitempty"`
-	Actions         []provisioning.Action        `json:"actions,omitempty"`
-	PlannedSteps    []string                     `json:"planned_steps,omitempty"`
-	CascadeID       util.UUID                    `json:"cascade_id,omitempty"`
+	CleanupOperationID util.UUID                    `json:"cleanup_operation_id,omitempty"`
+	WaitReason         string                       `json:"wait_reason,omitempty"`
+	RetryAtMS          int64                        `json:"retry_at_ms,omitempty"`
+	Snapshot           *provisioning.ServerSnapshot `json:"snapshot,omitempty"`
+	CancelRequested    bool                         `json:"cancel_requested,omitempty"`
+	Actions            []provisioning.Action        `json:"actions,omitempty"`
+	PlannedSteps       []string                     `json:"planned_steps,omitempty"`
+	CascadeID          util.UUID                    `json:"cascade_id,omitempty"`
 	// LockNodeIDs includes every server whose configuration the operation may change.
 	LockNodeIDs  []util.UUID     `json:"-"`
 	ID           util.UUID       `json:"id"`

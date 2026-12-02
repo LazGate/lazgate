@@ -6,6 +6,7 @@ export interface OperationStep { type: string; state: string; reason?: string; c
 export interface OperationAction { kind?: string; http_status?: number; host?: string; command?: string; output?: string; truncated?: boolean; name?: string; id: string; step: string; executor: string; state: string; started_at_ms: number; finished_at_ms?: number; exit_code?: number }
 export interface Operation {
  wait_reason?: string; retry_at_ms?: number;
+ cleanup_operation_id?: string | null;
  cancel_requested?: boolean;
   actions?: OperationAction[];
 	planned_steps?: string[];
@@ -23,11 +24,15 @@ export const operationKind = (kind: string) => uiText(({
   'hysteria2.install': "Hysteria2 installation", 'amneziawg.install': "AmneziaWG installation",
   'hysteria2.update': "Update Hysteria2", 'amneziawg.update': "Update AmneziaWG",
   'hysteria2.addresses.update': "Hysteria2 IP address change", 'amneziawg.addresses.update': "AmneziaWG IP address change",
-  'hysteria2.uninstall': "Hysteria2 removal",
+  'hysteria2.uninstall': "VPN cleanup",
+  'vpn.cleanup': "VPN cleanup",
+  'vpn.cleanup.adopt': "Prepare legacy cleanup",
   'hysteria2.restart': "Restart Hysteria2", 'amneziawg.restart': "Restart AmneziaWG",
 }[kind] || kind));
 
 const plans: Record<string, string[]> = {
+  'vpn.cleanup': ['hysteria.uninstall.cleanup'],
+  'vpn.cleanup.adopt': ['vpn.cleanup.adopt'],
   'node.resume': ['connect','network','dns','dns_wait','cascade_prepare','apply','agent_settings','credentials','cascade','verify'].map(s=>`resume.${s}`),
 	'cascade.update':['prepare','credentials','wait_credentials','apply','verify','publish','cleanup'].map(s=>`cascade.${s}`),
   'masque.install': ['masque.install.bootstrap', 'install.system_packages', ...['addresses', 'dns', 'binary', 'dns_wait', 'certificate', 'config', 'register', 'agent', 'start', 'verify', 'wait_agent'].map(s => `masque.install.${s}`)],
@@ -60,7 +65,7 @@ plans['hysteria2.addresses.update']=plans['hysteria2.update']!.filter(step=>step
 plans['amneziawg.addresses.update']=plans['amneziawg.update']!.filter(step=>step!=='settings.check');
 const cascadeLabels:Record<string,string>={prepare:"Preparing cascade",credentials:"Creating credentials",wait_credentials:"Waiting for the exit server to confirm credentials",tunnel:"Updating the outgoing tunnel",tunnel_verify:"Checking the outgoing tunnel",routing_verify:"Checking routing",apply:"Applying routes",verify:"Checking cascade connectivity",publish:"Saving cascade",cleanup:"Finalizing the cascade update",rollback:"Restoring cascade"};
 const stageLabels: Record<string,string> = {system:'System upgrade',dependencies:'VPN packages and dependencies',prepare:'Preparing VPN sources',build:'Building VPN',install:'Installing VPN'};
-export const stepName = (type: string) => uiText(type.startsWith('provision.') ? stageLabels[type.slice(10)] || type : type.startsWith('cascade.') ? cascadeLabels[type.split('.').at(-1)!]||type : type === 'agent.settings.apply'
+export const stepName = (type: string) => uiText(type === 'hysteria.uninstall.cleanup' ? "VPN cleanup" : type === 'vpn.cleanup.adopt' ? "Prepare legacy cleanup" : type.startsWith('provision.') ? stageLabels[type.slice(10)] || type : type.startsWith('cascade.') ? cascadeLabels[type.split('.').at(-1)!]||type : type === 'agent.settings.apply'
   ? "Applying VPN statistics and health check settings"
   : labels[type.split('.').at(-1) || ''] || type);
 export function stepDescription(type: string): string {

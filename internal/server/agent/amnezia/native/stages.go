@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/agent/provisioning/uninstall"
 	"strings"
 )
 
@@ -203,6 +204,12 @@ for include in /lib/modules/*/build/include; do test ! -d "$include" || printf '
 }
 
 func RunModuleStages(ctx context.Context, run provisioning.RunCommand) error {
+	for _, component := range []uninstall.Component{uninstall.AmneziaModule, uninstall.AmneziaTools} {
+		if _, err := run(ctx, uninstall.PrepareScript(component)); err != nil {
+			return err
+		}
+	}
+
 	work, err := provisioning.StageWorkDirectory(ctx, "amnezia")
 	if err != nil {
 		return err

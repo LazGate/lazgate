@@ -30,6 +30,9 @@ class EngineTest(unittest.TestCase):
                 for name in ('laz-linux-arm64', 'caddy'):
                     (state / 'downloads' / name).write_text('verified binary')
                 source = ENGINE.read_text()
+                # Privileged lifecycle boundaries have separate root-container tests.
+                source = source.replace('source "$(dirname "$0")/host-lock.sh"', ':')
+                source = source.replace('/bin/sh "$(dirname "$0")/caddy-uninstall.sh" prepare "$(dirname "$0")/caddy-uninstall.sh"', ':')
                 settings = '{"name":"Мой VPN", "telemetry_retention_days":7, "blank_page_html":"<h1>Private</h1>"}'
                 (state / 'initial-settings.json').write_text(settings)
                 source = source.replace('[[ $(uname -s) == Linux && -d /run/systemd/system ]]', '[[ true ]]')

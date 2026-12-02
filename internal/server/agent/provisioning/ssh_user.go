@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"golang.org/x/crypto/ssh"
 	"laz/internal/common/util"
+	"laz/internal/server/agent/provisioning/uninstall"
 	"regexp"
 	"strings"
 )
@@ -38,8 +39,15 @@ func OwnBootstrap(owner util.UUID, namespace, guard, body string) (string, error
 	if owner.IsZero() || !regexp.MustCompile(`^[a-z][a-z0-9-]{0,40}$`).MatchString(namespace) {
 		return "", errors.New("invalid bootstrap owner")
 	}
-	return fmt.Sprintf(`set -eu
+	component := uninstall.Component(strings.TrimSuffix(strings.TrimPrefix(namespace, "lazgate-"), "-agent"))
+	if component != uninstall.Hysteria && component != uninstall.Amnezia && component != uninstall.Masque {
+		return "", errors.New("unsupported installation namespace")
+	}
+	guard += "\n" + uninstall.PrepareInstallationScript(component, owner)
+	return uninstall.HostLockScript + fmt.Sprintf(`parent=/var/lib/lazgate-provisioning/owners
+while :; do test ! -L "$parent"; test "$parent" != / || break; parent=$(dirname "$parent"); done
 install -d -m 700 /var/lib/lazgate-provisioning/owners
+test ! -L /var/lib/lazgate-provisioning/owners/lock
 exec 9>/var/lib/lazgate-provisioning/owners/lock
 flock -w 30 9
 marker=/var/lib/lazgate-provisioning/owners/%s
@@ -48,12 +56,9 @@ if test -e "$marker"; then
  test "$(cat "$marker")" = %s || { echo 'Resource belongs to another installation' >&2; exit 1; }
 else
 %s
- printf '%%s\n' %s > "$marker.next"
- chmod 600 "$marker.next"
- mv "$marker.next" "$marker"
 fi
 %s
-`, namespace, ShellQuote(owner.String()), guard, ShellQuote(owner.String()), body), nil
+`, namespace, ShellQuote(owner.String()), guard, uninstall.PrepareInstallationScript(component, owner)+uninstall.PrepareScript(uninstall.Caddy)+body), nil
 }
 
 func SSHPublicKey(privateKey string) (string, error) {

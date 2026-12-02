@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+	"laz/internal/common/hostlock"
 )
 
 type Runtime struct {
@@ -33,6 +34,13 @@ func (r Runtime) root() string {
 
 func (r Runtime) locked(ctx context.Context, fn func() error) error {
 	root := r.root()
+	if root == Directory {
+		release, err := hostlock.Acquire(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
 	}

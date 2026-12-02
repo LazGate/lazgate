@@ -18,6 +18,7 @@ import (
 	domain "laz/internal/server/agent/common/cascade"
 	"laz/internal/server/agent/operations"
 	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/agent/provisioning/uninstall"
 	"laz/internal/server/common/connections"
 	"laz/internal/server/common/model"
 )
@@ -63,7 +64,7 @@ func Countries() map[string]bool {
 	return m
 }
 func (s *Service) discover(ctx context.Context, id util.UUID) error {
-	out, err := s.run(ctx, id, `set -eu
+	out, err := s.run(ctx, id, uninstall.PrepareScript(uninstall.Cascade)+`set -eu
 umask 077
 install -d -m 700 /var/lib/lazgate-host
 exec 9>/var/lib/lazgate-host/identity.lock
@@ -311,6 +312,11 @@ func (s *Service) Publish(ctx context.Context, p operations.CascadeUpdate) error
 		return err
 	}
 	if p.Detach {
+		if !p.Deferred {
+			if _, err := s.runOperation(ctx, p, uninstall.CollectSharedScript()); err != nil {
+				return err
+			}
+		}
 		return st.RemoveCascade(ctx, p.NodeID)
 	}
 	if p.Rotate {

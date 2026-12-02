@@ -12,6 +12,7 @@ import (
 	hySettings "laz/internal/server/agent/hysteria/settings"
 	"laz/internal/server/agent/operations"
 	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/agent/provisioning/uninstall"
 	"laz/internal/server/common/model"
 )
 
@@ -39,12 +40,23 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 	if v.Hysteria {
 		return s.applyHysteria(ctx, p)
 	}
-	if p.Detach && p.RemoveLink {
-		script := "set -eu\n" + cascadeLock + "rm -f /etc/lazgate-cascade/awg0.conf /etc/lazgate-cascade/masque0.conf\n/usr/local/bin/lazgate-cascade-utils --lock-fd 9 update\n" + linuxTeardown
-		script += "rm -f /etc/systemd/system/awg-quick@awg0.service.d/60-lazgate-cascade.conf /etc/systemd/system/laz-masque.service.d/60-lazgate-cascade.conf\nflock -u 9\n"
-		_, err = s.runOperation(ctx, p, script+"systemctl daemon-reload\n"+resumeSources(p))
+	if p.Detach {
+		node, err := s.Store.GetNode(p.NodeID)
+		if err != nil {
+			return err
+		}
+		component := uninstall.Amnezia
+		if node.Type == model.NodeTypeNativeMasque {
+			component = uninstall.Masque
+		}
+		script, err := uninstall.DetachScript(component)
+		if err != nil {
+			return err
+		}
+		_, err = s.runOperation(ctx, p, script)
 		return err
 	}
+
 	b, err := s.Store.GetAmneziaWGNodeConfig(p.Plan.Link.ExitNodeID)
 	if err != nil {
 		return err
@@ -122,7 +134,7 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 	}
 	script += "systemctl daemon-reload\nsystemctl enable awg-quick@lz-awg-out lazgate-cascade-routing.service\n"
 	script += "/usr/local/bin/lazgate-cascade-utils --lock-fd 9 update\nflock -u 9\n"
-	script += "systemctl enable lazgate-cascade-utils.service\nsystemctl restart lazgate-cascade-utils.service\n"
+	script += "systemctl enable lazgate-cascade-utils.service\nsystemctl restart --no-block lazgate-cascade-utils.service\n"
 	if !p.Reapply {
 		script += resumeSources(p)
 	}
@@ -176,7 +188,19 @@ func (s *Service) ApplyTunnel(ctx context.Context, p operations.CascadeUpdate) e
 		if v.Hysteria {
 			script += "rm -f /etc/hysteria/lazgate-cascade-client.yaml /etc/systemd/system/hysteria-server.service.d/60-lazgate-cascade.conf\nsystemctl daemon-reload\nsystemctl restart hysteria-server\n"
 		} else {
-			script += cascadeLock + "systemctl disable --now awg-quick@lz-awg-out\nrm -f /etc/amnezia/amneziawg/lz-awg-out.conf\n"
+			node, readErr := s.Store.GetNode(p.NodeID)
+			if readErr != nil {
+				return readErr
+			}
+			component := uninstall.Amnezia
+			if node.Type == model.NodeTypeNativeMasque {
+				component = uninstall.Masque
+			}
+			detach, renderErr := uninstall.DetachScript(component)
+			if renderErr != nil {
+				return renderErr
+			}
+			script += detach
 		}
 		_, err = s.runOperation(ctx, p, script)
 		return err
