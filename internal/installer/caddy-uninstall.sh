@@ -3,14 +3,19 @@ set -eu
 LAZGATE_PROCEDURE_PATH=$0
 export LAZGATE_PROCEDURE_PATH
 exec python3 - 'caddy' "$@" 3<&0 <<'LAZGATE_UNINSTALL_PYTHON'
+UFW_CHANGE_SOURCE = __import__('base64').b64decode('IiIiQ2hhbmdlIG9uZSBwbGFubmVkIFVGVyBydWxlIHdpdGhvdXQgcmVwbGFjaW5nIGZvcmVpZ24gcnVsZXMgb3IgcmVsb2FkaW5nLiIiIgppbXBvcnQgZmNudGwKaW1wb3J0IGhhc2hsaWIKaW1wb3J0IG9zCmltcG9ydCBydW5weQppbXBvcnQgc3RhdAppbXBvcnQgc2hsZXgKaW1wb3J0IHN1YnByb2Nlc3MKaW1wb3J0IHN5cwoKaW1wb3J0IHVmdy5iYWNrZW5kX2lwdGFibGVzCmltcG9ydCB1ZncuY29tbW9uCmltcG9ydCB1ZncudXRpbAoKCmRlZiBhc3NlcnRfc2NvcGVkX2RlbHRhKGJlZm9yZSwgYWZ0ZXIsIGV4cGVjdGVkLCBydWxlLCByZW1vdmUpOgogICAgIyBVRlcgcmVnZW5lcmF0ZXMgdGhlIGVudGlyZSBmaWxlIGZyb20gaXRzIENMSSB0dXBsZXMuIEV2ZW4gYW4KICAgICMgYXBwYXJlbnRseSBoYXJtbGVzcyBDTEkgYXBwZW5kIGNhbiBkaXNjYXJkIGhhbmQtd3JpdHRlbiBydWxlcy4KICAgIG9sZCA9IFtsaW5lIGZvciBsaW5lIGluIGJlZm9yZS5zcGxpdGxpbmVzKCkgaWYgbGluZS5zdHJpcCgpXQogICAgbmV3ID0gW2xpbmUgZm9yIGxpbmUgaW4gYWZ0ZXIuc3BsaXRsaW5lcygpIGlmIGxpbmUuc3RyaXAoKV0KICAgIGxhcmdlciwgc21hbGxlciA9IChvbGQsIG5ldykgaWYgcmVtb3ZlIGVsc2UgKG5ldywgb2xkKQogICAgbWFya2VyID0gJyBjb21tZW50PScgKyBydWxlLmNvbW1lbnQKICAgIGxvY2F0aW9ucyA9IFtpIGZvciBpLCBsaW5lIGluIGVudW1lcmF0ZShsYXJnZXIpCiAgICAgICAgICAgICAgICAgaWYgbGluZS5zdGFydHN3aXRoKCcjIyMgdHVwbGUgIyMjICcpIGFuZCBsaW5lLmVuZHN3aXRoKG1hcmtlcildCiAgICBpZiBsZW4obG9jYXRpb25zKSA9PSAxOgogICAgICAgIGluZGV4ID0gbG9jYXRpb25zWzBdCiAgICAgICAgaWYgKGluZGV4ICsgMSA8IGxlbihsYXJnZXIpIGFuZCBzaGxleC5zcGxpdChsYXJnZXJbaW5kZXggKyAxXSkgPT0gZXhwZWN0ZWQKICAgICAgICAgICAgICAgIGFuZCBsYXJnZXJbOmluZGV4XSArIGxhcmdlcltpbmRleCArIDI6XSA9PSBzbWFsbGVyKToKICAgICAgICAgICAgcmV0dXJuCiAgICByYWlzZSBSdW50aW1lRXJyb3IoJ1VGVyB3b3VsZCByZXdyaXRlIHVucmVsYXRlZCBwZXJzaXN0ZW50IGZpcmV3YWxsIGNvbmZpZ3VyYXRpb24nKQoKCmRlZiByZWFkX3J1bGVfZmlsZShwYXRoKToKICAgIHdpdGggb3MuZmRvcGVuKG9zLm9wZW4ocGF0aCwgb3MuT19SRE9OTFkgfCBvcy5PX05PRk9MTE9XKSwgJ3JiJykgYXMgcnVsZXM6CiAgICAgICAgaW5mbyA9IG9zLmZzdGF0KHJ1bGVzLmZpbGVubygpKQogICAgICAgIGlmIG5vdCBzdGF0LlNfSVNSRUcoaW5mby5zdF9tb2RlKSBvciBpbmZvLnN0X3VpZCAhPSAwIG9yIGluZm8uc3RfbW9kZSAmIDBvMDIyOgogICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ3Vuc2FmZSBVRlcgcnVsZXMgZmlsZScpCiAgICAgICAgcmV0dXJuIHJ1bGVzLnJlYWQoKQoKCmRlZiBjaGFuZ2UoKToKICAgIG9wZXJhdGlvbiwgZmFtaWx5LCBleHBlY3RlZF9kaWdlc3QsICphcmdzID0gc3lzLmFyZ3ZbMTpdCiAgICBpZiBvcGVyYXRpb24gbm90IGluICgnYXBwZW5kJywgJ3ZlcmlmeScsICd2ZXJpZnktYWJzZW50JywgJ3JlbW92ZScpIG9yIGZhbWlseSBub3QgaW4gKCc0JywgJzYnKSBvciBub3QgYXJnczoKICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ2ludmFsaWQgVUZXIHJ1bGUgY2hhbmdlIHJlcXVlc3QnKQogICAgaWYgb3MuZ2V0ZXVpZCgpICE9IDA6CiAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdVRlcgcnVsZSBjaGFuZ2UgcmVxdWlyZXMgcm9vdCcpCgogICAgIyBNYXRjaCB0aGUgVUZXIENMSSdzIFBPU0lYIHJlY29yZCBsb2NrLiBmbG9jaygyKSB3b3VsZCBub3Qgc2VyaWFsaXplCiAgICAjIHdpdGggVUZXLiBBY3F1aXJlIGJlZm9yZSB0aGUgQ0xJIGNvbnN0cnVjdHMgaXRzIGJhY2tlbmQgYW5kIHJlYWRzIGZpbGVzLgogICAgd2l0aCBvcy5mZG9wZW4ob3Mub3BlbignL3J1bi91ZncubG9jaycsIG9zLk9fQ1JFQVQgfCBvcy5PX1JEV1IgfCBvcy5PX05PRk9MTE9XLCAwbzYwMCksICdyKycpIGFzIGxvY2s6CiAgICAgICAgaW5mbyA9IG9zLmZzdGF0KGxvY2suZmlsZW5vKCkpCiAgICAgICAgaWYgbm90IHN0YXQuU19JU1JFRyhpbmZvLnN0X21vZGUpIG9yIGluZm8uc3RfdWlkICE9IDAgb3IgaW5mby5zdF9tb2RlICYgMG8wMjI6CiAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcigndW5zYWZlIFVGVyBsb2NrJykKICAgICAgICBmY250bC5sb2NrZihsb2NrLCBmY250bC5MT0NLX0VYKQogICAgICAgIHBhdGggPSAnL2V0Yy91ZncvdXNlcjYucnVsZXMnIGlmIGZhbWlseSA9PSAnNicgZWxzZSAnL2V0Yy91ZncvdXNlci5ydWxlcycKICAgICAgICBkaWdlc3QgPSBoYXNobGliLnNoYTI1NihyZWFkX3J1bGVfZmlsZShwYXRoKSkuaGV4ZGlnZXN0KCkKICAgICAgICBpZiBkaWdlc3QgIT0gZXhwZWN0ZWRfZGlnZXN0OgogICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ1VGVyBwZXJtYW5lbnQgcnVsZXMgY2hhbmdlZCBzaW5jZSBwbGFubmluZycpCgogICAgICAgIGRlZiBpbmhlcml0ZWRfbG9jayhsb2NrZmlsZSwgZHJ5cnVuKToKICAgICAgICAgICAgaWYgbG9ja2ZpbGUgIT0gJy9ydW4vdWZ3LmxvY2snIG9yIGRyeXJ1bjoKICAgICAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcigndW5leHBlY3RlZCBVRlcgbG9jayBwYXJhbWV0ZXJzJykKICAgICAgICAgICAgcmV0dXJuIGxvY2sKCiAgICAgICAgIyBUaGUgQ0xJIHJ1bnMgaW4gdGhpcyBwcm9jZXNzLCB1bmRlciB0aGUgbG9jayBhbHJlYWR5IGFjcXVpcmVkLgogICAgICAgIHVmdy51dGlsLmNyZWF0ZV9sb2NrID0gaW5oZXJpdGVkX2xvY2sKICAgICAgICB1ZncudXRpbC5yZWxlYXNlX2xvY2sgPSBsYW1iZGEgX2xvY2s6IE5vbmUKICAgICAgICBiYWNrZW5kID0gdWZ3LmJhY2tlbmRfaXB0YWJsZXMuVUZXQmFja2VuZElwdGFibGVzCiAgICAgICAgc2V0X3J1bGUgPSBiYWNrZW5kLnNldF9ydWxlCiAgICAgICAgZXhlY3V0ZWQgPSBGYWxzZQoKICAgICAgICBkZWYgZ3VhcmRlZF9zZXRfcnVsZShzZWxmLCBydWxlLCBhbGxvd19yZWxvYWQ9VHJ1ZSk6CiAgICAgICAgICAgIG5vbmxvY2FsIGV4ZWN1dGVkCiAgICAgICAgICAgIGlmIGV4ZWN1dGVkIG9yIHNlbGYuZmlsZXNbJ3J1bGVzNicgaWYgcnVsZS52NiBlbHNlICdydWxlcyddICE9IHBhdGg6CiAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ3VuZXhwZWN0ZWQgVUZXIHJ1bGVzIGZpbGUgb3IgcmVwZWF0ZWQgb3BlcmF0aW9uJykKICAgICAgICAgICAgZXhlY3V0ZWQgPSBUcnVlCiAgICAgICAgICAgIHJlbW92ZSA9IG9wZXJhdGlvbiA9PSAncmVtb3ZlJwogICAgICAgICAgICBlbmFibGVkID0gc2VsZi5pc19lbmFibGVkKCkKICAgICAgICAgICAgbW9kZSA9IG9zLmVudmlyb24uZ2V0KCdMQVpHQVRFX0VYUEVDVEVEX1VGV19NT0RFJywgJycpCiAgICAgICAgICAgIGlmIG1vZGUgYW5kIG1vZGUgIT0gKCdhY3RpdmUnIGlmIGVuYWJsZWQgZWxzZSAnaW5hY3RpdmUnKToKICAgICAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcignVUZXIG1vZGUgY2hhbmdlZCBzaW5jZSBwbGFubmluZycpCiAgICAgICAgICAgIGlmIGJvb2wocnVsZS52NikgIT0gKGZhbWlseSA9PSAnNicpOgogICAgICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdVRlcgc3RhdGUgb3IgSVAgZmFtaWx5IGNoYW5nZWQnKQogICAgICAgICAgICBpZiBib29sKHJ1bGUucmVtb3ZlKSAhPSByZW1vdmUgb3IgcnVsZS5wb3NpdGlvbiAhPSAwIG9yIHJ1bGUuYWN0aW9uICE9ICdhbGxvdyc6CiAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ3JlcXVlc3QgaXMgbm90IGEgc2NvcGVkIFVGVyBhbGxvdyBjaGFuZ2UnKQogICAgICAgICAgICBpZiBub3QgcnVsZS5nZXRfY29tbWVudCgpLnN0YXJ0c3dpdGgoJ2xhemdhdGUtJyk6CiAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ21pc3NpbmcgVUZXIHJlc291cmNlIG1hcmtlcicpCiAgICAgICAgICAgIHJ1bGUubm9ybWFsaXplKCkKICAgICAgICAgICAgZGVmIG1hdGNoZXMoKToKICAgICAgICAgICAgICAgIGZvdW5kID0gW10KICAgICAgICAgICAgICAgIGZvciBleGlzdGluZyBpbiBzZWxmLnJ1bGVzNiBpZiBydWxlLnY2IGVsc2Ugc2VsZi5ydWxlczoKICAgICAgICAgICAgICAgICAgICBleGlzdGluZy5ub3JtYWxpemUoKQogICAgICAgICAgICAgICAgICAgIG1hdGNoID0gdWZ3LmNvbW1vbi5VRldSdWxlLm1hdGNoKGV4aXN0aW5nLCBydWxlKQogICAgICAgICAgICAgICAgICAgIGlmIG1hdGNoIDw9IDA6CiAgICAgICAgICAgICAgICAgICAgICAgIGZvdW5kLmFwcGVuZChtYXRjaCkKICAgICAgICAgICAgICAgIHJldHVybiBmb3VuZAoKICAgICAgICAgICAgZXhpc3RpbmcgPSBtYXRjaGVzKCkKICAgICAgICAgICAgaWYgZXhpc3Rpbmcgbm90IGluIChbXSwgWzBdKToKICAgICAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcignVUZXIHJ1bGUgaGFzIGV4dGVybmFsIG9yIHVuY2VydGFpbiBvd25lcnNoaXAnKQoKICAgICAgICAgICAgZXhlY3V0YWJsZSA9IHNlbGYuaXA2dGFibGVzIGlmIHJ1bGUudjYgZWxzZSBzZWxmLmlwdGFibGVzCiAgICAgICAgICAgIHByZWZpeCA9ICd1Znc2JyBpZiBydWxlLnY2IGVsc2UgJ3VmdycKICAgICAgICAgICAgc3VmZml4ID0gJ2ZvcndhcmQnIGlmIHJ1bGUuZm9yd2FyZCBlbHNlICdvdXRwdXQnIGlmIHJ1bGUuZGlyZWN0aW9uID09ICdvdXQnIGVsc2UgJ2lucHV0JwogICAgICAgICAgICBjaGFpbiA9IHByZWZpeCArICctdXNlci0nICsgc3VmZml4CiAgICAgICAgICAgICMgVGhlIHN0b2NrIGFwcGVuZCBjb2RlIHJlbW92ZXMgdW5xdWFsaWZpZWQgUkVUVVJOcyBmcm9tIHRoZQogICAgICAgICAgICAjIHRhcmdldCBjaGFpbi4gUHJlc2VydmUgc3VjaCBydWxlcyBieSByZWZ1c2luZyB0aGlzIGxheW91dC4KICAgICAgICAgICAgaWYgZW5hYmxlZDoKICAgICAgICAgICAgICAgIGNoYWluX3J1bGVzID0gc3VicHJvY2Vzcy5jaGVja19vdXRwdXQoW2V4ZWN1dGFibGUsICctdycsICc1JywgJy1TJywgY2hhaW5dLCB0ZXh0PVRydWUpCiAgICAgICAgICAgICAgICBpZiAnLUEgJyArIGNoYWluICsgJyAtaiBSRVRVUk4nIGluIGNoYWluX3J1bGVzLnNwbGl0bGluZXMoKToKICAgICAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ1VGVyB1c2VyIGNoYWluIGNvbnRhaW5zIGFuIGV4dGVybmFsIFJFVFVSTicpCiAgICAgICAgICAgIGVsc2U6CiAgICAgICAgICAgICAgICBydWxlcyA9IHN1YnByb2Nlc3MuY2hlY2tfb3V0cHV0KFtleGVjdXRhYmxlLCAnLXcnLCAnNScsICctUyddLCB0ZXh0PVRydWUpLnNwbGl0bGluZXMoKQogICAgICAgICAgICAgICAgaWYgJy1OICcgKyBjaGFpbiBpbiBydWxlczoKICAgICAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ1VGVyByZXBvcnRzIGRpc2FibGVkIGJ1dCBpdHMgbGl2ZSB1c2VyIGNoYWluIHJlbWFpbnMnKQoKICAgICAgICAgICAgcmVuZGVyZWQgPSBzZWxmLl9nZXRfcnVsZXNfZnJvbV9mb3JtYXR0ZWQoCiAgICAgICAgICAgICAgICAnLUEgJyArIGNoYWluICsgJyAnICsgcnVsZS5mb3JtYXRfcnVsZSgpICsgJ1xuJywgcHJlZml4LCBzdWZmaXgpCiAgICAgICAgICAgIGlmIGxlbihyZW5kZXJlZCkgIT0gMToKICAgICAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcignVUZXIHJ1bGUgZXhwYW5kcyBpbnRvIG11bHRpcGxlIHJ1bGVzJykKICAgICAgICAgICAgZXhwZWN0ZWQgPSBzaGxleC5zcGxpdChyZW5kZXJlZFswXSkKICAgICAgICAgICAgaWYgZXhwZWN0ZWRbOjJdICE9IFsnLUEnLCBjaGFpbl06CiAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ3VuZXhwZWN0ZWQgVUZXIHJ1bGUgdGFyZ2V0JykKICAgICAgICAgICAgY2hlY2sgPSBbZXhlY3V0YWJsZSwgJy13JywgJzUnLCAnLUMnLCBjaGFpbiwgKmV4cGVjdGVkWzI6XV0KICAgICAgICAgICAgZGVmIGxpdmUoKToKICAgICAgICAgICAgICAgIHJjID0gc3VicHJvY2Vzcy5ydW4oY2hlY2ssIHN0ZG91dD1zdWJwcm9jZXNzLkRFVk5VTEwsIHN0ZGVycj1zdWJwcm9jZXNzLkRFVk5VTEwpLnJldHVybmNvZGUKICAgICAgICAgICAgICAgIGlmIHJjIG5vdCBpbiAoMCwgMSk6CiAgICAgICAgICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdjYW5ub3QgdmVyaWZ5IGxpdmUgVUZXIHJ1bGUnKQogICAgICAgICAgICAgICAgcmV0dXJuIHJjID09IDAKCiAgICAgICAgICAgIGlmIGVuYWJsZWQgYW5kIGxpdmUoKSAhPSBib29sKGV4aXN0aW5nKToKICAgICAgICAgICAgICAgICMgVGhlIGxpZmVjeWNsZSBzYXZlZCBvd25lcnNoaXAgaW50ZW50IGJlZm9yZSBlbnRlcmluZyBoZXJlLgogICAgICAgICAgICAgICAgIyBSZWNvdmVyIHRoZSB3cml0ZS1maWxlL2tlcm5lbCBib3VuZGFyeSB1c2luZyBvbmx5IHRoYXQgZXhhY3QKICAgICAgICAgICAgICAgICMgbWFya2VkIHJ1bGU7IG5ldmVyIHJlbG9hZCBhIHNuYXBzaG90IG92ZXIgbGF0ZXIgY2hhbmdlcy4KICAgICAgICAgICAgICAgIGlmIG9wZXJhdGlvbiA9PSAnYXBwZW5kJyBhbmQgZXhpc3RpbmcgPT0gWzBdIGFuZCBub3Qgc2VsZi5fbmVlZF9yZWxvYWQocnVsZS52Nik6CiAgICAgICAgICAgICAgICAgICAgc3VicHJvY2Vzcy5jaGVja19jYWxsKFtleGVjdXRhYmxlLCAnLXcnLCAnNScsICpleHBlY3RlZF0pCiAgICAgICAgICAgICAgICAgICAgaWYgbm90IGxpdmUoKToKICAgICAgICAgICAgICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdVRlcgcGVuZGluZyBydWxlIHdhcyBub3QgcmVzdG9yZWQgaW4gdGhlIGtlcm5lbCcpCiAgICAgICAgICAgICAgICAgICAgcmV0dXJuICdVRlcgcGVuZGluZyBsaXZlIGFwcGVuZCByZWNvdmVyZWQnCiAgICAgICAgICAgICAgICAjIFdpdGggbm8gcGVyc2lzdGVudCB0dXBsZSwgVUZXJ3MgbGl2ZSBydWxlIGNhcnJpZXMgbm8gdW5pcXVlCiAgICAgICAgICAgICAgICAjIG93bmVyc2hpcCBtYXJrZXIuIEFuIGVxdWl2YWxlbnQgcnVsZSBtYXkgbm93IGJlIGZvcmVpZ247CiAgICAgICAgICAgICAgICAjIHJldGFpbiBpdCBhbmQgdGhlIHBlbmRpbmcgaW50ZW50IGluc3RlYWQgb2YgZ3Vlc3NpbmcuCiAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ1VGVyBwZXJtYW5lbnQgYW5kIGxpdmUgcnVsZSBwcmVzZW5jZSBkaWZmZXJzJykKICAgICAgICAgICAgaWYgb3BlcmF0aW9uIGluICgndmVyaWZ5JywgJ3ZlcmlmeS1hYnNlbnQnKToKICAgICAgICAgICAgICAgIGlmIGJvb2woZXhpc3RpbmcpICE9IChvcGVyYXRpb24gPT0gJ3ZlcmlmeScpOgogICAgICAgICAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcignVUZXIHJ1bGUgZG9lcyBub3QgaGF2ZSB0aGUgY29uZmlybWVkIHByZXNlbmNlJykKICAgICAgICAgICAgICAgIHJldHVybiAnVUZXIHJlc291cmNlIHZlcmlmaWVkJwogICAgICAgICAgICBpZiBib29sKGV4aXN0aW5nKSAhPSByZW1vdmU6CiAgICAgICAgICAgICAgICByZXR1cm4gJ1VGVyByZXNvdXJjZSBhbHJlYWR5IGluIHJlcXVlc3RlZCBzdGF0ZScKICAgICAgICAgICAgaWYgZW5hYmxlZCBhbmQgc2VsZi5fbmVlZF9yZWxvYWQocnVsZS52Nik6CiAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ2NoYW5nZSByZXF1aXJlcyByZWxvYWRpbmcgVUZXJykKICAgICAgICAgICAgd3JpdGVfcnVsZXMgPSBzZWxmLl93cml0ZV9ydWxlcwoKICAgICAgICAgICAgZGVmIHdyaXRlX2FuZF92YWxpZGF0ZSh2Nik6CiAgICAgICAgICAgICAgICBpZiBib29sKHY2KSAhPSAoZmFtaWx5ID09ICc2Jyk6CiAgICAgICAgICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdVRlcgY2hhbmdlZCB0aGUgdGFyZ2V0IHJ1bGVzIGZpbGUnKQogICAgICAgICAgICAgICAgYmVmb3JlID0gcmVhZF9ydWxlX2ZpbGUocGF0aCkKICAgICAgICAgICAgICAgIGlmIGhhc2hsaWIuc2hhMjU2KGJlZm9yZSkuaGV4ZGlnZXN0KCkgIT0gZXhwZWN0ZWRfZGlnZXN0OgogICAgICAgICAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcignVUZXIHBlcm1hbmVudCBydWxlcyBjaGFuZ2VkIGJlZm9yZSB3cml0ZScpCiAgICAgICAgICAgICAgICBwYXJ0cyA9IFtdCiAgICAgICAgICAgICAgICB3cml0ZXIgPSB1ZncudXRpbC53cml0ZV90b19maWxlCiAgICAgICAgICAgICAgICB0cnk6CiAgICAgICAgICAgICAgICAgICAgc2VsZi5kcnlydW4gPSBUcnVlCiAgICAgICAgICAgICAgICAgICAgdWZ3LnV0aWwud3JpdGVfdG9fZmlsZSA9IGxhbWJkYSBfZmQsIHRleHQ6IHBhcnRzLmFwcGVuZCh0ZXh0KQogICAgICAgICAgICAgICAgICAgIHdyaXRlX3J1bGVzKHY2KQogICAgICAgICAgICAgICAgZmluYWxseToKICAgICAgICAgICAgICAgICAgICBzZWxmLmRyeXJ1biA9IEZhbHNlCiAgICAgICAgICAgICAgICAgICAgdWZ3LnV0aWwud3JpdGVfdG9fZmlsZSA9IHdyaXRlcgogICAgICAgICAgICAgICAgYXNzZXJ0X3Njb3BlZF9kZWx0YShiZWZvcmUuZGVjb2RlKCksICcnLmpvaW4ocGFydHMpLCBleHBlY3RlZCwgcnVsZSwgcmVtb3ZlKQogICAgICAgICAgICAgICAgaWYgcmVhZF9ydWxlX2ZpbGUocGF0aCkgIT0gYmVmb3JlOgogICAgICAgICAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcignVUZXIHBlcm1hbmVudCBydWxlcyBjaGFuZ2VkIGR1cmluZyBwcmV2aWV3JykKICAgICAgICAgICAgICAgIHdyaXRlX3J1bGVzKHY2KQogICAgICAgICAgICAgICAgYXNzZXJ0X3Njb3BlZF9kZWx0YShiZWZvcmUuZGVjb2RlKCksIHJlYWRfcnVsZV9maWxlKHBhdGgpLmRlY29kZSgpLCBleHBlY3RlZCwgcnVsZSwgcmVtb3ZlKQoKICAgICAgICAgICAgZGVmIGNoZWNrZWRfd3JpdGUodjY9RmFsc2UpOgogICAgICAgICAgICAgICAgdHJ5OgogICAgICAgICAgICAgICAgICAgIHdyaXRlX2FuZF92YWxpZGF0ZSh2NikKICAgICAgICAgICAgICAgIGV4Y2VwdCBFeGNlcHRpb24gYXMgZXJyb3I6CiAgICAgICAgICAgICAgICAgICAgIyBVRlcgMC4zNi4yIHN3YWxsb3dzIGdlbmVyaWMgX3dyaXRlX3J1bGVzIGVycm9ycyBiZWZvcmUKICAgICAgICAgICAgICAgICAgICAjIHByb2NlZWRpbmcgdG8gdGhlIGxpdmUgcnVsZSBjaGFuZ2UuIFVGV0Vycm9yIHByb3BhZ2F0ZXMuCiAgICAgICAgICAgICAgICAgICAgcmFpc2UgdWZ3LmNvbW1vbi5VRldFcnJvcihzdHIoZXJyb3IpKSBmcm9tIGVycm9yCgogICAgICAgICAgICBzZWxmLl93cml0ZV9ydWxlcyA9IGNoZWNrZWRfd3JpdGUKICAgICAgICAgICAgb3V0cHV0ID0gc2V0X3J1bGUoc2VsZiwgcnVsZSwgYWxsb3dfcmVsb2FkPUZhbHNlKQogICAgICAgICAgICBpZiBlbmFibGVkIGFuZCBsaXZlKCkgPT0gcmVtb3ZlOgogICAgICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdVRlcgY29tbWFuZCBkaWQgbm90IHByb2R1Y2UgdGhlIGV4cGVjdGVkIGxpdmUgcnVsZScpCiAgICAgICAgICAgIHNlbGYucnVsZXMgPSBbXQogICAgICAgICAgICBzZWxmLnJ1bGVzNiA9IFtdCiAgICAgICAgICAgIHNlbGYuX3JlYWRfcnVsZXMoKQogICAgICAgICAgICBpZiBtYXRjaGVzKCkgIT0gKFtdIGlmIHJlbW92ZSBlbHNlIFswXSk6CiAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ1VGVyBjb21tYW5kIGRpZCBub3QgcHJvZHVjZSB0aGUgZXhwZWN0ZWQgcGVybWFuZW50IHJ1bGUnKQogICAgICAgICAgICByZXR1cm4gb3V0cHV0CgogICAgICAgIGJhY2tlbmQuc2V0X3J1bGUgPSBndWFyZGVkX3NldF9ydWxlCiAgICAgICAgb3MuZW52aXJvbi5wb3AoJ1RFU1RTVEFURScsIE5vbmUpCiAgICAgICAgc3lzLmFyZ3YgPSBbJy91c3Ivc2Jpbi91ZncnLCAqYXJnc10KICAgICAgICB0cnk6CiAgICAgICAgICAgIHJ1bnB5LnJ1bl9wYXRoKCcvdXNyL3NiaW4vdWZ3JywgcnVuX25hbWU9J19fbWFpbl9fJykKICAgICAgICBleGNlcHQgU3lzdGVtRXhpdCBhcyBlcnJvcjoKICAgICAgICAgICAgaWYgZXJyb3IuY29kZSBub3QgaW4gKDAsIE5vbmUpOgogICAgICAgICAgICAgICAgcmFpc2UKICAgICAgICAgICAgaWYgbm90IGV4ZWN1dGVkOgogICAgICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdVRlcgZGlkIG5vdCBleGVjdXRlIHRoZSBzZWxlY3RlZCBydWxlIG9wZXJhdGlvbicpIGZyb20gZXJyb3IKCgppZiBfX25hbWVfXyA9PSAnX19tYWluX18nOgogICAgY2hhbmdlKCkK').decode()
+UFW_STOCK_HOOKS_SOURCE = __import__('base64').b64decode('c2V0IC1ldQpzdGF0ZT0kKHN5c3RlbWN0bCBzaG93IGZpcmV3YWxsZC5zZXJ2aWNlIC1wIEFjdGl2ZVN0YXRlIC0tdmFsdWUpCmNhc2UgIiRzdGF0ZSIgaW4KIGluYWN0aXZlfGZhaWxlZCkgOzsKICopIHByaW50ZiAnJXNcbicgJ1VGVyBhcHBlbmQgdW5hdmFpbGFibGU6IGZpcmV3YWxsZCBpcyBhY3RpdmUgb3IgdHJhbnNpdGlvbmluZycgPiYyOyBleGl0IDEgOzsKZXNhYwptYW5hZ2U9JChhd2sgLUY9ICcvXltbOnNwYWNlOl1dKk1BTkFHRV9CVUlMVElOU1tbOnNwYWNlOl1dKj0vIHtnc3ViKC9bWzpzcGFjZTpdXS8sICIiLCAkMik7cHJpbnQgJDJ9JyAvZXRjL2RlZmF1bHQvdWZ3KQpjYXNlICIkbWFuYWdlIiBpbiBubykgOzsgKikKIHByaW50ZiAnJXNcbicgJ1VGVyBpbnRlZ3JhdGlvbiByZXF1aXJlcyBNQU5BR0VfQlVJTFRJTlM9bm8gdG8gcHJlc2VydmUgVlBOIGFuZCBjYXNjYWRlIGhvb2tzJyA+JjIKIGV4aXQgMSA7Owplc2FjCnBhY2thZ2VkPSQoZHBrZy1xdWVyeSAtVyAtZj0nJHtDb25mZmlsZXN9JyB1ZncpCmZvciBmaWxlIGluIGJlZm9yZS5pbml0IGFmdGVyLmluaXQgYmVmb3JlLnJ1bGVzIGFmdGVyLnJ1bGVzIGJlZm9yZTYucnVsZXMgYWZ0ZXI2LnJ1bGVzOyBkbwogcGF0aD0iL2V0Yy91ZncvJGZpbGUiCiBpZiAhIHRlc3QgLWUgIiRwYXRoIiAmJiAhIHRlc3QgLUwgIiRwYXRoIjsgdGhlbgogIGNhc2UgIiRmaWxlIiBpbiAqLmluaXQpIGNvbnRpbnVlIDs7IGVzYWMKIGZpCiBpZiAhIHRlc3QgLUwgIiRwYXRoIjsgdGhlbgogIGlmIGNtcCAtcyAiL3Vzci9zaGFyZS91ZncvaXB0YWJsZXMvJGZpbGUiICIkcGF0aCIgfHwgY21wIC1zICIvdXNyL3NoYXJlL3Vmdy8kZmlsZSIgIiRwYXRoIjsgdGhlbgogICBjb250aW51ZQogIGZpCiBmaQogZXhwZWN0ZWQ9JChwcmludGYgJyVzXG4nICIkcGFja2FnZWQiIHwgYXdrIC12IGZpbGU9IiRwYXRoIiAnJDEgPT0gZmlsZSAmJiBORiA9PSAyIHtwcmludCAkMn0nKQogaWYgdGVzdCAtbiAiJGV4cGVjdGVkIiAmJiAhIHRlc3QgLUwgIiRwYXRoIjsgdGhlbgogIGFjdHVhbD0kKG1kNXN1bSAiJHBhdGgiKQogIGlmIHRlc3QgIiR7YWN0dWFsJSUgKn0iID0gIiRleHBlY3RlZCI7IHRoZW4gY29udGludWU7IGZpCiBmaQogcHJpbnRmICclc1xuJyAiVUZXIGFwcGVuZCB1bmF2YWlsYWJsZTogJHBhdGggZGlmZmVycyBmcm9tIHRoZSBwYWNrYWdlZCBmaWx0ZXIgaG9va3MiID4mMjsgZXhpdCAxCmRvbmUKaWYgISBjb21tYW5kIC12IG5mdCA+L2Rldi9udWxsOyB0aGVuCiBiYWNrZW5kPSQoaXB0YWJsZXMgLS12ZXJzaW9uKQogY2FzZSAiJGJhY2tlbmQiIGluICpuZl90YWJsZXMqKQogIHByaW50ZiAnJXNcbicgJ1VGVyBpbnRlZ3JhdGlvbiByZXF1aXJlcyB0aGUgbmZ0IGNvbW1hbmQgdG8gaW5zcGVjdCBuZXRmaWx0ZXIgaG9va3MnID4mMgogIGV4aXQgMSA7OwogZXNhYwplbHNlCiBuZnRfcnVsZXM9JChuZnQgLWogLXQgbGlzdCBydWxlc2V0KQogcHJpbnRmICclc1xuJyAiJG5mdF9ydWxlcyIgfCBweXRob24zIC1jICcKaW1wb3J0IGpzb24KaW1wb3J0IHN5cwoKcHJpb3JpdGllcyA9IHsKICAgICJmaWx0ZXIiOiB7ImlucHV0IjogMCwgImZvcndhcmQiOiAwLCAib3V0cHV0IjogMH0sCiAgICAibmF0IjogeyJwcmVyb3V0aW5nIjogLTEwMCwgImlucHV0IjogMTAwLCAib3V0cHV0IjogLTEwMCwgInBvc3Ryb3V0aW5nIjogMTAwfSwKICAgICJtYW5nbGUiOiBkaWN0LmZyb21rZXlzKCgicHJlcm91dGluZyIsICJpbnB1dCIsICJmb3J3YXJkIiwgIm91dHB1dCIsICJwb3N0cm91dGluZyIpLCAtMTUwKSwKICAgICJyYXciOiBkaWN0LmZyb21rZXlzKCgicHJlcm91dGluZyIsICJvdXRwdXQiKSwgLTMwMCksCiAgICAic2VjdXJpdHkiOiBkaWN0LmZyb21rZXlzKCgiaW5wdXQiLCAiZm9yd2FyZCIsICJvdXRwdXQiKSwgNTApLAp9CmZvciBpdGVtIGluIGpzb24ubG9hZChzeXMuc3RkaW4pWyJuZnRhYmxlcyJdOgogICAgdGFibGUgPSBpdGVtLmdldCgidGFibGUiKQogICAgaWYgdGFibGUgaXMgbm90IE5vbmU6CiAgICAgICAgaWYgdGFibGUuZ2V0KCJmYW1pbHkiKSBub3QgaW4gKCJpcCIsICJpcDYiKSBvciB0YWJsZS5nZXQoIm5hbWUiKSBub3QgaW4gcHJpb3JpdGllcyBvciB0YWJsZS5nZXQoImZsYWdzIik6CiAgICAgICAgICAgIHN5cy5leGl0KCJVRlcgYXBwZW5kIHVuYXZhaWxhYmxlOiBub25zdGFuZGFyZCBuZnRhYmxlcyB0YWJsZSAiICsgc3RyKHRhYmxlKSkKICAgIGNoYWluID0gaXRlbS5nZXQoImNoYWluIikKICAgIGlmIGNoYWluIGlzIE5vbmUgb3IgImhvb2siIG5vdCBpbiBjaGFpbjoKICAgICAgICBjb250aW51ZQogICAgdGFibGUgPSBjaGFpbi5nZXQoInRhYmxlIikKICAgIGhvb2sgPSBjaGFpblsiaG9vayJdCiAgICBraW5kID0gIm5hdCIgaWYgdGFibGUgPT0gIm5hdCIgZWxzZSAicm91dGUiIGlmIHRhYmxlID09ICJtYW5nbGUiIGFuZCBob29rID09ICJvdXRwdXQiIGVsc2UgImZpbHRlciIKICAgIHByaW9yaXR5ID0gcHJpb3JpdGllcy5nZXQodGFibGUsIHt9KS5nZXQoaG9vaykKICAgICMgaXB0YWJsZXMgY3JlYXRlcyBmaXhlZCBiYXNlIGNoYWlucy4gQWRkaXRpb25hbCBob29rcyBjYW4gcnVuIGV2ZW4KICAgICMgd2hlbiB0aGV5IGFyZSBpbnZpc2libGUgdG8gdGhlIGlwdGFibGVzIGZpbHRlci1jaGFpbiB0cmF2ZXJzYWwuCiAgICBpZiAoY2hhaW4uZ2V0KCJmYW1pbHkiKSBub3QgaW4gKCJpcCIsICJpcDYiKSBvciBwcmlvcml0eSBpcyBOb25lCiAgICAgICAgICAgIG9yIGNoYWluLmdldCgibmFtZSIpICE9IGhvb2sudXBwZXIoKSBvciBjaGFpbi5nZXQoInR5cGUiKSAhPSBraW5kCiAgICAgICAgICAgIG9yIGNoYWluLmdldCgicHJpbyIpICE9IHByaW9yaXR5KToKICAgICAgICBzeXMuZXhpdCgiVUZXIGFwcGVuZCB1bmF2YWlsYWJsZTogbm9uc3RhbmRhcmQgbmZ0YWJsZXMgYmFzZSBjaGFpbiAiICsgc3RyKGNoYWluKSkKJwpmaQo=').decode()
 """Versioned LazGate host lifecycle procedure; no control-plane credentials."""
 import contextlib
+import base64
 import fcntl
 import glob
 import hashlib
+import ipaddress
 import json
 import os
 import pathlib
+import pwd
 import re
 import shutil
 import stat
@@ -18,12 +23,15 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from datetime import datetime, timedelta, timezone
 
 ROOT = '/var/lib/lazgate'
 LOCK = '/run/lazgate-host.lock'
-VERSION = '1.0.0'
+VERSION = '1.3.17'
 CADDY_SITES = '/opt/lazgate/caddy-sites'
-OWNERS = '/var/lib/lazgate-provisioning/owners'
+CLEANUP_ROOT = '/var/lib/lazgate-cleanup'
+PROVISIONING_ROOT = '/var/lib/lazgate-provisioning'
+OWNERS = PROVISIONING_ROOT + '/owners'
 SYSTEMD_DIRS = ('/etc/systemd/system', '/run/systemd/system', '/usr/lib/systemd/system', '/lib/systemd/system')
 NETWORK_INTEGRATION_DIRS = ('/etc/network/interfaces.d', '/etc/NetworkManager/system-connections', '/etc/modules-load.d')
 PROFILES = {
@@ -119,7 +127,7 @@ def save(r):
 
 
 @contextlib.contextmanager
-def locked():
+def locked(blocking=True):
     safe(LOCK)
     # /run/lock is system infrastructure; do not remove or chmod it.
     inherited = False
@@ -139,7 +147,7 @@ def locked():
         s = os.fstat(fd)
         if s.st_uid != 0 or not stat.S_ISREG(s.st_mode) or s.st_mode & 0o077:
             raise RuntimeError('unsafe host lock')
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
         yield
     finally:
         if not inherited:
@@ -147,10 +155,16 @@ def locked():
 
 
 
-def run(*args, allowed=(0,), result=False):
+def run(*args, allowed=(0,), result=False, input_text=None):
     import shlex
     print('LAZGATE_ACTION_BEGIN ' + shlex.join(args), flush=True)
-    process = subprocess.Popen(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, pass_fds=(7,))
+    # Stage source is tiny and file-backed, so stdin and stdout cannot deadlock.
+    with (tempfile.TemporaryFile(mode='w+') if input_text is not None else contextlib.nullcontext()) as source:
+        if input_text is not None:
+            source.write(input_text)
+            source.seek(0)
+        process = subprocess.Popen(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, pass_fds=(7,),
+                                   stdin=source if input_text is not None else None)
     chunks = []
     size = 0
     for line in process.stdout:
@@ -533,6 +547,7 @@ def cleanup_shared(component):
         purge_package('amneziawg-tools')
     elif component == 'caddy':
         stop('lazgate-caddy.service')
+        clean_caddy_ufw()
         for p in ('/etc/systemd/system/lazgate-caddy.service', '/opt/lazgate/bin/caddy', '/opt/lazgate/Caddyfile'):
             remove(p)
         if registry()['components'][component].get('accounts', {}).get('lazgate-caddy') == 'lazgate':
@@ -571,6 +586,11 @@ def clean_shared(r, errors):
                 if exists_before(component):
                     errors.append('unknown provenance: ' + component)
                     print('Incomplete %s: provenance not recorded' % component, flush=True)
+                else:
+                    # Resume finalization after absence was committed. Do not
+                    # discard the saved procedure if receipt cleanup fails.
+                    clean_update_data(component)
+                    remove(ROOT + '/uninstallers/' + component)
             except Exception as error:
                 errors.append(str(error))
             continue
@@ -584,11 +604,13 @@ def clean_shared(r, errors):
                 continue
             if item['origin'] != 'lazgate':
                 raise RuntimeError('unknown provenance: ' + component)
+            update_cleanup_guard(component)
             item['phase'] = 'cleaning'
             save(r)
             invoke_saved(component, 'shared-resources')
             del r['components'][component]
             save(r)
+            clean_update_data(component)
             remove(ROOT + '/uninstallers/' + component)
         except Exception as err:
             errors.append(str(err))
@@ -629,28 +651,110 @@ def detach_local(component):
         remove('/etc/amnezia/amneziawg/lz-awg-out.conf')
         remove('/etc/lazgate-cascade/conf.json')
     run('systemctl', 'daemon-reload')
+    owner = registry()['components'].get(component, {})
+    if owner.get('installation_id') and owner.get('origin') == 'lazgate':
+        ufw_retire_routes(component, owner['installation_id'], (), egress='lz-awg-out')
+
+
+def masque_legacy_scopes():
+    import tomllib
+    path = '/etc/masque/masque.toml'
+    safe(path, False)
+    info = os.stat(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise RuntimeError('untrusted MASQUE configuration for firewall cleanup')
+    with open(path, 'rb') as config:
+        native = tomllib.load(config)
+    listeners = set()
+    for entry in native['listeners']:
+        transport = {'http2': 'tcp', 'http3': 'udp'}[entry['transport']]
+        port = int(entry['listen_addr'].rsplit(':', 1)[1])
+        if not 1 <= port <= 65535:
+            raise RuntimeError('invalid MASQUE listener in installed configuration')
+        listeners.add((transport, str(port)))
+    pools = {}
+    proxy = native.get('ip_proxy', {})
+    if proxy.get('enabled'):
+        if proxy.get('tun_name') != 'masque0':
+            raise RuntimeError('unrecognized MASQUE TUN ownership')
+        families = (4,) if '::/0' in proxy.get('deny_targets', ()) else (4, 6)
+        for family in families:
+            pool = ipaddress.ip_network(proxy['ipv%d_pool' % family])
+            if pool.version != family or pool.prefixlen == 0:
+                raise RuntimeError('invalid MASQUE pool in installed configuration')
+            pools[family] = str(pool)
+    return listeners, pools
+
+
+def masque_cleanup_plan():
+    """Prove the actual chain members individually against the installed config."""
+    import shlex
+    tables = {}
+    chains = {'filter': {'LZ_MASQUE_IN', 'LZ_MASQUE_FWD'}, 'nat': {'LZ_MASQUE_NAT'}}
+    for family, tool in ((4, 'iptables'), (6, 'ip6tables')):
+        if family == 6 and (not present('/proc/net/if_inet6') or not pathlib.Path('/proc/net/if_inet6').read_text().strip()):
+            continue
+        for table in ('filter', 'nat'):
+            command = [tool, '-w', '10', '-t', table]
+            lines = [shlex.split(line) for line in run(*command, '-S').splitlines()]
+            if any(len(line) == 2 and line[0] == '-N' and line[1] in chains[table] for line in lines):
+                tables[family, table] = command, lines
+    if not tables:
+        return []
+    owner = registry()['components'].get('masque', {})
+    installation = owner.get('installation_id')
+    if not installation:
+        raise RuntimeError('cannot confirm ownership of MASQUE network resources')
+    ufw_installation_owner('masque', installation, cleaning=True)
+    listeners, pools = masque_legacy_scopes()
+    result = []
+    for family in (4, 6):
+        inbound = [['-p', proto, '--dport', port, '-j', 'ACCEPT'] for proto, port in sorted(listeners)]
+        forward, translate = [], []
+        if family in pools:
+            pool = pools[family]
+            forward = [['-i', 'masque0', '-s', pool, '-j', 'ACCEPT'],
+                       ['-o', 'masque0', '-d', pool, '-m', 'conntrack', '--ctstate', 'RELATED,ESTABLISHED', '-j', 'ACCEPT']]
+            translate = [['-s', pool, '!', '-o', 'masque0', '-j', 'MASQUERADE']]
+        scopes = [('filter', 'INPUT', 'LZ_MASQUE_IN', inbound),
+                  ('filter', 'FORWARD', 'LZ_MASQUE_FWD', forward),
+                  ('nat', 'POSTROUTING', 'LZ_MASQUE_NAT', translate)]
+        for table, parent, chain, expected in scopes:
+            if (family, table) not in tables:
+                continue
+            command, lines = tables[family, table]
+            if ['-N', chain] not in lines:
+                continue
+            jump = ['-A', parent, '-j', chain]
+            references = [line for line in lines if any(
+                flag in ('-j', '--jump', '-g', '--goto') and target == chain
+                for flag, target in zip(line, line[1:]))]
+            if references not in ([], [jump]):
+                raise RuntimeError('unproven reference to ' + chain)
+            actual = [line for line in lines if line[:2] == ['-A', chain]]
+            matched = []
+            for rule in expected:
+                _, code = run(*command, '-C', chain, *rule, allowed=(0, 1), result=True)
+                if code == 0:
+                    matched.append(rule)
+            if len(actual) != len(matched):
+                raise RuntimeError('MASQUE firewall chain has unexpected members: ' + chain)
+            # Guard foreign rules even if introduced between inventory and
+            # application: deletion is exact, and -X refuses a nonempty chain.
+            result.append((command, chain, references, matched))
+    return result
 
 
 def clean_masque_network():
     if not shutil.which('iptables') and not present('/usr/local/libexec/lazgate-masque-network'):
         print('Already absent: MASQUE network implementation', flush=True)
         return
-    for tool in ('iptables', 'ip6tables'):
-        if tool == 'ip6tables' and not present('/proc/net/if_inet6'):
-            continue
-        for table, parent, chain in (('filter', 'INPUT', 'LZ_MASQUE_IN'),
-                ('filter', 'FORWARD', 'LZ_MASQUE_FWD'), ('nat', 'POSTROUTING', 'LZ_MASQUE_NAT')):
-            rules = run(tool, '-w', '10', '-t', table, '-S')
-            if '-N ' + chain not in rules.splitlines():
-                continue
-            jump = '-A ' + parent + ' -j ' + chain
-            for rule in rules.splitlines():
-                if ('-j ' + chain) in rule and rule != jump:
-                    raise RuntimeError('foreign reference to ' + chain)
-            for _ in range(rules.splitlines().count(jump)):
-                run(tool, '-w', '10', '-t', table, '-D', parent, '-j', chain)
-            run(tool, '-w', '10', '-t', table, '-F', chain)
-            run(tool, '-w', '10', '-t', table, '-X', chain)
+    for command, chain, references, matched in masque_cleanup_plan():
+        for reference in references:
+            run(*command, '-D', *reference[1:])
+        for rule in matched:
+            run(*command, '-D', chain, *rule)
+        run(*command, '-X', chain)
 
 
 def clean_certificate(component):
@@ -740,9 +844,1510 @@ def clean_account(user, home, management=False):
     run('groupdel', user)
 
 
+def ufw_route_scope(transport, family):
+    if not transport.startswith('route/'):
+        return None
+    _, incoming, outgoing, network = transport.split('/', 3)
+    if any(not re.fullmatch(r'[A-Za-z0-9._:][A-Za-z0-9._:-]{0,14}', name)
+           for name in (incoming, outgoing)) or incoming == outgoing:
+        raise RuntimeError('invalid UFW route interfaces')
+    network = ipaddress.ip_network(network)
+    if network.version != int(family) or not network.prefixlen:
+        raise RuntimeError('invalid UFW source network')
+    return incoming, outgoing, str(network)
+
+
+def ufw_bind_scope(transport, family):
+    if not transport.startswith('bind/'):
+        return None
+    _, protocol, address = transport.split('/', 2)
+    network = ipaddress.ip_network(address)
+    if (protocol not in ('tcp', 'udp') or network.version != int(family)
+            or network.prefixlen != network.max_prefixlen or network.is_loopback):
+        raise RuntimeError('invalid bound UFW listener scope')
+    return protocol, str(network)
+
+
+
+def ufw_record_path(installation, family, port=None, transport='udp'):
+    if str(uuid.UUID(installation)) != installation or family not in ('4', '6'):
+        raise RuntimeError('invalid UFW installation or family')
+    if port is not None and (type(port) is not int or not 1 <= port <= 65535):
+        raise RuntimeError('invalid UFW listener port')
+    key = installation + '-' + family
+    if port is not None:
+        key += '-' + str(port)
+    if transport == 'tcp' and port is not None:
+        key += '-tcp'
+    elif ufw_route_scope(transport, family):
+        if port != 1:
+            raise RuntimeError('invalid route rule identity')
+        key += '-route-' + hashlib.sha256(transport.encode()).hexdigest()
+    elif ufw_bind_scope(transport, family):
+        if port is None:
+            raise RuntimeError('invalid bound listener identity')
+        key += '-bind-' + hashlib.sha256(transport.encode()).hexdigest()
+    elif transport != 'udp':
+        raise RuntimeError('invalid UFW listener transport')
+    return ROOT + '/ufw/' + key + '.json'
+
+
+def ufw_record(installation, family, port=None, transport='udp'):
+    path = ufw_record_path(installation, family, port, transport)
+    if transport == 'udp' and port is not None and not present(path):
+        legacy = ufw_record(installation, family)
+        if legacy and legacy['port'] == port:
+            return legacy
+        return None
+    safe(path)
+    if not present(path):
+        return None
+    directory = os.stat(os.path.dirname(path))
+    if directory.st_uid != 0 or stat.S_IMODE(directory.st_mode) != 0o700:
+        raise RuntimeError('unsafe UFW ownership directory')
+    info = os.stat(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
+        raise RuntimeError('unsafe UFW ownership record')
+    value = json.loads(pathlib.Path(path).read_text())
+    if (set(value) - {'transport', 'watchdog_version'} != {'installation', 'family', 'port', 'marker', 'phase'}
+            or value.get('transport', 'udp') != transport
+            or value['installation'] != installation or value['family'] != family
+            or type(value['port']) is not int or not 1 <= value['port'] <= 65535
+            or port is not None and value['port'] != port
+            or str(uuid.UUID(value['marker'])) != value['marker']
+            or value['phase'] not in ('pending', 'applied', 'confirmed', 'removing')):
+        raise RuntimeError('invalid UFW ownership record')
+    if 'watchdog_version' in value:
+        version_key(value['watchdog_version'])
+    return value
+
+
+def ufw_owned_record_path(record):
+    installation, family = record['installation'], record['family']
+    transport = record.get('transport', 'udp')
+    legacy = ufw_record(installation, family) if transport == 'udp' else None
+    if legacy and legacy['port'] == record['port']:
+        if legacy['marker'] != record['marker']:
+            raise RuntimeError('UFW provenance changed')
+        return ufw_record_path(installation, family)
+    return ufw_record_path(installation, family, record['port'], transport)
+
+
+def save_ufw_record(record):
+    atomic(ufw_owned_record_path(record), (json.dumps(record, sort_keys=True) + '\n').encode())
+
+
+def ufw_installation_owner(component, installation, cleaning=False):
+    item = registry()['components'].get(component)
+    if (component not in PROFILES or not item or item['origin'] != 'lazgate'
+            or item.get('installation_id') != installation
+            or item['phase'] == 'cleaning' and not cleaning):
+        raise RuntimeError('UFW resource has no matching installation provenance')
+    ownership(component, installation)
+
+
+def ufw_change_listener(record, action, digest=None, mode=''):
+    if not re.fullmatch('[a-f0-9]{64}', digest or '') and digest is not None:
+        raise RuntimeError('invalid UFW rules fingerprint')
+    family = record['family']
+    if digest is None:
+        path = '/etc/ufw/user.rules' if family == '4' else '/etc/ufw/user6.rules'
+        safe(path, False)
+        digest = hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+    network = '0.0.0.0/0' if family == '4' else '::/0'
+    route = ufw_route_scope(record.get('transport', 'udp'), family)
+    if route:
+        incoming, outgoing, source = route
+        args = ['route', 'allow', 'in', 'on', incoming, 'out', 'on', outgoing, 'from', source, 'to', network]
+    else:
+        transport, destination = ufw_bind_scope(record.get('transport', 'udp'), family) or (record.get('transport', 'udp'), network)
+        args = ['allow', 'in', 'proto', transport, 'from', network, 'to', destination,
+                'port', str(record['port'])]
+    args += ['comment', 'lazgate-' + record['marker']]
+    if action == 'remove':
+        args.insert(1 if route else 0, 'delete')
+    if mode not in ('', 'active', 'inactive'):
+        raise RuntimeError('invalid expected UFW mode')
+    run('env', 'LC_ALL=C', 'LAZGATE_EXPECTED_UFW_MODE=' + mode, '/usr/bin/python3', '-', action, family, digest, *args,
+        input_text=UFW_CHANGE_SOURCE)
+
+
+def ufw_inspect_listener(component, installation, family, port, transport, established=False):
+    ufw_installation_owner(component, installation)
+    record = ufw_record(installation, family, port, transport)
+    if record and established:
+        if record['phase'] == 'confirmed':
+            ufw_change_listener(record, 'verify')
+        elif record['phase'] != 'removing':
+            raise RuntimeError('existing UFW listener transaction is not confirmed')
+    print('LAZGATE_UFW_RECORD ' + ('present' if record else 'absent'), flush=True)
+
+
+def ufw_watchdog_units(component, record):
+    unit = 'lazgate-ufw-' + record['marker']
+    procedure = procedure_path(component, record['watchdog_version'])
+    safe(procedure)
+    argv = ['/bin/sh', procedure, 'ufw-rollback', record['installation'], record['family'],
+            str(record['port']), record['marker'], record.get('transport', 'udp')]
+    # Every argument is a validated identifier, integer or fixed absolute path.
+    service = ('[Unit]\nDescription=LazGate scoped UFW recovery\nAfter=ufw.service\n'
+               '[Service]\nType=oneshot\nExecStart=' + ' '.join(argv) + '\n')
+    timer = ('[Unit]\nDescription=LazGate UFW confirmation deadline\n'
+             '[Timer]\nOnActiveSec=120s\nAccuracySec=1s\nUnit=' + unit + '.service\n'
+             '[Install]\nWantedBy=timers.target\n')
+    directory = ROOT + '/ufw-watchdogs/' + record['marker']
+    return unit, directory, {'service': service.encode(), 'timer': timer.encode()}
+
+
+def ufw_arm_watchdog(component, record):
+    if 'watchdog_version' not in record:
+        # A previously delivered transient watchdog remains associated with its
+        # old procedure until that transaction is reconciled.
+        unit = 'lazgate-ufw-' + record['marker']
+        active = run('systemctl', 'is-active', unit + '.timer', allowed=(0, 3, 4)).strip()
+        if active != 'active':
+            run('systemd-run', '--quiet', '--property=Type=oneshot', '--unit=' + unit, '--on-active=120s',
+                '/bin/sh', procedure_path(component, VERSION), 'ufw-rollback', record['installation'],
+                record['family'], str(record['port']), record['marker'], record.get('transport', 'udp'))
+        return
+    unit, directory, units = ufw_watchdog_units(component, record)
+    safe(procedure_path(component, record['watchdog_version']), False)
+    install_recovery_units(unit, directory, units)
+
+
+def install_recovery_units(unit, directory, units):
+    private_directory(os.path.dirname(directory))
+    private_directory(directory)
+    for suffix, content in units.items():
+        path = directory + '/' + unit + '.' + suffix
+        safe(path)
+        if present(path):
+            info = os.stat(path)
+            if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or pathlib.Path(path).read_bytes() != content:
+                raise RuntimeError('UFW recovery unit was externally modified: ' + path)
+        else:
+            atomic(path, content)
+        link = '/etc/systemd/system/' + unit + '.' + suffix
+        if present(link) and (not os.path.islink(link) or os.readlink(link) != path):
+            raise RuntimeError('UFW recovery unit has conflicting origin: ' + link)
+    run('systemctl', 'link', directory + '/' + unit + '.service')
+    run('systemctl', 'enable', directory + '/' + unit + '.timer')
+    run('systemctl', 'daemon-reload')
+    # start is idempotent and does not postpone an already running deadline.
+    run('systemctl', 'start', unit + '.timer')
+    run('systemctl', 'is-active', '--quiet', unit + '.timer')
+
+
+def ufw_disarm_watchdog(component, record):
+    if 'watchdog_version' not in record:
+        return
+    unit, directory, units = ufw_watchdog_units(component, record)
+    remove_recovery_units(unit, directory, units)
+    parent = ROOT + '/ufw-watchdogs'
+    safe(parent)
+    if present(parent) and not os.listdir(parent):
+        os.rmdir(parent)
+
+
+def remove_recovery_units(unit, directory, units):
+    # Validate all artifacts before touching any of them. A running recovery
+    # service must not stop itself while holding the common host lock.
+    links = []
+    files = []
+    for suffix, content in units.items():
+        path = directory + '/' + unit + '.' + suffix
+        safe(path)
+        if present(path):
+            info = os.stat(path)
+            if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or pathlib.Path(path).read_bytes() != content:
+                raise RuntimeError('UFW recovery unit was externally modified: ' + path)
+            files.append(path)
+        candidates = ['/etc/systemd/system/' + unit + '.' + suffix]
+        if suffix == 'timer':
+            candidates.append('/etc/systemd/system/timers.target.wants/' + unit + '.timer')
+        for link in candidates:
+            safe(os.path.dirname(link))
+            if present(link):
+                if not os.path.islink(link) or os.readlink(link) != path:
+                    raise RuntimeError('UFW recovery unit has conflicting origin: ' + link)
+                links.append(link)
+    if links or files:
+        run('systemctl', 'stop', unit + '.timer')
+        stamp = '/var/lib/systemd/timers/stamp-' + unit + '.timer'
+        if unit.startswith('lazgate-settings-') and present(stamp):
+            remove(stamp)
+        for link in links:
+            remove(link, links=True)
+        for path in files:
+            remove(path)
+        if present(directory):
+            safe(directory, False)
+            os.rmdir(directory)
+        run('systemctl', 'daemon-reload')
+
+
+def settings_files(component):
+    return {
+        'hysteria': ('/etc/hysteria/config.yaml', CADDY_SITES + '/hysteria.caddy'),
+        'amnezia': ('/etc/amnezia/amneziawg/awg0.conf', '/etc/amnezia/amneziawg/awg0.conf.geoip.json',
+                    '/var/lib/lazgate-amnezia-agent/awg/awg0.conf'),
+        'masque': ('/etc/masque/masque.toml', '/usr/local/libexec/lazgate-masque-network',
+                   '/etc/masque/certs/server.crt', '/etc/masque/certs/server.key', CADDY_SITES + '/masque.caddy'),
+    }[component]
+
+
+def settings_file(path):
+    safe(path)
+    if not present(path):
+        return None
+    info = os.stat(path)
+    if not stat.S_ISREG(info.st_mode):
+        raise RuntimeError('invalid settings rollback file: ' + path)
+    return dict(content=base64.b64encode(pathlib.Path(path).read_bytes()).decode(),
+                uid=info.st_uid, gid=info.st_gid, mode=stat.S_IMODE(info.st_mode))
+
+
+def restore_settings_file(path, original):
+    safe(path)
+    if original is None:
+        remove(path)
+        return
+    directory = os.path.dirname(path)
+    fd, pending = tempfile.mkstemp(prefix='.lazgate-rollback-', dir=directory)
+    try:
+        with os.fdopen(fd, 'wb') as out:
+            os.fchown(out.fileno(), original['uid'], original['gid'])
+            os.fchmod(out.fileno(), original['mode'])
+            out.write(base64.b64decode(original['content'], validate=True))
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(pending, path)
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        if os.path.exists(pending):
+            os.unlink(pending)
+
+
+def settings_ufw_records(installation):
+    directory = ROOT + '/ufw'
+    safe(directory)
+    result = {}
+    if present(directory):
+        for name in sorted(os.listdir(directory)):
+            if not name.startswith(installation + '-'):
+                continue
+            path = directory + '/' + name
+            item = settings_file(path)
+            if item['uid'] != 0 or item['mode'] != 0o600:
+                raise RuntimeError('unsafe UFW ownership record')
+            value = json.loads(base64.b64decode(item['content']))
+            record = ufw_record(installation, value['family'], value['port'], value.get('transport', 'udp'))
+            if not record or ufw_owned_record_path(record) != path:
+                raise RuntimeError('unexpected settings UFW ownership record')
+            result[record['marker']] = record
+    return result
+
+
+def ufw_family_files(family):
+    return ('/etc/ufw/user.rules', 'iptables', 'ufw-user-') if family == '4' else (
+        '/etc/ufw/user6.rules', 'ip6tables', 'ufw6-user-')
+
+
+def ufw_settings_snapshot(records):
+    snapshot = {}
+    for family in {'4', '6'}:
+        path, tool, prefix = ufw_family_files(family)
+        safe(path)
+        if not present(path):
+            continue
+        current = settings_file(path)
+        live = run(tool, '-w', '5', '-S').splitlines() if any(r['family'] == family for r in records.values()) else []
+        snapshot[family] = dict(file=current, live=[rule for rule in live if rule.startswith('-A ' + prefix)])
+    return snapshot
+
+
+def scoped_insert(current, original, start, end, rows, end_marker=None):
+    # Anchor insertion to surviving neighbours. Later additions and deletions
+    # by UFW users remain in their current order.
+    for line in original[end:]:
+        if line.strip() and current.count(line) == 1 and original.count(line) == 1:
+            position = current.index(line)
+            if end_marker is not None and position and line.startswith('-A ') and current[position - 1].startswith('### tuple ### '):
+                position -= 1
+            return position, current[:position] + rows + current[position:]
+    for line in reversed(original[:start]):
+        if line.strip() and current.count(line) == 1 and original.count(line) == 1:
+            position = current.index(line) + 1
+            if end_marker is not None and position < len(current) and line.startswith('### tuple ### ') and current[position].startswith('-A '):
+                position += 1
+            return position, current[:position] + rows + current[position:]
+    position = current.index(end_marker) if end_marker is not None else len(current)
+    return position, current[:position] + rows + current[position:]
+
+
+def simple_ufw_rule(args):
+    fields = {}
+    if len(args) % 2:
+        return None
+    for key, value in zip(args[::2], args[1::2]):
+        if key == '-m' and value in ('tcp', 'udp'):
+            continue
+        if key not in ('-s', '-d', '-i', '-o', '-p', '--dport', '-j') or key in fields:
+            return None
+        if key in ('-s', '-d'):
+            network = ipaddress.ip_network(value, strict=False)
+            if network.prefixlen == 0:
+                continue
+            value = str(network)
+        fields[key] = value
+    return fields
+
+
+def ufw_restore_settings_rule(record, snapshot):
+    import shlex
+    path, tool, prefix = ufw_family_files(record['family'])
+    old = base64.b64decode(snapshot['file']['content']).decode().splitlines(keepends=True)
+    tag = ' comment=' + ('lazgate-' + record['marker']).encode().hex()
+    positions = [i for i, line in enumerate(old) if line.startswith('### tuple ### ') and line.rstrip('\n').endswith(tag)]
+    if len(positions) != 1 or positions[0] + 1 >= len(old):
+        raise RuntimeError('missing original scoped UFW tuple')
+    index = positions[0]
+    pair = old[index:index + 2]
+    args = shlex.split(pair[1])
+    if len(args) < 4 or args[0] != '-A' or args[1] not in {prefix + 'input', prefix + 'forward'}:
+        raise RuntimeError('unexpected original UFW rule')
+    chain = args[1]
+    old_live = [line for line in snapshot['live'] if line.startswith('-A ' + chain + ' ')]
+    saved_args = args[2:]
+    expected = simple_ufw_rule(saved_args)
+    if not expected or expected.get('-j') != 'ACCEPT':
+        raise RuntimeError('invalid scoped UFW rollback permission')
+    original = [line for line in old_live if simple_ufw_rule(shlex.split(line)[2:]) == expected]
+    lock_path = '/run/ufw.lock'
+    safe(lock_path)
+    with os.fdopen(os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), 'r+') as lock:
+        meta = os.fstat(lock.fileno())
+        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != 0 or meta.st_mode & 0o022:
+            raise RuntimeError('unsafe UFW lock')
+        fcntl.lockf(lock, fcntl.LOCK_EX)
+        current_file = settings_file(path)
+        current = base64.b64decode(current_file['content']).decode().splitlines(keepends=True)
+        matches = [i for i, line in enumerate(current) if line.startswith('### tuple ### ') and line.rstrip('\n').endswith(tag)]
+        if matches and (len(matches) != 1 or current[matches[0]:matches[0]+2] != pair):
+            raise RuntimeError('UFW rollback tuple changed independently')
+        if not matches and any(line.startswith('-A ' + chain + ' ') and
+                               simple_ufw_rule(shlex.split(line)[2:]) == expected for line in current):
+            raise RuntimeError('UFW rollback would overlap an independently added rule')
+        enabled = run('env', 'LC_ALL=C', tool, '-w', '5', '-S').splitlines()
+        active = '-N ' + chain in enabled
+        live = [line for line in enabled if line.startswith('-A ' + chain + ' ')]
+        _, present_code = run(tool, '-w', '5', '-C', chain, *saved_args, allowed=(0, 1), result=True) if active else ('', 1)
+        if not matches and present_code == 0:
+            raise RuntimeError('cannot identify an independently added live UFW rule')
+        if active and present_code != 0 and len(original) != 1:
+            raise RuntimeError('cannot determine the original live UFW rule order')
+        if not matches:
+            _, updated = scoped_insert(current, old, index, index + 2, pair, 'COMMIT\n')
+            desired = dict(current_file, content=base64.b64encode(''.join(updated).encode()).decode())
+            restore_settings_file(path, desired)
+        if active and present_code != 0:
+            position = old_live.index(original[0])
+            insert, _ = scoped_insert(live, old_live, position, position + 1, original)
+            run(tool, '-w', '5', '-I', chain, str(insert + 1), *saved_args)
+    ufw_change_listener(record, 'verify')
+
+
+def settings_state_path(component):
+    return ROOT + '/ufw-settings/' + component + '.json'
+
+
+def settings_recovery_units(component, state):
+    operation = state['operation']
+    unit = 'lazgate-settings-' + component + '-' + operation
+    directory = ROOT + '/ufw-settings/' + unit
+    procedure = procedure_path(component, state['version'])
+    safe(procedure, False)
+    if component == 'cascade':
+        command = ' cascade-settings-rollback ' + operation
+    else:
+        command = ' settings-rollback ' + state['installation'] + ' ' + operation
+    service = ('[Unit]\nDescription=LazGate VPN settings recovery\nAfter=ufw.service\n'
+               '[Service]\nType=oneshot\nRestart=on-failure\nRestartSec=15s\nExecStart=/bin/sh '
+               + procedure + command + '\n')
+    timer = ('[Unit]\nDescription=LazGate VPN settings confirmation deadline\n'
+             '[Timer]\nOnCalendar=' + state['deadline'] + '\nPersistent=true\nAccuracySec=1s\nUnit=' + unit
+             + '.service\n[Install]\nWantedBy=timers.target\n')
+    return unit, directory, {'service': service.encode(), 'timer': timer.encode()}
+
+
+def settings_save(component, state):
+    atomic(settings_state_path(component), (json.dumps(state, sort_keys=True) + '\n').encode())
+
+
+def settings_load(component):
+    value = settings_file(settings_state_path(component))
+    if value is None:
+        return None
+    if value['uid'] != 0 or value['mode'] != 0o600:
+        raise RuntimeError('unsafe VPN settings transaction')
+    return json.loads(base64.b64decode(value['content']))
+
+
+def settings_clock(offset=timedelta()):
+    return (datetime.now(timezone.utc) + offset).strftime('%Y-%m-%d %H:%M:%S UTC')
+
+
+def group_directory(operation):
+    if str(uuid.UUID(operation)) != operation:
+        raise RuntimeError('invalid settings group')
+    return ROOT + '/settings-groups/' + operation
+
+
+def group_json(path):
+    safe(path)
+    if not present(path):
+        return None
+    meta = os.stat(path)
+    if not stat.S_ISREG(meta.st_mode) or meta.st_uid != 0 or stat.S_IMODE(meta.st_mode) != 0o600:
+        raise RuntimeError('unsafe settings group receipt')
+    return json.loads(pathlib.Path(path).read_bytes())
+
+
+def group_authority(operation, action):
+    directory = group_directory(operation)
+    path = directory + '/decision.json'
+    state = group_json(path)
+    if state is None:
+        if action != 'init':
+            return 'absent'
+        state = dict(decision='pending', deadline=settings_clock(timedelta(minutes=7)))
+        atomic(path, json.dumps(state).encode())
+    if state['decision'] == 'pending':
+        selected = 'abort' if settings_clock() >= state['deadline'] else action
+        if selected in ('commit', 'abort'):
+            state['decision'] = selected
+            atomic(path, json.dumps(state).encode())
+    return state['decision']
+
+
+def group_read_decision(operation):
+    directory = group_directory(operation)
+    local = group_authority(operation, 'read')
+    if local != 'absent':
+        return local
+    address = group_json(directory + '/authority.json')
+    if address is None:
+        raise RuntimeError('settings group authority is not configured')
+    key = directory + '/read-key'
+    hosts = directory + '/known-hosts'
+    safe(key, False)
+    safe(hosts, False)
+    # This key can only read the decision for this operation. Do not retry
+    # through the controller or infer an abort from a transport failure.
+    result = subprocess.run(
+        ['ssh', '-F', '/dev/null', '-n', '-T', '-i', key, '-p', str(address['port']),
+         '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes', '-o', 'StrictHostKeyChecking=yes',
+         '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'UserKnownHostsFile=' + hosts,
+         '-o', 'HostKeyAlias=lazgate-settings-authority', '-o', 'ConnectTimeout=4',
+         address['user'] + '@' + address['host']], timeout=10, capture_output=True, text=True, check=True)
+    line = result.stdout.strip()
+    if line not in ('LAZGATE_DECISION pending', 'LAZGATE_DECISION commit', 'LAZGATE_DECISION abort'):
+        raise RuntimeError('invalid decision from settings group authority')
+    return line.split()[1]
+
+
+def group_peer_key(operation):
+    directory = group_directory(operation)
+    private_directory(directory)
+    key = directory + '/read-key'
+    public = key + '.pub'
+    safe(key)
+    safe(public)
+    if not present(key):
+        run('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', '', '-f', key)
+    # Derive the public key every time so a crash between the two files is
+    # harmless and the controller never receives private material.
+    return ' '.join(run('ssh-keygen', '-y', '-f', key).split()[:2])
+
+
+def group_endpoint(operation, host, port, user, public):
+    host = str(ipaddress.ip_address(host))
+    if not re.fullmatch(r'[a-z_][a-z0-9_-]*', user) or not 1 <= int(port) <= 65535:
+        raise RuntimeError('invalid settings authority SSH endpoint')
+    ssh_key = re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9@._+-]* [A-Za-z0-9+/]+={0,2}', public)
+    if not ssh_key:
+        raise RuntimeError('invalid pinned SSH authority host key')
+    directory = group_directory(operation)
+    desired = dict(host=host, port=int(port), user=user)
+    config = directory + '/authority.json'
+    hosts = directory + '/known-hosts'
+    previous = group_json(config)
+    canonical = ('lazgate-settings-authority ' + public + '\n').encode()
+    safe(hosts)
+    if previous is not None and (previous != desired or pathlib.Path(hosts).read_bytes() != canonical):
+        raise RuntimeError('settings group authority changed within the attempt')
+    if previous is None:
+        atomic(hosts, canonical)
+        atomic(config, json.dumps(desired).encode())
+
+
+def group_authorization(component, operation, user, public=None):
+    if component not in PROFILES or PROFILES[component][1] != user:
+        raise RuntimeError('settings decision access requires the managed SSH account')
+    if group_authority(operation, 'read') == 'absent':
+        raise RuntimeError('settings group authority has not been initialized')
+    account = pwd.getpwnam(user)
+    path = account.pw_dir + '/.ssh/authorized_keys'
+    original = settings_file(path)
+    if original is None or original['uid'] != account.pw_uid or original['mode'] & 0o077:
+        raise RuntimeError('unsafe settings authority authorized_keys')
+    tag = ' lazgate-settings-group-' + operation
+    before = base64.b64decode(original['content']).decode().splitlines(keepends=True)
+    if public is None:
+        after = [line for line in before if not (
+            line.startswith('restrict,command="/usr/bin/sudo -n /bin/sh ') and
+            ' settings-group-read ' + operation + '" ssh-ed25519 ' in line and line.rstrip('\r\n').endswith(tag))]
+    else:
+        if not re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/]+={0,2}', public):
+            raise RuntimeError('invalid settings decision public key')
+        procedure = procedure_path(component, VERSION)
+        safe(procedure, False)
+        line = ('restrict,command="/usr/bin/sudo -n /bin/sh ' + procedure + ' settings-group-read ' +
+                operation + '" ' + public + tag)
+        if any(saved.rstrip('\r\n') == line for saved in before):
+            after = before
+        else:
+            separator = '\n' if before and not before[-1].endswith('\n') else ''
+            after = [*before, separator + line + '\n']
+    if after != before:
+        content = base64.b64encode(''.join(after).encode()).decode()
+        restore_settings_file(path, dict(original, content=content))
+
+
+def settings_group_binding():
+    operation = os.environ.get('LAZGATE_SETTINGS_GROUP')
+    if operation:
+        group_directory(operation)
+    return operation
+
+
+def settings_note_rule(component, record, action):
+    operation = os.environ.get('LAZGATE_SETTINGS_OPERATION')
+    if not operation:
+        return
+    state = settings_load(component)
+    if (not state or state['phase'] != 'pending' or state['operation'] != operation
+            or state['installation'] != record['installation'] or settings_clock() >= state['deadline']):
+        raise RuntimeError('UFW settings operation is no longer pending')
+    marker = record['marker']
+    intent = dict(action=action, record=record)
+    if state['changed'].get(marker) != intent:
+        state['changed'][marker] = intent
+        settings_save(component, state)
+
+
+def clear_awg_partial_rules():
+    import shlex
+    for tool in ('iptables', 'ip6tables'):
+        if tool == 'ip6tables' and not present('/proc/net/if_inet6'):
+            continue
+        for table, chains in (('filter', ('INPUT', 'FORWARD')), ('nat', ('POSTROUTING',))):
+            for chain in chains:
+                for line in run(tool, '-w', '5', '-t', table, '-S', chain).splitlines():
+                    args = shlex.split(line)
+                    if args[:2] != ['-A', chain] or '--comment' not in args:
+                        continue
+                    marker = args[args.index('--comment') + 1]
+                    if marker == 'lazgate-awg' or marker == 'lazgate-awg-geoip' and chain == 'FORWARD' and '-i' in args and args[args.index('-i') + 1] == 'awg0':
+                        run(tool, '-w', '5', '-t', table, '-D', *args[1:])
+
+
+def settings_transaction(component, action, installation, operation):
+    if str(uuid.UUID(operation)) != operation:
+        raise RuntimeError('invalid VPN settings operation')
+    if component not in PROFILES:
+        raise RuntimeError('invalid VPN settings component')
+    ufw_installation_owner(component, installation, cleaning=action in ('rollback', 'abort'))
+    state = settings_load(component)
+    same = state and state['operation'] == operation and state['installation'] == installation
+    if action in ('begin', 'begin-group', 'begin-rules'):
+        group = settings_group_binding()
+        firewall_only = action == 'begin-rules'
+        if same:
+            if group != state.get('group'):
+                raise RuntimeError('VPN settings recovery group changed within the attempt')
+            if state['phase'] == 'pending':
+                expired = group_read_decision(group) == 'abort' if group else settings_clock() >= state['deadline']
+                if expired:
+                    return settings_transaction(component, 'rollback', installation, operation)
+                install_recovery_units(*settings_recovery_units(component, state))
+            return state['phase']
+        if state and state['phase'] in ('pending', 'prepared', 'rolling-back'):
+            raise RuntimeError('another VPN settings operation is awaiting recovery')
+        if group and group_read_decision(group) != 'pending':
+            return 'expired'
+        if state:
+            remove_recovery_units(*settings_recovery_units(component, state))
+        files = {} if firewall_only else {path: settings_file(path) for path in settings_files(component)}
+        if not firewall_only and files[settings_files(component)[0]] is None:
+            raise RuntimeError('missing live VPN configuration')
+        records = settings_ufw_records(installation)
+        for record in records.values():
+            if record['phase'] != 'confirmed':
+                raise RuntimeError('a UFW rule is awaiting recovery')
+            ufw_change_listener(record, 'verify')
+        state = dict(phase='pending', installation=installation, operation=operation, version=VERSION, changed={},
+                     firewall_only=firewall_only, retain=action != 'begin', group=group,
+                     deadline=settings_clock(timedelta(minutes=7)),
+                     files=files, rules=ufw_settings_snapshot(records), records=records)
+        settings_save(component, state)
+        install_recovery_units(*settings_recovery_units(component, state))
+        return 'pending'
+    if not same:
+        return 'absent'
+    if action == 'status':
+        return state['phase']
+    group = state.get('group')
+    can_abort = not group and action == 'abort' and state['phase'] == 'committed' and 'files' in state
+    if state['phase'] in ('committed', 'rolled-back') and not can_abort:
+        if action == 'forget' and 'files' in state:
+            for name in ('files', 'records', 'rules', 'changed'):
+                state.pop(name, None)
+            settings_save(component, state)
+        remove_recovery_units(*settings_recovery_units(component, state))
+        return state['phase']
+    if action == 'forget':
+        return state['phase']
+    if group and action in ('commit', 'rollback', 'abort'):
+        decision = group_read_decision(group)
+        if decision == 'pending':
+            raise RuntimeError('settings group decision is pending')
+        if decision == 'commit':
+            if state['phase'] != 'prepared':
+                raise RuntimeError('VPN settings were not prepared for the group decision')
+            action = 'resolved-commit'
+        else:
+            action = 'rollback'
+    if action == 'resolved-commit':
+        phase = 'committed'
+    elif action in ('check', 'vote', 'commit'):
+        if action == 'vote' and not group:
+            raise RuntimeError('VPN settings have no decision authority')
+        if action in ('check', 'vote') and state['phase'] == 'prepared':
+            return 'prepared'
+        if state['phase'] != 'pending' or (group_read_decision(group) != 'pending' if group else settings_clock() >= state['deadline']):
+            return 'expired'
+        current = settings_ufw_records(installation)
+        for marker, intent in state['changed'].items():
+            record = current.get(marker)
+            if intent['action'] == 'append':
+                if not record or record['phase'] != 'confirmed':
+                    raise RuntimeError('unconfirmed UFW rule at settings commit')
+                ufw_change_listener(record, 'verify')
+            else:
+                if record:
+                    raise RuntimeError('retired UFW rule still has an ownership record')
+                ufw_change_listener(intent['record'], 'verify-absent')
+        if action == 'check':
+            return 'pending'
+        phase = 'prepared' if action == 'vote' else 'committed'
+    else:
+        state['phase'] = 'rolling-back'
+        settings_save(component, state)
+        service, agent = PROFILES[component][:2]
+        # Stop any unacknowledged apply, and take down the target VPN using
+        # its current configuration before restoring the original boot files.
+        if not state.get('files_restored') and not state.get('firewall_only'):
+            run('systemctl', 'stop', agent, service)
+            if component == 'amnezia':
+                clear_awg_partial_rules()
+        current = settings_ufw_records(installation)
+        for marker, record in current.items():
+            if marker in state['changed'] and marker not in state['records']:
+                ufw_remove_listener(component, installation, record['family'], port=record['port'],
+                                    transport=record.get('transport', 'udp'), check_consumers=True, retain_consumed=True)
+        for marker, record in state['records'].items():
+            if marker in state['changed'] and current.get(marker) != record:
+                ufw_restore_settings_rule(record, state['rules'][record['family']])
+                save_ufw_record(record)
+        different = [file for file, original in state['files'].items() if settings_file(file) != original]
+        caddy_backup = CADDY_SITES + '/.hysteria-settings-previous'
+        if any(file.startswith(CADDY_SITES + '/') for file in different) or not state.get('firewall_only') and component == 'hysteria' and present(caddy_backup):
+            state['reload_caddy'] = True
+            settings_save(component, state)
+        for file in different:
+            restore_settings_file(file, state['files'][file])
+        config = settings_files(component)[0]
+        if not state.get('firewall_only') and component in ('hysteria', 'masque') and present(config + '.lazgate-settings-previous'):
+            remove(config + '.lazgate-settings-previous')
+        if not state.get('firewall_only') and component == 'hysteria' and present(caddy_backup):
+            remove(caddy_backup)
+        if not state.get('firewall_only'):
+            state['files_restored'] = True
+            settings_save(component, state)
+            # A source unit can start the cascade routing unit, which also
+            # acquires the common host lock.
+            fcntl.flock(7, fcntl.LOCK_UN)
+            try:
+                run('systemctl', 'start', agent, service)
+                for unit in (agent, service):
+                    run('systemctl', 'is-active', '--quiet', unit)
+            finally:
+                fcntl.flock(7, fcntl.LOCK_EX)
+            state = settings_load(component)
+            if not state or state['operation'] != operation or state['phase'] == 'rolled-back':
+                return 'rolled-back'
+        if state.get('reload_caddy'):
+            caddy = 'lazgate-caddy.service'
+            active = run('systemctl', 'show', '-p', 'ActiveState', '--value', caddy).strip()
+            if active == 'active':
+                run('systemctl', 'reload', caddy)
+            elif active not in ('inactive', 'failed'):
+                raise RuntimeError('managed Caddy state is not stable')
+        phase = 'rolled-back'
+    if phase != 'prepared' and (phase != 'committed' or not state.get('retain')):
+        for name in ('files', 'records', 'rules', 'changed'):
+            state.pop(name, None)
+    state.pop('reload_caddy', None)
+    state.pop('files_restored', None)
+    state['phase'] = phase
+    settings_save(component, state)
+    if phase != 'prepared':
+        remove_recovery_units(*settings_recovery_units(component, state))
+    return phase
+
+
+def cascade_settings_recovery(operation, action):
+    if str(uuid.UUID(operation)) != operation:
+        raise RuntimeError('invalid cascade recovery operation')
+    backup = '/var/lib/lazgate-cascade/operations/' + operation
+    safe(backup)
+    if not present(backup):
+        return 'absent'
+    private_directory(backup)
+    receipt = backup + '/settings.json'
+    script = backup + '/settings-restore.sh'
+    state = settings_file(receipt)
+    if state is not None:
+        if state['uid'] != 0 or state['mode'] != 0o600:
+            raise RuntimeError('unsafe cascade recovery receipt')
+        state = json.loads(base64.b64decode(state['content']))
+    if action == 'arm':
+        safe(backup + '/ready', False)
+        with os.fdopen(os.dup(3), 'rb') as source:
+            content = source.read(256 * 1024 + 1)
+        if not content or len(content) > 256 * 1024:
+            raise RuntimeError('invalid cascade settings recovery script')
+        group = settings_group_binding()
+        if state is None:
+            if group and group_read_decision(group) != 'pending':
+                return 'expired'
+            atomic(script, content, 0o700)
+            state = dict(phase='pending', installation=operation, operation=operation, version=VERSION, group=group,
+                         deadline=settings_clock(timedelta(minutes=7)))
+            atomic(receipt, json.dumps(state).encode())
+        else:
+            if group != state.get('group'):
+                raise RuntimeError('cascade settings recovery group changed within the attempt')
+            safe(script, False)
+            if pathlib.Path(script).read_bytes() != content:
+                raise RuntimeError('cascade recovery script changed within one attempt')
+    if state is None:
+        return 'absent'
+    unit, directory, units = settings_recovery_units('cascade', state)
+    phase = state['phase']
+    group = state.get('group')
+    if phase in ('committed', 'rolled-back') and not (phase == 'committed' and action == 'abort' and not group):
+        remove_recovery_units(unit, directory, units)
+        return phase
+    if group and action in ('commit', 'rollback', 'abort'):
+        decision = group_read_decision(group)
+        if decision == 'pending':
+            raise RuntimeError('settings group decision is pending')
+        if decision == 'commit':
+            if phase != 'prepared':
+                raise RuntimeError('cascade settings were not prepared for the group decision')
+            action = 'resolved-commit'
+        else:
+            action = 'rollback'
+    if action in ('arm', 'check', 'vote', 'commit', 'resolved-commit'):
+        if action == 'vote' and not group:
+            raise RuntimeError('cascade settings have no decision authority')
+        if action in ('check', 'vote') and phase == 'prepared':
+            return 'prepared'
+        if action != 'resolved-commit' and (phase != 'pending'
+                or (group_read_decision(group) != 'pending' if group else settings_clock() >= state['deadline'])):
+            return 'expired'
+        if action == 'arm':
+            install_recovery_units(unit, directory, units)
+        if action in ('arm', 'check'):
+            return 'pending'
+        phase = 'prepared' if action == 'vote' else 'committed'
+    else:
+        state['phase'] = 'rolling-back'
+        atomic(receipt, json.dumps(state).encode())
+        # The restore script can release the host lock before starting source
+        # units. Keep concurrent timer and control-plane rollbacks serialized.
+        with open(backup + '/settings-recovery.lock', 'a', opener=lambda path, flags: os.open(path, flags | os.O_NOFOLLOW, 0o600)) as recovery_lock:
+            fcntl.flock(recovery_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            safe(script, False)
+            try:
+                run('/bin/sh', script)
+            finally:
+                fcntl.flock(7, fcntl.LOCK_EX)
+        phase = 'rolled-back'
+    state['phase'] = phase
+    atomic(receipt, json.dumps(state).encode())
+    if phase != 'prepared':
+        remove_recovery_units(unit, directory, units)
+    return phase
+
+
+def managed_masque_listener(port, transport):
+    marker = '/etc/masque/.lazgate-ufw-listeners'
+    if not present(marker):
+        return False
+    safe(marker, False)
+    info = os.stat(marker)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size:
+        return False
+    listeners, _ = masque_legacy_scopes()
+    if (transport, str(port)) not in listeners:
+        return False
+    unit = 'laz-masque.service'
+    expected = '/etc/systemd/system/' + unit
+    if run('systemctl', 'show', '-p', 'FragmentPath', '--value', unit).strip() != expected:
+        return False
+    safe(expected, False)
+    if 'ExecStart=/usr/local/bin/laz-masque-server --config /etc/masque/masque.toml' not in pathlib.Path(expected).read_text().splitlines():
+        return False
+    pid = run('systemctl', 'show', '-p', 'MainPID', '--value', unit).strip()
+    if not re.fullmatch(r'[1-9][0-9]*', pid):
+        return False
+    try:
+        if os.readlink('/proc/' + pid + '/exe') != '/usr/local/bin/laz-masque-server':
+            return False
+    except FileNotFoundError:
+        return False
+    sockets = run('ss', '-H', '-lunp' if transport == 'udp' else '-ltnp', 'sport = :' + str(port)).strip()
+    return bool(sockets) and all(set(re.findall(r'pid=([0-9]+)', line)) == {pid} for line in sockets.splitlines())
+
+
+def managed_hysteria_sockets(port, binds=None, transport='tcp'):
+    unit = 'hysteria-server.service'
+    expected = '/etc/systemd/system/' + unit
+    if run('systemctl', 'show', '-p', 'FragmentPath', '--value', unit).strip() != expected:
+        return False
+    safe(expected, False)
+    dropins = run('systemctl', 'show', '-p', 'DropInPaths', '--value', unit).split()
+    if dropins not in ([], [expected + '.d/60-lazgate-cascade.conf']):
+        return False
+    binary = '/usr/local/bin/hysteria'
+    config = '/etc/hysteria/config.yaml'
+    pid = run('systemctl', 'show', '-p', 'MainPID', '--value', unit).strip()
+    if not re.fullmatch(r'[1-9][0-9]*', pid):
+        return False
+    try:
+        if os.readlink('/proc/' + pid + '/exe') != binary:
+            return False
+        argv = pathlib.Path('/proc/' + pid + '/cmdline').read_bytes().rstrip(b'\0').decode().split('\0')
+        expected_argv = [binary, 'server', '--config', config]
+        cascade_argv = [binary, 'server', '-c', config, '--client-config', '/etc/hysteria/lazgate-cascade-client.yaml']
+        if argv not in (expected_argv, cascade_argv):
+            return False
+    except (FileNotFoundError, UnicodeError):
+        return False
+    options = '-lunp' if transport == 'udp' else '-ltnpe' if binds is not None else '-ltnp'
+    sockets = run('ss', '-H', options, 'sport = :' + str(port)).splitlines()
+    if not sockets:
+        return False
+    actual = set()
+    for line in sockets:
+        if set(re.findall(r'pid=([0-9]+)', line)) != {pid}:
+            return False
+        if binds is not None:
+            try:
+                host = line.split()[3].rsplit(':', 1)[0].strip('[]')
+                address = ipaddress.ip_address(host) if host != '*' else ipaddress.ip_address('::')
+                if address == ipaddress.IPv6Address('::'):
+                    v6only = re.search(r'\bv6only:([01])\b', line)
+                    if not v6only:
+                        return False
+                    if v6only[1] == '0':
+                        address = None
+                if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+                    address = address.ipv4_mapped
+                actual.add(address)
+            except (IndexError, ValueError):
+                return False
+    # A family-independent listener can fall back to a single-family socket
+    # when only that family is available. The reverse equivalence is unsafe.
+    return binds is None or actual == binds or (binds == {None} and actual in (
+        {ipaddress.IPv4Address('0.0.0.0')}, {ipaddress.IPv6Address('::')}))
+
+
+
+def ufw_retire_rebound_web(component, installation, family, port, transport, digest, mode, binds):
+    scope = ufw_bind_scope(transport, family)
+    if (component != 'hysteria' or (scope or (transport, None))[0] != 'tcp' or not binds
+            or not re.fullmatch('[a-f0-9]{64}', digest) or mode not in ('active', 'inactive')):
+        raise RuntimeError('invalid Hysteria web retirement')
+    addresses = set()
+    for bind in binds:
+        if bind == '' and scope and len(binds) == 1:
+            addresses.add(None)
+            continue
+        address = ipaddress.ip_address(bind)
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        if getattr(address, 'scope_id', None):
+            raise RuntimeError('replacement Hysteria listener must have an unscoped address')
+        if address.is_unspecified and scope is None and str(address.version) == family:
+            raise RuntimeError('replacement Hysteria listener still needs this wildcard rule')
+        addresses.add(address)
+    if not ufw_record(installation, family, port, transport):
+        return
+    run('/bin/sh', '-s', input_text=UFW_STOCK_HOOKS_SOURCE)
+    if not (managed_hysteria_sockets(port, addresses)
+            or addresses == {None} and managed_hysteria_caddy_https(port)):
+        raise RuntimeError('replacement Hysteria sockets could not be verified')
+    ufw_remove_listener(component, installation, family, port=port, transport=transport,
+                        check_consumers=True, ignore_socket=True, digest=digest, mode=mode)
+
+
+def managed_settings_listener(component, port, transport, sockets):
+    if component == 'hysteria':
+        return managed_hysteria_sockets(port, transport=transport)
+    if component == 'masque':
+        return managed_masque_listener(port, transport)
+    if component != 'amnezia' or transport != 'udp':
+        return False
+
+    device, code = run('ip', '-j', '-d', 'link', 'show', 'dev', 'awg0', allowed=(0, 1), result=True)
+    if code:
+        return False
+    links = json.loads(device)
+    if len(links) != 1 or links[0].get('linkinfo', {}).get('info_kind') != 'amneziawg':
+        return False
+    if run('awg', 'show', 'awg0', 'listen-port').strip() != str(port):
+        return False
+    # The kernel owns the AmneziaWG sockets. Accept at most one wildcard
+    # socket per family, without a userspace owner.
+    addresses = []
+    for line in sockets.splitlines():
+        fields = line.split()
+        host = fields[3].rsplit(':', 1)[0].strip('[]') if len(fields) >= 5 else ''
+        addresses.append(host)
+        if 'users:' in line or host not in ('0.0.0.0', '::', '*'):
+            return False
+    return bool(addresses) and len(addresses) <= 2 and len(set(addresses)) == len(addresses)
+
+
+def ufw_retire_switch_listener(component, installation, family, port, transport):
+    if not ufw_record(installation, family, port, transport):
+        return
+    protocol, destination = ufw_bind_scope(transport, family) or (transport, None)
+    if protocol not in ('tcp', 'udp'):
+        raise RuntimeError('invalid UFW port switch scope')
+    sockets = run('ss', '-H', '-lunp' if protocol == 'udp' else '-ltnp', 'sport = :' + str(port)).strip()
+    if sockets and protocol == 'tcp' and port in (80, 443) and destination is None and managed_caddy_sockets(sockets):
+        print('Retained UFW permission for shared Caddy', flush=True)
+        return
+    own = bool(sockets) and managed_settings_listener(component, port, protocol, sockets)
+    if sockets and not own:
+        raise RuntimeError('cannot confirm ownership of UFW %s/%d listener before switching ports' % (protocol, port))
+    run('/bin/sh', '-s', input_text=UFW_STOCK_HOOKS_SOURCE)
+    ufw_remove_listener(component, installation, family, port=port, transport=transport,
+                        check_consumers=True, ignore_socket=own, retain_consumed=True)
+
+
+def ufw_open_listener(component, installation, family, port, digest, transport='udp', mode='', web_scope=''):
+    if web_scope not in ('', 'settings') and (component != 'hysteria' or web_scope not in ('shared-https', 'rebind')):
+        raise RuntimeError('invalid Hysteria web admission scope')
+    ufw_installation_owner(component, installation)
+    record = ufw_record(installation, family, port, transport)
+    if not record or record['phase'] == 'pending':
+        run('/bin/sh', '-s', input_text=UFW_STOCK_HOOKS_SOURCE)
+    if record:
+        if record['phase'] == 'removing' and web_scope:
+            # The rollback may need the port that an interrupted switch
+            # was removing. Finish the recorded removal before replanning.
+            ufw_remove_listener(component, installation, family, port=port, transport=transport,
+                                digest=digest, mode=mode)
+            raise RuntimeError('interrupted UFW port removal completed; recheck the rule plan')
+        if record['port'] != port or record['phase'] == 'removing':
+            raise RuntimeError('another UFW listener transaction must be completed first')
+        if record['phase'] == 'confirmed':
+            ufw_change_listener(record, 'verify', digest, mode)
+            ufw_disarm_watchdog(component, record)
+            return record['marker']
+    else:
+        if type(port) is not int or not 1 <= port <= 65535 or not re.fullmatch('[a-f0-9]{64}', digest):
+            raise RuntimeError('invalid UFW listener plan')
+        protocol, destination = ufw_bind_scope(transport, family) or (transport, None)
+        if (web_scope not in ('', 'settings') and protocol != 'tcp'
+                or web_scope == 'shared-https' and (port != 443 or destination is not None)):
+            raise RuntimeError('invalid Hysteria web listener')
+        shared_web = (protocol == 'tcp' and destination is None
+                      and (web_scope == 'shared-https' or managed_caddy_port(component, port)))
+        route = ufw_route_scope(transport, family)
+        if route and route[0] != {'amnezia': 'awg0', 'masque': 'masque0'}.get(component):
+            raise RuntimeError('UFW route source does not belong to this component')
+        consumer = '' if route else remaining_ufw_listener_consumer(component, port, protocol, shared_web=shared_web, installing=True)
+        replace_hysteria = web_scope in ('rebind', 'shared-https')
+        if consumer == 'active listener' and (
+                replace_hysteria and managed_hysteria_sockets(port)
+                or web_scope == 'rebind' and managed_hysteria_caddy_https(port)
+                or component == 'masque' and managed_masque_listener(port, protocol)
+                or web_scope == 'settings' and managed_settings_listener(
+                    component, port, protocol,
+                    run('ss', '-H', '-lunp' if protocol == 'udp' else '-ltnp', 'sport = :' + str(port)).strip())):
+            consumer = remaining_ufw_listener_consumer(component, port, protocol, installing=True, ignore_socket=True)
+        if consumer:
+            raise RuntimeError('UFW %s/%d has another consumer: %s' % (transport, port, consumer))
+        record = dict(installation=installation, family=family, port=port,
+                      marker=str(uuid.uuid4()), phase='pending', transport=transport, watchdog_version=VERSION)
+        settings_note_rule(component, record, 'append')
+        save_ufw_record(record)
+    settings_note_rule(component, record, 'append')
+    ufw_arm_watchdog(component, record)
+    action = 'verify' if record['phase'] == 'applied' else 'append'
+    ufw_change_listener(record, action, digest, mode)
+    record['phase'] = 'applied'
+    save_ufw_record(record)
+    return record['marker']
+
+
+def ufw_confirm_listener(component, installation, family, marker, port=None, transport='udp'):
+    ufw_installation_owner(component, installation)
+    record = ufw_record(installation, family, port, transport)
+    if not record or record['phase'] not in ('applied', 'confirmed'):
+        raise RuntimeError('UFW listener transaction has not been applied')
+    if record['marker'] != marker:
+        raise RuntimeError('UFW confirmation belongs to an expired attempt')
+    ufw_change_listener(record, 'verify')
+    record['phase'] = 'confirmed'
+    save_ufw_record(record)
+    ufw_disarm_watchdog(component, record)
+
+
+def ufw_remove_listener(component, installation, family, rollback_marker=None, port=None, check_consumers=False,
+                        transport='udp', retain_consumed=False, ignore_socket=False, digest=None, mode=''):
+    record = ufw_record(installation, family, port, transport)
+    if record is None:
+        return
+    if rollback_marker and record['marker'] != rollback_marker:
+        return
+    if rollback_marker and record['phase'] == 'confirmed':
+        ufw_installation_owner(component, installation, cleaning=True)
+        ufw_disarm_watchdog(component, record)
+        return
+    ufw_installation_owner(component, installation, cleaning=True)
+    if check_consumers and not ufw_route_scope(transport, family):
+        protocol, destination = ufw_bind_scope(transport, family) or (transport, None)
+        shared_web = (protocol == 'tcp' and destination is None and record['port'] in (80, 443)
+                      and not inventory_files([CADDY_SITES + '/*.caddy']))
+        consumer = remaining_ufw_listener_consumer(component, record['port'], protocol, shared_web=shared_web,
+                                                   destination=destination, ignore_socket=ignore_socket)
+        if consumer and retain_consumed:
+            print('Retained UFW permission for ' + consumer, flush=True)
+            return
+        if consumer:
+            raise RuntimeError('UFW %s/%d still has a consumer: %s' % (transport, record['port'], consumer))
+    path = ufw_owned_record_path(record)
+    settings_note_rule(component, record, 'remove')
+    record['phase'] = 'removing'
+    save_ufw_record(record)
+    if digest is None:
+        ufw_change_listener(record, 'remove')
+    else:
+        ufw_change_listener(record, 'remove', digest, mode)
+    ufw_disarm_watchdog(component, record)
+    remove(path)
+
+
+def managed_acme_fragment(component):
+    if component not in ('hysteria', 'masque'):
+        return False
+    path = CADDY_SITES + '/' + component + '.caddy'
+    if not present(path):
+        return False
+    safe(path, False)
+    info = os.stat(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise RuntimeError('unsafe managed HTTP-01 fragment: ' + path)
+    text = pathlib.Path(path).read_text()
+    return ('# LazGate route owner: ' + component in text.splitlines()
+            and re.search(r'^http://[a-z0-9.-]+ \{$', text, re.M)
+            and 'handle /.well-known/acme-challenge/* {' in text)
+
+
+def managed_caddy_port(component, port):
+    if port == 80:
+        return managed_acme_fragment(component)
+    if port != 443 or component != 'hysteria':
+        return False
+    path = CADDY_SITES + '/hysteria.caddy'
+    if not present(path):
+        return False
+    safe(path, False)
+    info = os.stat(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise RuntimeError('unsafe Hysteria Caddy fragment')
+    text = pathlib.Path(path).read_text()
+    return ('# LazGate route owner: hysteria' in text.splitlines()
+            and re.search(r'^https://[a-z0-9.-]+ \{$', text, re.M))
+
+
+
+def managed_caddy_sockets(sockets):
+    if not sockets:
+        return True
+    unit = 'lazgate-caddy.service'
+    expected = '/etc/systemd/system/' + unit
+    if run('systemctl', 'show', '-p', 'FragmentPath', '--value', unit).strip() != expected:
+        return False
+    if run('systemctl', 'show', '-p', 'DropInPaths', '--value', unit).strip():
+        return False
+    pid = run('systemctl', 'show', '-p', 'MainPID', '--value', unit).strip()
+    if not re.fullmatch(r'[1-9][0-9]*', pid):
+        return False
+    try:
+        if os.readlink('/proc/' + pid + '/exe') != '/opt/lazgate/bin/caddy':
+            return False
+    except FileNotFoundError:
+        return False
+    return all(re.findall(r'pid=([0-9]+)', line) == [pid] for line in sockets.splitlines())
+
+
+def managed_hysteria_caddy_https(port):
+    if port != 443 or not managed_caddy_port('hysteria', port):
+        return False
+    sockets = run('ss', '-H', '-ltnp', 'sport = :443').strip()
+    return bool(sockets) and managed_caddy_sockets(sockets)
+
+
+def remaining_ufw_listener_consumer(component, port, transport, shared_web=False, installing=False, destination=None, ignore_socket=False):
+    sockets = run('ss', '-H', '-lunp' if transport == 'udp' else '-ltnp', 'sport = :' + str(port)).strip()
+    if sockets and destination:
+        expected = ipaddress.ip_network(destination).network_address
+        overlapping = []
+        for line in sockets.splitlines():
+            fields = line.split()
+            try:
+                host = fields[3].rsplit(':', 1)[0].strip('[]')
+                address = ipaddress.ip_address(host)
+                if address.is_unspecified or address == expected:
+                    overlapping.append(line)
+            except (IndexError, ValueError):
+                overlapping.append(line)
+        sockets = '\n'.join(overlapping)
+    if sockets and not ignore_socket and not (shared_web and managed_caddy_sockets(sockets)):
+        return 'active listener'
+    awg = '/etc/amnezia/amneziawg/awg0.conf'
+    if component != 'amnezia' and transport == 'udp' and present(awg):
+        safe(awg, False)
+        text = pathlib.Path(awg).read_text()
+        interface = re.search(r'^\s*\[Interface\]\s*$([\s\S]*?)(?=^\s*\[|\Z)', text, re.M)
+        if not interface:
+            raise RuntimeError('cannot confirm AmneziaWG listener consumers')
+        values = re.findall(r'^\s*ListenPort\s*=\s*(\d+)\s*$', interface[1], re.M | re.I)
+        if str(port) in values:
+            return 'configured AmneziaWG listener'
+    masque = '/etc/masque/masque.toml'
+    if component != 'masque' and present(masque):
+        import tomllib
+        safe(masque, False)
+        listeners = tomllib.loads(pathlib.Path(masque).read_text())['listeners']
+        for listener in listeners:
+            if listener['transport'] == ('http3' if transport == 'udp' else 'http2') and int(listener['listen_addr'].rsplit(':', 1)[1]) == port:
+                return 'configured MASQUE listener'
+    hysteria = '/etc/hysteria/config.yaml'
+    if component != 'hysteria' and transport == 'udp' and present(hysteria):
+        safe(hysteria, False)
+        text = pathlib.Path(hysteria).read_text()
+        listeners = re.findall(r'^listen:[ \t]*(.+?)[ \t]*$', text, re.M)
+        if len(listeners) != 1:
+            return 'unrecognized Hysteria listener configuration'
+        endpoint = listeners[0].strip().strip('"').strip("'")
+        try:
+            configured = int(endpoint.rsplit(':', 1)[1])
+        except (IndexError, ValueError):
+            return 'unrecognized Hysteria listener configuration'
+        if configured == port:
+            return 'configured Hysteria listener'
+    if transport == 'tcp' and port == 80:
+        # Cleanup removes the selected profile's renewal configuration first.
+        # Retain this permission while any actual HTTP authenticator could
+        # still use it, including a foreign Certbot lineage.
+        for renewal in inventory_files(['/etc/letsencrypt/renewal/*.conf']):
+            safe(renewal, False)
+            values = pathlib.Path(renewal).read_text()
+            if installing and re.fullmatch(r'lazgate-' + component + r'-[a-f0-9]{64}\.conf', os.path.basename(renewal)):
+                continue
+            authenticator = re.search(r'^authenticator[ \t]*=[ \t]*([^\s#]+)', values, re.M)
+            if not authenticator or authenticator[1] in ('standalone', 'webroot', 'nginx', 'apache'):
+                return 'remaining HTTP certificate renewal: ' + os.path.basename(renewal)
+    state = registry()['components']
+    for other, config in (('amnezia', awg), ('masque', masque), ('hysteria', hysteria)):
+        if other != component and state.get(other, {}).get('phase') == 'installing' and not present(config):
+            return 'incomplete ' + other + ' installation'
+    return ''
+
+
+def transfer_ufw_http01(component, installation, family):
+    # The current component's renewal lineages have already been removed.
+    # A remaining LazGate lineage and its verified installation, rather than
+    # a cached consumer count, identify a neighbour that still owns HTTP-01.
+    record = ufw_record(installation, family, 80, 'tcp')
+    if not record or record['phase'] != 'confirmed':
+        return False
+    components = registry()['components']
+    for other in ('hysteria', 'masque'):
+        if other == component:
+            continue
+        pattern = '/etc/letsencrypt/renewal/lazgate-' + other + '-*.conf'
+        lineages = inventory_files([pattern])
+        needs_http = False
+        for path in lineages:
+            safe(path, False)
+            if not re.fullmatch(r'lazgate-' + other + r'-[a-f0-9]{64}\.conf', os.path.basename(path)):
+                raise RuntimeError('unrecognized HTTP-01 consumer lineage')
+            text = pathlib.Path(path).read_text()
+            if re.search(r'^authenticator[ \t]*=[ \t]*standalone[ \t]*$', text, re.M):
+                needs_http = True
+        if not needs_http and not managed_acme_fragment(other):
+            continue
+        other_installation = components.get(other, {}).get('installation_id')
+        if not other_installation:
+            raise RuntimeError('remaining HTTP-01 installation has unknown provenance')
+        ufw_installation_owner(component, installation, cleaning=True)
+        ufw_installation_owner(other, other_installation)
+        ufw_change_listener(record, 'verify')
+        ufw_disarm_watchdog(component, record)
+        destination = dict(record, installation=other_installation)
+        destination.pop('watchdog_version', None)
+        existing = ufw_record(other_installation, family, 80, 'tcp')
+        if existing and existing != destination:
+            raise RuntimeError('conflicting HTTP-01 ownership records')
+        if not existing:
+            save_ufw_record(destination)
+        remove(ufw_owned_record_path(record))
+        print('Transferred HTTP-01 permission to ' + other, flush=True)
+        return True
+    return False
+
+
+def ufw_route_record_from_name(directory, installation, name):
+    route = re.fullmatch(re.escape(installation) + r'-([46])-1-route-[a-f0-9]{64}\.json', name)
+    if not route:
+        return None
+    path = directory + '/' + name
+    safe(path, False)
+    info = os.stat(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
+        raise RuntimeError('unsafe UFW route record')
+    transport = json.loads(pathlib.Path(path).read_text())['transport']
+    if ufw_record_path(installation, route[1], 1, transport) != path:
+        raise RuntimeError('UFW route identity differs from its stored path')
+    return ufw_record(installation, route[1], 1, transport)
+
+
+def ufw_route_inventory(component, installation):
+    ufw_installation_owner(component, installation)
+    directory = ROOT + '/ufw'
+    safe(directory)
+    records = []
+    if present(directory):
+        for name in sorted(os.listdir(directory)):
+            record = ufw_route_record_from_name(directory, installation, name)
+            if record:
+                records.append(dict(scope=record['transport'], phase=record['phase']))
+    print(json.dumps(records, sort_keys=True), flush=True)
+
+
+
+def verify_ufw_egress(retain):
+    expected = {}
+    for scope in retain:
+        if not scope.startswith('route/'):
+            raise RuntimeError('invalid route reconciliation scope')
+        family = ipaddress.ip_network(scope.split('/', 3)[3]).version
+        incoming, outgoing, _ = ufw_route_scope(scope, str(family))
+        interfaces = expected.setdefault((family, incoming), set())
+        if outgoing != 'lz-awg-out':
+            interfaces.add(outgoing)
+    for (family, incoming), links in expected.items():
+        native = json.loads(run('ip', '-' + str(family), '-j', 'route', 'show', 'table', 'main', 'default'))
+        current = set()
+        for route in native:
+            if route.get('dev'):
+                current.add(route['dev'])
+            current.update(hop['dev'] for hop in route.get('nexthops', ()) if hop.get('dev'))
+        current.difference_update((incoming, 'lo', 'lz-awg-out'))
+        if current != links:
+            raise RuntimeError('VPN direct egress changed before retiring old UFW rules')
+
+
+
+def ufw_retire_routes(component, installation, retain, egress=None):
+    ufw_installation_owner(component, installation, cleaning=True)
+    directory = ROOT + '/ufw'
+    safe(directory)
+    if not present(directory):
+        return
+    for name in sorted(os.listdir(directory)):
+        record = ufw_route_record_from_name(directory, installation, name)
+        if not record or record['transport'] in retain:
+            continue
+        if egress and ufw_route_scope(record['transport'], record['family'])[1] != egress:
+            continue
+        ufw_remove_listener(component, installation, record['family'], port=1, transport=record['transport'])
+
+
+def transfer_ufw_to_caddy(component, installation, family, port):
+    panel = CADDY_SITES + '/lazgate.caddy'
+    if not present(panel):
+        return False
+    safe(panel, False)
+    info = os.stat(panel)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise RuntimeError('unsafe active panel Caddy fragment')
+    caddy = registry()['components'].get('caddy', {})
+    if caddy.get('origin') != 'lazgate' or caddy.get('phase') == 'cleaning':
+        raise RuntimeError('remaining Caddy panel has unknown provenance')
+    record = ufw_record(installation, family, port, 'tcp')
+    if not record or record['phase'] != 'confirmed':
+        return False
+    ufw_installation_owner(component, installation, cleaning=True)
+    ufw_change_listener(record, 'verify')
+    ufw_disarm_watchdog(component, record)
+    path = ROOT + '/ufw-caddy/' + family + ('-443' if port == 443 else '') + '.json'
+    safe(path)
+    content = (json.dumps(record, sort_keys=True) + '\n').encode()
+    if present(path):
+        if pathlib.Path(path).read_bytes() != content:
+            raise RuntimeError('conflicting Caddy UFW ownership record')
+    else:
+        atomic(path, content)
+    remove(ufw_owned_record_path(record))
+    return True
+
+
+def clean_caddy_ufw():
+    directory = ROOT + '/ufw-caddy'
+    safe(directory)
+    if not present(directory):
+        return
+    private_directory(directory)
+    for name in sorted(os.listdir(directory)):
+        key = re.fullmatch(r'([46])(?:-(443))?\.json', name)
+        if not key:
+            raise RuntimeError('unrecognized Caddy UFW provenance entry')
+        port = int(key[2] or 80)
+        path = directory + '/' + name
+        safe(path, False)
+        info = os.stat(path)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
+            raise RuntimeError('unsafe Caddy UFW provenance record')
+        record = json.loads(pathlib.Path(path).read_text())
+        if record['family'] != name[0] or record['transport'] != 'tcp' or record['port'] != port or record['phase'] != 'confirmed' or str(uuid.UUID(record['marker'])) != record['marker']:
+            raise RuntimeError('invalid Caddy UFW provenance record')
+        consumer = remaining_ufw_listener_consumer('caddy', port, 'tcp')
+        if consumer:
+            raise RuntimeError('Caddy TCP/%d permission still has a consumer: %s' % (port, consumer))
+        ufw_change_listener(record, 'remove')
+        remove(path)
+    os.rmdir(directory)
+
+
+
+def clean_managed_ufw(component):
+    if component not in PROFILES or not present(ROOT + '/ufw'):
+        return
+    record = registry()['components'].get(component, {})
+    installation = record.get('installation_id')
+    if not installation:
+        raise RuntimeError('cannot confirm ownership of UFW resources')
+    ufw_retire_routes(component, installation, ())
+    directory = ROOT + '/ufw'
+    safe(directory, False)
+    files = sorted(os.listdir(directory))
+    for name in files:
+        if not name.startswith(installation + '-'):
+            continue
+        bound = re.fullmatch(re.escape(installation) + r'-([46])-([1-9][0-9]{0,4})-bind-[a-f0-9]{64}\.json', name)
+        if bound:
+            path = directory + '/' + name
+            safe(path, False)
+            info = os.stat(path)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
+                raise RuntimeError('unsafe bound listener record')
+            transport = json.loads(pathlib.Path(path).read_text())['transport']
+            port = int(bound[2])
+            if not ufw_bind_scope(transport, bound[1]) or ufw_record_path(installation, bound[1], port, transport) != path:
+                raise RuntimeError('bound listener record does not match its stored path')
+            ufw_remove_listener(component, installation, bound[1], port=port, transport=transport, check_consumers=True)
+            continue
+        match = re.fullmatch(re.escape(installation) + r'-([46])(?:-([1-9][0-9]{0,4})(-tcp)?)?\.json', name)
+        if not match:
+            raise RuntimeError('unrecognized UFW ownership record for installation')
+        family, port, tcp = match.groups()
+        if tcp and port == '80' and transfer_ufw_http01(component, installation, family):
+            continue
+        if tcp and port in ('80', '443') and transfer_ufw_to_caddy(component, installation, family, int(port)):
+            continue
+        ufw_remove_listener(component, installation, family, port=int(port) if port else None, check_consumers=True, transport='tcp' if tcp else 'udp')
+
+
+def clean_amnezia_ufw_nat():
+    marker = '/etc/lazgate-amnezia-ufw'
+    if not present(marker):
+        return
+    safe(marker, False)
+    info = os.stat(marker)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o644 or info.st_size:
+        raise RuntimeError('unrecognized AmneziaWG UFW marker')
+    config = PROFILES['amnezia'][2]
+    safe(config, False)
+    contents = pathlib.Path(config).read_text()
+    interface = re.search(r'^\s*\[Interface\]\s*$([\s\S]*?)(?=^\s*\[|\Z)', contents, re.M)
+    if not interface:
+        raise RuntimeError('cannot confirm AmneziaWG NAT source')
+    addresses = re.findall(r'^\s*Address\s*=\s*(.+?)\s*$', interface[1], re.M)
+    for item in addresses:
+        for address in item.split(','):
+            network = ipaddress.ip_network(address.strip(), strict=False)
+            tool = 'ip6tables' if network.version == 6 else 'iptables'
+            rule = ['POSTROUTING', '-s', str(network), '!', '-o', 'awg0', '-m', 'comment',
+                    '--comment', 'lazgate-awg', '-j', 'MASQUERADE']
+            dump = run(tool, '-w', '5', '-t', 'nat', '-S', 'POSTROUTING')
+            import shlex
+            matches = [line for line in dump.splitlines() if shlex.split(line) == ['-A', *rule]]
+            if len(matches) > 1:
+                raise RuntimeError('multiple matching AmneziaWG NAT rules; ownership is uncertain')
+            if matches:
+                run(tool, '-w', '5', '-t', 'nat', '-D', *rule)
+    remove(marker)
+
+
+
 def protocol_resources(component):
     service, agent, config, binaries, data, user = PROFILES[component]
     errors = []
+    path = settings_state_path(component)
+    safe(path)
+    if present(path):
+        state = settings_load(component)
+        settings_transaction(component, 'rollback', state['installation'], state['operation'])
+        remove(path)
+        parent = os.path.dirname(path)
+        if not os.listdir(parent):
+            os.rmdir(parent)
     # Stop first. On a stop failure, do not delete live service resources.
     stop(service + '.service')
     stop(agent + '.service')
@@ -754,6 +2359,7 @@ def protocol_resources(component):
         interfaces = run('ip', '-j', 'link', 'show')
         if any(link['ifname'] == 'awg0' for link in json.loads(interfaces)):
             run('awg-quick', 'down', '/etc/amnezia/amneziawg/awg0.conf')
+        actions.append(clean_amnezia_ufw_nat)
         actions.append(lambda: remove('/etc/sysctl.d/98-lazgate-awg-forwarding.conf'))
         actions.append(lambda: remove('/etc/sysctl.d/98-lazgate-awg-ipv6-ra.conf'))
     for action in actions:
@@ -764,6 +2370,7 @@ def protocol_resources(component):
     # Preserve configuration required to retry a failed dependent cleanup.
     if errors:
         raise RuntimeError('; '.join(errors))
+    clean_managed_ufw(component)
     paths = [config, '/etc/' + agent, '/var/lib/' + agent, '/var/cache/' + agent,
              '/var/log/' + agent, '/usr/local/bin/' + agent,
              '/etc/systemd/system/' + agent + '.service'] + binaries + data
@@ -834,12 +2441,257 @@ def bootstrap_owner(component, item, installation):
     atomic(OWNERS + '/lazgate-' + component + '-agent', (installation + '\n').encode())
 
 
+def recover_update_preparations():
+    """Called under the host lock; unpublished intents cannot have run commands."""
+    work = ROOT + '/updates'
+    safe(work)
+    if not os.path.isdir(work):
+        return
+    for name in os.listdir(work):
+        staging = name.startswith('.preparing-')
+        identity = name[len('.preparing-'):] if staging else name
+        if str(uuid.UUID(identity)) != identity:
+            raise RuntimeError('unknown update preparation')
+        directory = work + '/' + name
+        safe(directory, False)
+        state = directory + '/state.json'
+        safe(state)
+        if not staging and os.path.exists(state):
+            continue
+        # Legacy launch could leave only plan.json. Never discard an executor,
+        # assets or unknown files when execution cannot safely be ruled out.
+        paths = []
+        for entry in os.listdir(directory):
+            path = directory + '/' + entry
+            safe(path, False)
+            if entry not in ('plan.json','state.json') and not entry.startswith('.pending-'):
+                raise RuntimeError('incomplete update has execution evidence; inspect host')
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                raise RuntimeError('unsafe update preparation resource')
+            paths.append(path)
+        blocker = ROOT + '/update-block.json'
+        safe(blocker)
+        if not staging and os.path.exists(blocker) and json.loads(pathlib.Path(blocker).read_text()).get('operation_id') == identity:
+            os.unlink(blocker)
+            root_fd = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(root_fd)
+            finally:
+                os.close(root_fd)
+        for path in paths:
+            os.unlink(path)
+        os.rmdir(directory)
+    fd = os.open(work, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def recover_update_pruning():
+    """Repair the unlink/registry-commit boundary using durable prune intent."""
+    work = ROOT + '/updates'
+    safe(work)
+    if not os.path.isdir(work):
+        return
+    r = registry()
+    changed = False
+    for identity in os.listdir(work):
+        if str(uuid.UUID(identity)) != identity:
+            raise RuntimeError('unknown update receipt')
+        directory = work + '/' + identity
+        safe(directory + '/state.json', False)
+        state = json.loads(pathlib.Path(directory + '/state.json').read_text())
+        if not state.get('prune'):
+            continue
+        safe(directory + '/plan.json', False)
+        plan = json.loads(pathlib.Path(directory + '/plan.json').read_text())
+        for component in plan['components']:
+            procedure = component['target'].get('uninstaller')
+            owner = update_owner(component['installed']['component'])
+            record = r['components'].get(owner)
+            if not procedure or not record:
+                continue
+            retained = procedure['version']
+            for version, expected in state['prune'].get(owner, {}).items():
+                version_key(version)
+                if version == retained:
+                    raise RuntimeError('cannot prune retained procedure')
+                path = procedure_path(owner, version)
+                safe(path)
+                if os.path.exists(path) or version not in record['versions']:
+                    continue
+                if record['versions'][version] != expected:
+                    raise RuntimeError('pruned procedure registry checksum mismatch')
+                retained_path = procedure_path(owner, retained)
+                safe(retained_path, False)
+                if record['versions'].get(retained) != procedure['artifact']['sha256'] or hashlib.sha256(pathlib.Path(retained_path).read_bytes()).hexdigest() != procedure['artifact']['sha256']:
+                    raise RuntimeError('retained procedure checksum mismatch')
+                fd = os.open(os.path.dirname(path), os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                del record['versions'][version]
+                changed = True
+    if changed:
+        save(r)
+
+
+def update_components(component):
+    if component == 'hysteria':
+        return {'hysteria-agent','hysteria-cascade'}
+    return {component + '-agent' if component in PROFILES else component}
+
+
+def update_owner(component):
+    if component == 'hysteria-cascade':
+        return 'hysteria'
+    return component[:-6] if component.endswith('-agent') else component
+
+
+def update_cleanup_guard(component):
+    """Keep active/unobserved receipts; completed update data is not a consumer."""
+    recover_update_preparations()
+    work = ROOT + '/updates'
+    safe(work)
+    if not os.path.isdir(work):
+        return
+    migration_components = update_components(component)
+    for name in os.listdir(work):
+        if str(uuid.UUID(name)) != name:
+            raise RuntimeError('unknown update state; cleanup refused')
+        directory = work + '/' + name
+        safe(directory + '/plan.json', False)
+        plan = json.loads(pathlib.Path(directory + '/plan.json').read_text())
+        affected = {c['installed']['component'] for c in plan['components']}
+        if not migration_components.intersection(affected):
+            continue
+        safe(directory + '/state.json', False)
+        state = json.loads(pathlib.Path(directory + '/state.json').read_text())
+        if state['state'] in ('prepared', 'resuming', 'running', 'awaiting_confirmation') or not (state.get('acknowledged') or state.get('observed')):
+            raise RuntimeError('active or unacknowledged update prevents cleanup')
+    recover_update_pruning()
+
+
+def clean_update_data(component):
+    update_cleanup_guard(component)
+    migration_components = update_components(component)
+    for migration_component in migration_components:
+        remove(ROOT + '/migrations/' + migration_component)
+        remove(ROOT + '/release-baselines/' + migration_component + '.json')
+    work = ROOT + '/updates'
+    safe(work)
+    if not os.path.isdir(work):
+        return
+    for name in os.listdir(work):
+        directory = work + '/' + name
+        plan = json.loads(pathlib.Path(directory + '/plan.json').read_text())
+        affected = {c['installed']['component'] for c in plan['components']}
+        if not migration_components.intersection(affected):
+            continue
+        # Keep the shared receipt until every affected managed component is gone.
+        remaining = registry()['components']
+        if any(update_owner(c) in remaining or (c == 'lazgate' and os.path.exists('/opt/lazgate/bin/laz')) for c in affected):
+            continue
+        # Keep the receipt until its blocker is removed: a retry still needs
+        # the plan to establish that no affected consumer remains.
+        blocker = ROOT + '/update-block.json'
+        safe(blocker)
+        if os.path.exists(blocker) and json.loads(pathlib.Path(blocker).read_text())['operation_id'] == name:
+            remove(blocker)
+        remove(directory)
+    if not os.listdir(work):
+        remove(work)
+
+
 def cleanup(component, installation):
+    update_cleanup_guard(component)
     if component not in PROFILES:
         raise RuntimeError('select a VPN installation for host cleanup')
     private_directory(ROOT)
     r = registry()
     item = r['components'].get(component)
+    replacement = os.environ.get('LAZGATE_REINSTALL_NEXT')
+    intent = ROOT + '/reinstall/' + installation + '.json'
+    cleanup_lineage = json.loads(os.environ.get('LAZGATE_CLEANUP_LINEAGE', '[]'))
+    if cleanup_lineage:
+        if replacement:
+            raise RuntimeError('conflicting cleanup modes')
+        owners = {str(uuid.UUID(v['operation_id'])): str(uuid.UUID(v['replacement_id'])) for v in cleanup_lineage}
+        permitted = {installation, *owners.values()}
+        marker = installation_marker(component)
+        safe(marker)
+        actual = item.get('installation_id') if item else (pathlib.Path(marker).read_text().strip() if present(marker) else installation)
+        if actual not in permitted:
+            raise RuntimeError('another installation replaced the requested cleanup')
+        if present(intent):
+            safe(intent, False)
+            saved = json.loads(pathlib.Path(intent).read_text())
+            if (saved.get('component') != component or saved.get('requested', saved.get('previous')) != installation
+                    or owners.get(saved.get('operation_id')) != saved.get('next')
+                    or saved.get('previous') not in permitted):
+                raise RuntimeError('cleanup reinstallation lineage differs')
+            # Repair only a proven registry/owner commit boundary.
+            if actual == saved['next'] and present(marker) and pathlib.Path(marker).read_text().strip() == saved['previous']:
+                ownership(component, saved['previous'])
+                atomic(marker, (actual + '\n').encode())
+        installation = actual
+    if replacement:
+        replacement = str(uuid.UUID(replacement))
+        private_directory(ROOT + '/reinstall')
+        prior_operation = os.environ.get('LAZGATE_REINSTALL_PRIOR_OPERATION')
+        if prior_operation and present(intent):
+            safe(intent, False)
+            saved = json.loads(pathlib.Path(intent).read_text())
+            prior_id = str(uuid.UUID(os.environ['LAZGATE_REINSTALL_PRIOR_ID']))
+            lineage = json.loads(os.environ.get('LAZGATE_REINSTALL_ANCESTORS', '[]')) or []
+            if saved.get('operation_id') != prior_operation:
+                for owner in lineage:
+                    if saved.get('operation_id') == str(uuid.UUID(owner['operation_id'])):
+                        prior_operation = owner['operation_id']
+                        prior_id = str(uuid.UUID(owner['replacement_id']))
+                        break
+            if saved.get('operation_id') == prior_operation:
+                if saved.get('component') != component or saved.get('requested', saved.get('previous')) != installation or saved.get('next') != prior_id:
+                    raise RuntimeError('previous reinstallation intent differs')
+                actual = item.get('installation_id') if item else installation
+                if actual not in (saved['previous'], prior_id):
+                    raise RuntimeError('another installation replaced the requested cleanup')
+                marker = installation_marker(component)
+                if actual == prior_id and present(marker) and pathlib.Path(marker).read_text().strip() == saved['previous']:
+                    ownership(component, saved['previous'])
+                    atomic(marker, (actual + '\n').encode())
+                saved = dict(component=component, previous=actual, next=replacement,
+                             operation_id=os.environ['LAZGATE_OPERATION_ID'], requested=installation)
+                atomic(intent, json.dumps(saved).encode())
+            if saved.get('requested') == installation and saved.get('operation_id') == os.environ['LAZGATE_OPERATION_ID'] and saved.get('next') == replacement:
+                installation = saved['previous']
+        permitted_replacements = [os.environ.get('LAZGATE_REINSTALL_PRIOR_ID')]
+        if prior_operation:
+            permitted_replacements += [str(uuid.UUID(owner['replacement_id'])) for owner in (json.loads(os.environ.get('LAZGATE_REINSTALL_ANCESTORS', '[]')) or [])]
+        if prior_operation and not present(intent) and item and item.get('installation_id') in permitted_replacements:
+            atomic(intent, json.dumps(dict(component=component, previous=item['installation_id'], next=replacement,
+                   operation_id=os.environ['LAZGATE_OPERATION_ID'], requested=installation)).encode())
+            installation = item['installation_id']
+        expected = {'component': component, 'previous': installation, 'next': replacement, 'operation_id': os.environ['LAZGATE_OPERATION_ID']}
+        if prior_operation and present(intent):
+            saved = json.loads(pathlib.Path(intent).read_text())
+            if 'requested' in saved:
+                expected['requested'] = saved['requested']
+        if present(intent):
+            safe(intent, False)
+            if json.loads(pathlib.Path(intent).read_text()) != expected:
+                raise RuntimeError('different reinstallation owns retained access')
+            if item and item.get('installation_id') == replacement:
+                current_owner = pathlib.Path(installation_marker(component)).read_text().strip()
+                if current_owner == installation:
+                    ownership(component, installation)
+                    atomic(installation_marker(component), (replacement + '\n').encode())
+                ownership(component, replacement)
+                return r  # Cleanup completed; never delete the replacement on replay.
+        else:
+            atomic(intent, json.dumps(expected).encode())
     if item is None:
         import pwd
         try:
@@ -854,12 +2706,15 @@ def cleanup(component, installation):
             if present(marker):
                 ownership(component, installation)
             print('Already absent: selected installation', flush=True)
+            clean_update_data(component)
             errors = []
             clean_shared(r, errors)
             if errors:
                 raise RuntimeError('; '.join(errors))
             remove(marker)
             remove(ROOT + '/uninstallers/' + component)
+            if cleanup_lineage:
+                remove(intent)
             return r
         raise RuntimeError('installation has not been explicitly adopted')
     if item.get('installation_id', installation) != installation:
@@ -887,17 +2742,136 @@ def cleanup(component, installation):
     # remains authenticated, and its exit status is required by the caller.
     if item.get('accounts', {}).get(agent) != 'lazgate':
         raise RuntimeError('management account provenance is unknown; access retained')
+    if replacement:
+        # Preserve the proven account, authorized key and sudoers. Persist the
+        # new ownership while holding the same host lock before acknowledging.
+        item['installation_id'] = replacement
+        item['phase'] = 'installing'
+        save(r)
+        atomic(marker, (replacement + '\n').encode())
+        clean_update_data(component)
+        return r
+    # Fail on unknown operation data before destroying the only management access.
+    if not any(c != component and c in PROFILES and v['origin'] != 'external' for c, v in r['components'].items()):
+        provisioning_cleanup_units(os.path.basename(marker))
+        for remaining in COMPONENTS:
+            update_cleanup_guard(remaining)
     clean_account(agent, '/home/' + agent, management=True)
     remove('/etc/sudoers.d/' + agent)
     # Commit absence durably before discarding the proof needed by retries.
     del r['components'][component]
     save(r)
+    clean_update_data(component)
     remove(marker)
     remove(ROOT + '/uninstallers/' + component)
+    if cleanup_lineage:
+        remove(intent)
     return r
 
 
-def final_cleanup(r):
+def remove_installation_operation_markers(component):
+    directory = ROOT + '/operations'
+    if not os.path.exists(directory):
+        return
+    safe(directory, False)
+    prefix = {'hysteria': 'hysteria2', 'amnezia': 'amneziawg', 'masque': 'masque'}.get(component)
+    if prefix is None:
+        return
+    # Called only after ownership-checked removal of this component. Preserve
+    # neighbouring components and host-level update operation receipts.
+    current = os.environ.get('LAZGATE_OPERATION_KIND') if os.environ.get('LAZGATE_OPERATION_ID') else None
+    for name in os.listdir(directory):
+        if name.startswith(prefix + '.') and name != current:
+            remove(directory + '/' + name)
+    fd = os.open(directory, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def finish_cleanup_operation_marker():
+    identity = os.environ.get('LAZGATE_OPERATION_ID')
+    if not identity or os.environ.get('LAZGATE_REINSTALL_NEXT'):
+        return  # Standalone/manual versioned cleanup has no journal operation.
+    import base64
+    import types
+    marker = types.ModuleType('operation_marker')
+    exec(base64.b64decode(os.environ['LAZGATE_OPERATION_MARKER_SOURCE']), marker.__dict__)
+    kind = os.environ['LAZGATE_OPERATION_KIND']
+    if kind not in ('vpn.cleanup', 'hysteria2.uninstall'):
+        raise RuntimeError('invalid cleanup operation kind')
+    marker.marker('finish', kind, identity)
+
+
+def provisioning_cleanup_units(ignored_owner=None):
+    work = PROVISIONING_ROOT
+    units = []
+    if present(work):
+        safe(work)
+        owners = work + '/owners'
+        if present(owners) and set(os.listdir(owners)) - ({'lock'} | ({ignored_owner} if ignored_owner else set())):
+            raise RuntimeError('unclaimed installation owner remains; catalogue retained')
+        known = {'owners', 'execution.lock', 'package-recovery', 'amnezia-install-active'}
+        for name in os.listdir(work):
+            if name in known:
+                continue
+            if not re.fullmatch('[a-f0-9-]{36}', name):
+                raise RuntimeError('unrecognized provisioning state; catalogue retained')
+            directory = work + '/' + name
+            safe(directory)
+            if not os.path.isdir(directory):
+                raise RuntimeError('invalid operation directory')
+            if present(directory + '/done') or present(directory + '/cancelled'):
+                units.append('lazgate-upgrade-' + name + '.service')
+                continue
+            for child in os.listdir(directory):
+                if child == 'artifacts':
+                    artifacts = directory + '/artifacts'
+                    safe(artifacts, False)
+                    if not os.path.isdir(artifacts) or set(os.listdir(artifacts)) - {'amnezia'}:
+                        raise RuntimeError('unrecognized build artifacts; catalogue retained')
+                    for entry in os.listdir(artifacts):
+                        safe(artifacts + '/' + entry, False)
+                        if not os.path.isdir(artifacts + '/' + entry):
+                            raise RuntimeError('invalid build artifact directory')
+                    continue
+                if child in ('stages', 'work', 'cancel-request'):
+                    continue
+                if re.fullmatch('certificate-[a-f0-9]{64}', child):
+                    units.append('lazgate-' + child.split('-')[0] + '-' + name + '-' + child.split('-')[1] + '.service')
+                    continue
+                raise RuntimeError('unfinished or unrecognized legacy operation; catalogue retained')
+        for path in glob.glob(work + '/*/stages/*'):
+            if not os.path.isdir(path):
+                continue
+            operation, stage = path.split('/')[-3], os.path.basename(path)
+            if stage.endswith('.next'):
+                stage = stage[:-5]
+            if not re.fullmatch('[a-z][a-z0-9_-]{0,47}', stage):
+                raise RuntimeError('invalid stage identity')
+            units.append('lazgate-stage-' + operation + '-' + stage + '.service')
+    return units
+
+
+def final_cleanup(r, retain_operation=False):
+    current = os.environ.get('LAZGATE_OPERATION_KIND') if retain_operation else None
+    if os.path.isdir(ROOT + '/operations') and any(name != current and not re.fullmatch(r'[a-z][a-z0-9]*(?:\.[a-z][a-z0-9_]*)+_finished_[0-9]+', name) for name in os.listdir(ROOT + '/operations')):
+        print('Preserved catalogue: operation markers remain', flush=True)
+        return
+    if os.path.isdir(ROOT + '/reinstall') and os.listdir(ROOT + '/reinstall'):
+        print('Preserved catalogue: reinstallation retains access', flush=True)
+        return
+    for component in COMPONENTS:
+        update_cleanup_guard(component)
+    if os.path.isdir(ROOT + '/updates') and os.listdir(ROOT + '/updates'):
+        print('Preserved catalogue: update receipts remain', flush=True)
+        return
+    if present(ROOT + '/ufw'):
+        safe(ROOT + '/ufw', False)
+        if os.listdir(ROOT + '/ufw'):
+            print('Preserved catalogue: unresolved UFW ownership records remain', flush=True)
+            return
     # External provenance alone does not retain LazGate's private catalogue.
     for item in r['components'].values():
         if item['origin'] != 'external':
@@ -920,48 +2894,17 @@ def final_cleanup(r):
             print('Preserved catalogue: unrecognized host metadata', flush=True)
             return
         remove(host)
-    work = '/var/lib/lazgate-provisioning'
-    units = []
+    work = PROVISIONING_ROOT
+    units = provisioning_cleanup_units()
     if present(work):
-        safe(work)
-        owners = work + '/owners'
-        if present(owners) and set(os.listdir(owners)) - {'lock'}:
-            raise RuntimeError('unclaimed installation owner remains; catalogue retained')
-        known = {'owners', 'execution.lock', 'package-recovery', 'amnezia-install-active'}
-        for name in os.listdir(work):
-            if name in known:
-                continue
-            if not re.fullmatch('[a-f0-9-]{36}', name):
-                raise RuntimeError('unrecognized provisioning state; catalogue retained')
-            directory = work + '/' + name
-            safe(directory)
-            if not os.path.isdir(directory):
-                raise RuntimeError('invalid operation directory')
-            if present(directory + '/done') or present(directory + '/cancelled'):
-                units.append('lazgate-upgrade-' + name + '.service')
-                continue
-            for child in os.listdir(directory):
-                if child in ('stages', 'work', 'cancel-request'):
-                    continue
-                if re.fullmatch('certificate-[a-f0-9]{64}', child):
-                    units.append('lazgate-' + child.split('-')[0] + '-' + name + '-' + child.split('-')[1] + '.service')
-                    continue
-                raise RuntimeError('unfinished or unrecognized legacy operation; catalogue retained')
-        for path in glob.glob(work + '/*/stages/*'):
-            if not os.path.isdir(path):
-                continue
-            operation, stage = path.split('/')[-3], os.path.basename(path)
-            if stage.endswith('.next'):
-                stage = stage[:-5]
-            if not re.fullmatch('[a-z][a-z0-9_-]{0,47}', stage):
-                raise RuntimeError('invalid stage identity')
-            units.append('lazgate-stage-' + operation + '-' + stage + '.service')
         for unit in units:
             stop(unit)
             remove('/etc/systemd/system/' + unit)
         remove(work)
         run('systemctl', 'daemon-reload')
-    remove(ROOT)
+    if not retain_operation:
+        remove(ROOT)
+    return True
 
 def adopt(component, installation):
     r = registry()
@@ -1003,13 +2946,87 @@ def adopt(component, installation):
     print('Explicitly adopted: ' + component, flush=True)
 
 
+def acknowledge_cleanup(receipt_root, receipt):
+    import select
+    print('LAZGATE_CLEANUP_RESULT_V1 success', flush=True)
+    if not select.select([3], [], [], 60)[0] or os.read(3, 4) != b'ACK\n':
+        raise RuntimeError('control-plane acknowledgement missing; root receipt retained')
+    remove(receipt)
+    if not os.listdir(receipt_root):
+        os.rmdir(receipt_root)
+
+
 def main():
     if os.geteuid() != 0:
         raise RuntimeError('root privileges are required')
     component, action = sys.argv[1:3]
     if component not in COMPONENTS:
         raise RuntimeError('unknown component')
-    if action == 'finish-install':
+    if action.startswith('settings-group-'):
+        operation = sys.argv[3]
+        command = action.removeprefix('settings-group-')
+        with locked():
+            if command in ('init', 'read', 'commit', 'abort'):
+                print('LAZGATE_DECISION ' + group_authority(operation, command), flush=True)
+            elif command == 'key':
+                print('LAZGATE_GROUP_KEY ' + group_peer_key(operation), flush=True)
+            elif command == 'endpoint':
+                group_endpoint(operation, *sys.argv[4:])
+                print('LAZGATE_DECISION ' + group_read_decision(operation), flush=True)
+            elif command in ('authorize', 'revoke'):
+                group_authorization(component, operation, *sys.argv[4:])
+            elif command == 'drop-peer':
+                directory = group_directory(operation)
+                for name in ('authority.json', 'known-hosts', 'read-key', 'read-key.pub'):
+                    remove(directory + '/' + name)
+                if present(directory) and not os.listdir(directory):
+                    os.rmdir(directory)
+            else:
+                raise RuntimeError('invalid settings group command')
+    elif action in ('settings-begin', 'settings-begin-group', 'settings-begin-rules', 'settings-status', 'settings-check',
+                    'settings-vote', 'settings-commit', 'settings-rollback', 'settings-abort', 'settings-forget'):
+        with locked():
+            state = settings_transaction(component, action.removeprefix('settings-'), sys.argv[3], sys.argv[4])
+            print('LAZGATE_SETTINGS ' + state, flush=True)
+    elif component == 'cascade' and action in ('cascade-settings-arm', 'cascade-settings-check', 'cascade-settings-vote', 'cascade-settings-commit',
+                                              'cascade-settings-rollback', 'cascade-settings-abort'):
+        with locked():
+            state = cascade_settings_recovery(sys.argv[3], action.removeprefix('cascade-settings-'))
+            print('LAZGATE_SETTINGS ' + state, flush=True)
+    elif action == 'ufw-open':
+        with locked():
+            marker = ufw_open_listener(component, sys.argv[3], sys.argv[4], int(sys.argv[5]), sys.argv[6], sys.argv[7] if len(sys.argv) > 7 else 'udp', sys.argv[8] if len(sys.argv) > 8 else '', sys.argv[9] if len(sys.argv) > 9 else '')
+            print('LAZGATE_UFW_APPLIED ' + marker, flush=True)
+    elif action in ('ufw-inspect', 'ufw-inspect-established'):
+        with locked():
+            ufw_inspect_listener(component, sys.argv[3], sys.argv[4], int(sys.argv[5]), sys.argv[6] if len(sys.argv) > 6 else 'udp', established=action == 'ufw-inspect-established')
+    elif action == 'ufw-confirm':
+        with locked():
+            ufw_confirm_listener(component, sys.argv[3], sys.argv[4], sys.argv[6], port=int(sys.argv[5]), transport=sys.argv[7] if len(sys.argv) > 7 else 'udp')
+    elif action == 'ufw-rollback':
+        with locked():
+            ufw_remove_listener(component, sys.argv[3], sys.argv[4], rollback_marker=sys.argv[6], port=int(sys.argv[5]), transport=sys.argv[7] if len(sys.argv) > 7 else 'udp')
+    elif action in ('ufw-retire', 'ufw-retire-unused'):
+        with locked():
+            ufw_remove_listener(component, sys.argv[3], sys.argv[4], port=int(sys.argv[5]), check_consumers=True, transport=sys.argv[6] if len(sys.argv) > 6 else 'udp', retain_consumed=action == 'ufw-retire-unused')
+    elif action == 'ufw-retire-switch':
+        with locked():
+            ufw_retire_switch_listener(component, sys.argv[3], sys.argv[4], int(sys.argv[5]), sys.argv[6])
+    elif action == 'ufw-retire-rebound':
+        with locked():
+            ufw_retire_rebound_web(component, sys.argv[3], sys.argv[4], int(sys.argv[5]), sys.argv[6], sys.argv[7], sys.argv[8], sys.argv[9:])
+    elif action == 'ufw-list-routes':
+        with locked():
+            ufw_route_inventory(component, sys.argv[3])
+    elif action == 'ufw-retire-routes':
+        with locked():
+            ufw_retire_routes(component, sys.argv[3], set(sys.argv[4:]))
+    elif action == 'ufw-reconcile-routes':
+        with locked():
+            retain = set(sys.argv[4:])
+            verify_ufw_egress(retain)
+            ufw_retire_routes(component, sys.argv[3], retain)
+    elif action == 'finish-install':
         with locked():
             r = registry()
             r['components'][component]['phase'] = 'installed'
@@ -1027,6 +3044,17 @@ def main():
             raise RuntimeError('invalid cascade participant')
         with locked():
             detach_local(sys.argv[3])
+    elif action == 'cleanup-panel-update-data':
+        if component != 'caddy' or os.path.exists('/opt/lazgate/bin/laz'):
+            raise RuntimeError('remove the panel before collecting its update metadata')
+        with locked():
+            clean_update_data('lazgate')
+            r = registry()
+            errors = []
+            clean_shared(r, errors)
+            if errors:
+                raise RuntimeError('; '.join(errors))
+            final_cleanup(r)
     elif action == 'collect-shared':
         with locked():
             r = registry()
@@ -1045,7 +3073,7 @@ def main():
         import select
         import uuid
         identity = str(uuid.UUID(sys.argv[3]))
-        receipt_root = '/var/lib/lazgate-cleanup'
+        receipt_root = CLEANUP_ROOT
         receipt = receipt_root + '/' + identity
         with locked():
             private_directory(receipt_root)
@@ -1054,21 +3082,35 @@ def main():
             safe(source, False)
             body = pathlib.Path(source).read_bytes()
             digest = hashlib.sha256(body).hexdigest()
+            operation = os.environ.get('LAZGATE_OPERATION_ID')
+            operation_kind = os.environ.get('LAZGATE_OPERATION_KIND')
+            result_path = receipt + '/result.json'
+            if present(result_path):
+                safe(result_path, False)
+                prior = json.loads(pathlib.Path(result_path).read_text())
+                if prior.get('component') != component or prior.get('operation_id') != operation:
+                    raise RuntimeError('cleanup receipt belongs to another operation')
+                if prior.get('state') == 'success':
+                    if present(ROOT + '/operations'):
+                        finish_cleanup_operation_marker()
+                    if prior.get('collect_root') and present(ROOT):
+                        final_cleanup(registry())
+                    acknowledge_cleanup(receipt_root, receipt)
+                    return
             atomic(receipt + '/procedure.sh', body, 0o700)
-            atomic(receipt + '/result.json', json.dumps({'state': 'running', 'component': component, 'sha256': digest}).encode())
+            atomic(receipt + '/result.json', json.dumps({'state': 'running', 'component': component, 'sha256': digest, 'operation_id': operation, 'operation_kind': operation_kind}).encode())
             try:
                 result = cleanup(component, identity)
-                final_cleanup(result)
+                remove_installation_operation_markers(component)
+                collect_root = final_cleanup(result, retain_operation=True)
             except Exception as error:
-                atomic(receipt + '/result.json', json.dumps({'state': 'failed', 'component': component, 'reason': str(error), 'sha256': digest}).encode())
+                atomic(receipt + '/result.json', json.dumps({'state': 'failed', 'component': component, 'reason': str(error), 'sha256': digest, 'operation_id': operation, 'operation_kind': operation_kind}).encode())
                 raise
-            atomic(receipt + '/result.json', json.dumps({'state': 'success', 'component': component, 'sha256': digest}).encode())
-            print('LAZGATE_CLEANUP_RESULT_V1 success', flush=True)
-            if not select.select([3], [], [], 60)[0] or os.read(3, 4) != b'ACK\n':
-                raise RuntimeError('control-plane acknowledgement missing; root receipt retained')
-            remove(receipt)
-            if not os.listdir(receipt_root):
-                os.rmdir(receipt_root)
+            atomic(receipt + '/result.json', json.dumps({'state': 'success', 'component': component, 'sha256': digest, 'operation_id': operation, 'operation_kind': operation_kind, 'collect_root': bool(collect_root)}).encode())
+            finish_cleanup_operation_marker()
+            if collect_root:
+                remove(ROOT)
+            acknowledge_cleanup(receipt_root, receipt)
     else:
         raise RuntimeError('unsupported lifecycle action')
 

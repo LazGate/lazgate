@@ -3,6 +3,8 @@ package provisioning
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -23,6 +25,27 @@ func RunUninstall(ctx context.Context, conn *ssh.Client, component uninstall.Com
 	script, err := uninstall.CleanupScript(component, installation)
 	if err != nil {
 		return err
+	}
+	if marker, ok := ctx.Value(operationMarkerContextKey{}).(operationMarkerContext); ok {
+		script = "export LAZGATE_OPERATION_ID=" + ShellQuote(marker.ID.String()) + "\nexport LAZGATE_OPERATION_KIND=" + ShellQuote(marker.Kind) + "\nexport LAZGATE_OPERATION_MARKER_SOURCE=" + ShellQuote(base64.StdEncoding.EncodeToString([]byte(operationMarkerSource))) + "\n" + script
+	}
+	if replacement := ReinstallationFromContext(ctx); !replacement.Next.IsZero() {
+		if !replacement.PriorOperation.IsZero() {
+			ancestors, e := json.Marshal(replacement.Ancestors)
+			if e != nil {
+				return e
+			}
+			script = "export LAZGATE_REINSTALL_ANCESTORS=" + ShellQuote(string(ancestors)) + "\n" + script
+			script = "export LAZGATE_REINSTALL_PRIOR_OPERATION=" + ShellQuote(replacement.PriorOperation.String()) + "\nexport LAZGATE_REINSTALL_PRIOR_ID=" + ShellQuote(replacement.PriorReplacement.String()) + "\n" + script
+		}
+		script = "export LAZGATE_REINSTALL_NEXT=" + ShellQuote(replacement.Next.String()) + "\n" + script
+	}
+	if lineage, ok := ctx.Value(installationCleanupKey{}).([]ReinstallationOwner); ok {
+		raw, e := json.Marshal(lineage)
+		if e != nil {
+			return e
+		}
+		script = "export LAZGATE_CLEANUP_LINEAGE=" + ShellQuote(string(raw)) + "\n" + script
 	}
 	unit := "lazgate-cleanup-" + installation.String()
 	command := "systemd-run --quiet --wait --pipe --collect --unit=" + ShellQuote(unit) + " --property=TimeoutStartSec=30min /bin/sh -c " + ShellQuote(script)
@@ -126,6 +149,9 @@ func RunUninstall(ctx context.Context, conn *ssh.Client, component uninstall.Com
 				_ = conn.Close()
 				return fmt.Errorf("persist cleanup result; receipt retained: %w", err)
 			}
+			if err = recordCleanupReceipt(ctx, installation); err != nil {
+				return err
+			}
 			if _, err = fmt.Fprintln(stdin, "ACK"); err != nil {
 				return err
 			}
@@ -157,4 +183,34 @@ func RunUninstall(ctx context.Context, conn *ssh.Client, component uninstall.Com
 		return errors.New("root executor did not provide a confirmed cleanup result")
 	}
 	return nil
+}
+
+type cleanupReceipts interface {
+	CleanupReceipt(context.Context, util.UUID, util.UUID) (bool, error)
+	RecordCleanupReceipt(context.Context, util.UUID, util.UUID) error
+}
+
+// CleanupObserved imports an already received root result. It never authorizes
+// another remote mutation or relies on a still-open management SSH connection.
+func CleanupObserved(ctx context.Context, installation util.UUID) (bool, error) {
+	journal, ok := ctx.Value(actionContextKey{}).(actionContext)
+	if !ok {
+		return false, nil
+	}
+	receipts, ok := journal.recorder.(cleanupReceipts)
+	if !ok {
+		return false, nil
+	}
+	return receipts.CleanupReceipt(ctx, journal.messageID, installation)
+}
+func recordCleanupReceipt(ctx context.Context, installation util.UUID) error {
+	journal, ok := ctx.Value(actionContextKey{}).(actionContext)
+	if !ok {
+		return errors.New("cleanup journal unavailable")
+	}
+	receipts, ok := journal.recorder.(cleanupReceipts)
+	if !ok {
+		return errors.New("cleanup receipt storage unavailable")
+	}
+	return receipts.RecordCleanupReceipt(ctx, journal.messageID, installation)
 }

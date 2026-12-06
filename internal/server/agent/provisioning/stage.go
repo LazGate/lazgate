@@ -49,6 +49,7 @@ type StageObservation struct {
 }
 type stageContextKey struct{}
 type stageContext struct {
+	Target    util.UUID
 	Host      string
 	Operation util.UUID
 	Retry     util.UUID
@@ -57,6 +58,13 @@ type stageContext struct {
 
 func WithStages(ctx context.Context, operation, retry util.UUID) context.Context {
 	return context.WithValue(ctx, stageContextKey{}, &stageContext{Operation: operation, Retry: retry})
+}
+
+// SetStageTarget binds imported observations to a stable logical VPS identity.
+func SetStageTarget(ctx context.Context, target util.UUID) {
+	if s, _ := ctx.Value(stageContextKey{}).(*stageContext); s != nil {
+		s.Target = target
+	}
 }
 func StagePending(ctx context.Context) string {
 	s, _ := ctx.Value(stageContextKey{}).(*stageContext)
@@ -217,7 +225,12 @@ func recordStage(ctx context.Context, plan Stage, s StageObservation) error {
 	}
 	// Deterministic identity updates one attempt without overwriting earlier ones.
 	st := ctx.Value(stageContextKey{}).(*stageContext)
-	id := st.Operation.Derive("stage/" + plan.ID + "/summary/" + strconv.Itoa(s.Attempt))
+	target := st.Host
+	if !st.Target.IsZero() {
+		target = st.Target.String()
+	}
+	key := "stage/" + target + "/" + plan.ID + "/"
+	id := st.Operation.Derive(key + "summary/" + strconv.Itoa(s.Attempt))
 	a := Action{ID: id, Kind: "stage", Host: st.Host, Name: fmt.Sprintf("%s / %s / attempt %d", plan.ID, s.Action, s.Attempt), Step: "provision." + plan.ID, Executor: "VPS systemd", State: s.State, ExitCode: s.ExitCode, Output: executionDiagnostics(ctx, s.Output), Truncated: strings.Contains(s.Output, "[remote output truncated]"), StartedAtMS: s.StartedAtMS, FinishedAtMS: s.FinishedAtMS}
 	if a.StartedAtMS == 0 {
 		a.StartedAtMS = time.Now().UnixMilli()
@@ -243,7 +256,7 @@ func recordStage(ctx context.Context, plan Stage, s StageObservation) error {
 		if seen.Kind == "check" {
 			command = definition.Verify
 		}
-		item := Action{ID: st.Operation.Derive("stage/" + plan.ID + "/" + seen.ID + "/" + strconv.Itoa(s.Attempt)), Kind: "ssh", Host: st.Host, Name: seen.ID, Step: "provision." + plan.ID, Executor: "root (systemd)", Command: executionText(ctx, command), State: seen.State, StartedAtMS: seen.StartedAtMS, FinishedAtMS: seen.FinishedAtMS, ExitCode: seen.ExitCode}
+		item := Action{ID: st.Operation.Derive(key + seen.ID + "/" + strconv.Itoa(s.Attempt)), Kind: "ssh", Host: st.Host, Name: seen.ID, Step: "provision." + plan.ID, Executor: "root (systemd)", Command: executionText(ctx, command), State: seen.State, StartedAtMS: seen.StartedAtMS, FinishedAtMS: seen.FinishedAtMS, ExitCode: seen.ExitCode}
 		if item.FinishedAtMS == 0 && seen.State == "failed" {
 			item.FinishedAtMS = s.FinishedAtMS
 		}
@@ -257,12 +270,16 @@ func recordStage(ctx context.Context, plan Stage, s StageObservation) error {
 	return nil
 }
 
-func CancelStages(ctx context.Context, run RunCommand) (bool, error) {
+func CancelStages(ctx context.Context, run RunCommand, permanent ...bool) (bool, error) {
 	s, _ := ctx.Value(stageContextKey{}).(*stageContext)
 	if s == nil || s.Operation.IsZero() {
 		return false, nil
 	}
-	out, err := run(CancellationContext(ctx), stageCancelScript(s.Operation))
+	token := s.Retry.String()
+	if len(permanent) > 0 && permanent[0] {
+		token = "all"
+	}
+	out, err := run(DetachedControlContext(CancellationContext(ctx)), stageCancelScript(s.Operation, token))
 	return strings.TrimSpace(out) != "STOPPED", err
 }
 
@@ -307,4 +324,9 @@ func stageTitle(id string) string {
 		return title
 	}
 	return id
+}
+
+func IsContinuation(ctx context.Context) bool {
+	state, _ := ctx.Value(stageContextKey{}).(*stageContext)
+	return state != nil && !state.Retry.IsZero()
 }

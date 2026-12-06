@@ -2,9 +2,11 @@ package cascade
 
 import (
 	"context"
+
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"laz/internal/common/firewall"
 	"laz/internal/server/agent/enrollment"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"laz/internal/common/util"
 	domain "laz/internal/server/agent/common/cascade"
 	"laz/internal/server/agent/operations"
+	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/common/connections"
 	"laz/internal/server/common/model"
 	store "laz/internal/server/storage"
@@ -72,6 +75,15 @@ func TestCascadeLifecycleAllProtocols(t *testing.T) {
 					t.Fatalf("SSH to unavailable participant %s: %v", id, e)
 				}
 				scripts = append(scripts, script)
+				if strings.HasSuffix(script, firewall.InspectUFWPolicy) {
+					return "UFW: absent\n", nil
+				}
+				if strings.Contains(script, " cascade-settings-arm ") {
+					return "LAZGATE_SETTINGS pending\n", nil
+				}
+				if strings.Contains(script, " cascade-settings-abort ") {
+					return "LAZGATE_SETTINGS rolled-back\n", nil
+				}
 				if strings.Contains(script, "cat /etc/machine-id") {
 					h := hosta
 					if id == b.ID {
@@ -128,6 +140,62 @@ func TestCascadeLifecycleAllProtocols(t *testing.T) {
 			state, e := raw.CascadeState(ctx)
 			if e != nil || len(state.Links) != 1 || len(state.Memberships) != 1 {
 				t.Fatal(state, e)
+			}
+			if typ == model.NodeTypeNativeMasque {
+				plans, err := svc.ReinstallationPlans(ctx, a.ID, util.New())
+				if err != nil || len(plans) != 1 {
+					t.Fatal(plans, err)
+				}
+				if plans[0].Plan.CreateLink {
+					t.Fatal("restoration created a new link")
+				}
+				start := len(scripts)
+				if err = svc.ApplyTunnel(ctx, plans[0]); err != nil {
+					t.Fatal(err)
+				}
+				found := false
+				for _, script := range scripts[start:] {
+					if strings.Contains(script, "dkms") {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatal("existing cascade restoration skipped Amnezia dependencies")
+				}
+				execute := svc.Execute
+				var staged []string
+				svc.Execute = func(_ context.Context, _ util.UUID, script string) (string, error) {
+					staged = append(staged, script)
+					if script == firewall.InspectUFWPolicy {
+						return "UFW: absent\n", nil
+					}
+					return "LAZGATE_STAGE_V1\ndone\n1\nboot\nkernel\naction\nunknown\n", nil
+				}
+				err = svc.ApplyTunnel(provisioning.WithStages(ctx, util.New(), util.UUID{}), plans[0])
+				svc.Execute = execute
+				if err != nil {
+					t.Fatal(err)
+				}
+				joined := strings.Join(staged, "\n")
+				for _, stage := range []string{"dependencies", "install"} {
+					if !strings.Contains(joined, "cascade-amnezia-"+stage) {
+						t.Fatalf("missing component stage namespace: %s", stage)
+					}
+				}
+
+			}
+			if err := st.TransitionNodeStatus(b.ID, model.StatusActive, model.StatusMaintenance); err != nil {
+				t.Fatal(err)
+			}
+			plans, err := svc.ReinstallationPlans(ctx, a.ID, util.New())
+			if err != nil || len(plans) != 1 || !plans[0].ExitMaintenance {
+				t.Fatalf("restoration lost exit maintenance: %+v %v", plans, err)
+			}
+			if err := st.TransitionNodeStatus(b.ID, model.StatusMaintenance, model.StatusResuming); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.TransitionNodeStatus(b.ID, model.StatusResuming, model.StatusActive); err != nil {
+				t.Fatal(err)
 			}
 			old := state.Links[0]
 			if state.Memberships[0].ID != createRequest.CascadeID || state.Memberships[0].Name != createRequest.Name || state.Memberships[0].CreatedAtMS == 0 {
@@ -195,7 +263,15 @@ func TestCascadeLifecycleAllProtocols(t *testing.T) {
 			if len(settings.Related) != 1 || !settings.Related[0].UpdateTunnel || settings.Related[0].UpdateRouting {
 				t.Fatal("exit change plan", settings.Related)
 			}
+			if e = svc.RelatedSettingsRecovery(ctx, settings, "arm"); e != nil {
+				t.Fatal(e)
+			}
 			for _, step := range []string{operations.SettingsTunnelApply, operations.SettingsTunnelVerify, operations.SettingsRollback, operations.SettingsCascadeCleanup} {
+				if step == operations.SettingsRollback {
+					if e = svc.RelatedSettingsRecovery(ctx, settings, "abort"); e != nil {
+						t.Fatal(e)
+					}
+				}
 				if e = svc.RelatedSettings(ctx, settings, step); e != nil {
 					t.Fatal(step, e)
 				}

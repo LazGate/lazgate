@@ -7,6 +7,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"laz/internal/common/firewall"
 	"laz/internal/common/util"
 	agentprovisioning "laz/internal/server/agent/provisioning"
 )
@@ -28,7 +29,7 @@ command -v curl >/dev/null || { echo 'curl is required to verify external artifa
 for artifact in "$tools_url" "$dkms_url" https://raw.githubusercontent.com/amnezia-vpn/amneziawg-linux-kernel-module/62189503fa51bc049d826e226fdb49ee683f53f2/src/compat/compat.h; do
  curl --proto '=https' --proto-redir '=https' -fIsSL --connect-timeout 10 --max-time 30 "$artifact" >/dev/null
 done`},
-		{"ufw", `if command -v ufw >/dev/null && sudo -n ufw status | grep -q '^Status: active'; then echo FIREWALL_CONFIGURATION_FAILED >&2; exit 1; fi`},
+		{"ufw", firewall.InspectUFW},
 		{"firewalld", `if sudo -n systemctl is-active --quiet firewalld; then echo FIREWALL_CONFIGURATION_FAILED >&2; exit 1; fi`},
 		{"nft", `if command -v nft >/dev/null && sudo -n nft list tables | grep -Ev '^table (ip|ip6) (filter|nat|mangle|raw|security)$' | grep -q .; then echo FIREWALL_CONFIGURATION_FAILED >&2; exit 1; fi`},
 		{"existing", `if sudo -n test -e /root/awg || sudo -n test -e /etc/amnezia/amneziawg/awg0.conf || ip link show awg0 >/dev/null 2>&1; then echo 'AWG_INTERFACE_FAILED: existing installation is unsupported; refusing overwrite' >&2; exit 1; fi
@@ -67,7 +68,7 @@ func (c *Client) ProvisionAccess(ctx context.Context, conn *ssh.Client, state Ac
 		return err
 	}
 
-	if _, err := agentprovisioning.RunSSH(ctx, conn, script); err != nil {
+	if _, err := agentprovisioning.RunPrivilegedSSH(ctx, conn, script); err != nil {
 		return err
 	}
 	return nil

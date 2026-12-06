@@ -15,47 +15,60 @@ import (
 )
 
 func TestInstallConfigurationOrdersNativeCommands(t *testing.T) {
-	for _, managed := range []bool{false, true} {
-		for _, failWrite := range []bool{false, true} {
-			var calls []string
-			client := native.New(native.Options{Execute: func(_ context.Context, _ *ssh.Client, script string) (string, error) {
-				switch {
-				case script == "sudo sh -c "+agentprovisioning.ShellQuote(hy2web.ProbeScript):
-					calls = append(calls, "probe")
-					if managed {
-						return "managed", nil
-					}
-					return "standalone", nil
-				case script == "sudo sh -c "+agentprovisioning.ShellQuote(hy2web.PrepareScript):
-					calls = append(calls, "prepare")
-				case strings.HasPrefix(script, "systemctl cat"):
-					calls = append(calls, "service")
-				case strings.Contains(script, ".lazgate-initial-"):
-					calls = append(calls, "write")
-					if failWrite {
-						return "", errors.New("write failure")
-					}
-				default:
-					calls = append(calls, "route")
+	for _, tt := range []struct {
+		managed, failWrite, failFirewall bool
+	}{
+		{}, {failWrite: true}, {managed: true},
+		{managed: true, failWrite: true}, {managed: true, failFirewall: true},
+	} {
+		managed, failWrite := tt.managed, tt.failWrite
+		var calls []string
+		client := native.New(native.Options{Execute: func(_ context.Context, _ *ssh.Client, script string) (string, error) {
+			switch {
+			case script == "sudo sh -c "+agentprovisioning.ShellQuote(hy2web.ProbeScript):
+				calls = append(calls, "probe")
+				if managed {
+					return "managed", nil
 				}
-				return "", nil
-			}})
-			r := &runner{Client: client, Input: InstallInput{HysteriaPort: 443, PublicDomain: "vpn.example.com", MasqueradeURL: "https://example.com"}}
-			_, err := r.writeConfiguration(context.Background(), nil, "", "stats")
-			if (err != nil) != failWrite {
-				t.Fatal(err)
+				return "standalone", nil
+			case script == "sudo sh -c "+agentprovisioning.ShellQuote(hy2web.PrepareScript):
+				calls = append(calls, "prepare")
+			case strings.HasPrefix(script, "systemctl cat"):
+				calls = append(calls, "service")
+			case strings.Contains(script, ".lazgate-initial-"):
+				calls = append(calls, "write")
+				if failWrite {
+					return "", errors.New("write failure")
+				}
+			default:
+				calls = append(calls, "route")
 			}
-			want := []string{"probe"}
-			if managed {
-				want = append(want, "prepare")
+			return "", nil
+		}})
+		r := &runner{Client: client, Input: InstallInput{HysteriaPort: 443, PublicDomain: "vpn.example.com", MasqueradeURL: "https://example.com"}}
+		_, err := r.writeConfiguration(context.Background(), nil, "", "stats", func() error {
+			calls = append(calls, "firewall")
+			if tt.failFirewall {
+				return errors.New("shared HTTPS rule rejected")
 			}
-			want = append(want, "service", "write")
-			if managed && !failWrite {
+			return nil
+		})
+		if (err != nil) != (failWrite || tt.failFirewall) {
+			t.Fatal(err)
+		}
+		want := []string{"probe"}
+		if managed {
+			want = append(want, "prepare")
+		}
+		want = append(want, "service", "write")
+		if managed && !failWrite {
+			want = append(want, "firewall")
+			if !tt.failFirewall {
 				want = append(want, "route")
 			}
-			if !slices.Equal(calls, want) {
-				t.Fatalf("got %v want %v", calls, want)
-			}
+		}
+		if !slices.Equal(calls, want) {
+			t.Fatalf("got %v want %v", calls, want)
 		}
 	}
 }

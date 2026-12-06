@@ -12,7 +12,16 @@ while :; do
  for comm in /proc/[0-9]*/comm; do
   test -r "$comm" || continue
   read -r process <"$comm" || continue
-  case "$process" in apt|apt-get|dpkg|unattended-upgr) busy=1;; esac
+  case "$process" in
+   unattended-upgr)
+    # Ubuntu keeps a shutdown waiter alive even when no upgrade is running.
+    # The actual upgrade worker still counts as a package transaction.
+    case "$(tr '\000' ' ' <"${comm%/comm}/cmdline" 2>/dev/null || true)" in
+     '/usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal ') continue;;
+    esac
+    busy=1;;
+   apt|apt-get|dpkg) busy=1;;
+  esac
  done
  test "$busy" = 1 || break
  test "$waited" -lt 300 || { echo 'Package manager is busy; bounded wait exceeded'; exit 75; }
@@ -61,6 +70,9 @@ func DependencyStage(deps []Dependency) Stage {
 		verify.WriteString("dpkg-query -W -f='${Status}' " + p + " | grep -qx 'install ok installed'\n")
 		for _, cmd := range d.Commands {
 			verify.WriteString("command -v " + ShellQuote(cmd) + " >/dev/null\n")
+			if cmd == "python3" {
+				verify.WriteString(VerifyPythonRuntime + "\n")
+			}
 		}
 	}
 	return Stage{KernelBound: true, ID: "dependencies", Version: 1, Actions: []StageAction{{ID: "packages", Run: PackageRecovery + "\n" + RefreshPackageIndex + "\n" + args.String() + `

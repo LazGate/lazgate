@@ -4,6 +4,16 @@ umask 077
 fail() { echo "Error: $*" >&2; exit 1; }
 [[ $(id -u) == 0 ]] || { echo 'Run as root.' >&2; exit 1; }
 root=/opt/lazgate
+# Share the host lock with provisioning, cascades and release updates.
+[[ ! -L /run/lazgate-host.lock ]] || fail 'Unsafe host lock.'
+if [[ -e /run/lazgate-host.lock ]]; then
+  [[ -f /run/lazgate-host.lock && $(stat -c '%u:%a' /run/lazgate-host.lock) == 0:600 ]] || fail 'Unsafe host lock.'
+fi
+if ! test /proc/self/fd/7 -ef /run/lazgate-host.lock; then exec 7>/run/lazgate-host.lock; fi
+flock -w 300 7
+# The update executor keeps its result outside the application tree.
+[[ ! -e /var/lib/lazgate/update-block.json && ! -L /var/lib/lazgate/update-block.json ]] || fail 'Unfinished release update; retain its diagnostics before removing LazGate.'
+
 sites=$root/caddy-sites
 command -v flock >/dev/null || fail 'Install util-linux (flock) first.'
 safe() {
@@ -66,6 +76,14 @@ if [[ ${LAZ_FORCE:-0} != 1 ]]; then
   IFS= read -r answer </dev/tty
   [[ $answer == delete ]] || exit 1
 fi
+if [[ -e /etc/systemd/system/lazgate-updater.service ]]; then
+  safe /etc/systemd/system/lazgate-updater.service
+  [[ -z $(systemctl show -p DropInPaths --value lazgate-updater.service) ]] || fail 'Unmanaged updater override.'
+  grep -Fxq 'ExecStart=/opt/lazgate/bin/lazgate-updater' /etc/systemd/system/lazgate-updater.service || fail 'Unmanaged updater service.'
+  systemctl disable --now lazgate-updater.service
+  rm /etc/systemd/system/lazgate-updater.service
+  rm -f -- "$root/bin/lazgate-updater"
+fi
 if [[ $shared_caddy == 1 ]]; then
   safe "$root/Caddyfile"
   expected_config=$(printf '{\n  servers {\n    protocols h1 h2\n  }\n}\nimport %s/caddy-sites/*.caddy\n' "$root")
@@ -108,4 +126,26 @@ for user in "${users[@]}"; do
   if id "$user" >/dev/null 2>&1; then userdel "$user"; fi
   if getent group "$user" >/dev/null; then groupdel "$user"; fi
 done
+# Reuse the saved, hash-verified lifecycle procedure for update metadata and
+# shared provenance. Old releases without update state need no new procedure.
+if [[ -f /var/lib/lazgate/components.json ]]; then
+  python3 - <<'LAZGATE_UPDATE_CLEANUP'
+import hashlib,json,os,pathlib,re,stat
+root='/var/lib/lazgate'
+for path in [root,root+'/components.json',root+'/uninstallers',root+'/uninstallers/caddy']:
+ if os.path.islink(path): raise RuntimeError('unsafe saved lifecycle path')
+r=json.load(open(root+'/components.json'))
+versions=r['components'].get('caddy',{}).get('versions',{})
+for version in versions:
+ if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)',version): raise RuntimeError('invalid procedure version')
+if versions:
+ version=max(versions,key=lambda v:tuple(map(int,v.split('.'))))
+ if tuple(map(int,version.split('.'))) >= (1,0,0):
+  path=root+'/uninstallers/caddy/'+version+'.sh'
+  info=os.lstat(path)
+  if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or stat.S_IMODE(info.st_mode)!=0o700: raise RuntimeError('unsafe lifecycle procedure')
+  if hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()!=versions[version]: raise RuntimeError('lifecycle checksum mismatch')
+  os.execv('/bin/sh',['/bin/sh',path,'cleanup-panel-update-data'])
+LAZGATE_UPDATE_CLEANUP
+fi
 echo 'LazGate uninstalled. Shared system packages were left installed.'

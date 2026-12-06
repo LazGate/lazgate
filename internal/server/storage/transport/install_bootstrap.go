@@ -62,6 +62,9 @@ func (s *Store) QueueBootstrap(ctx context.Context, id, nodeID util.UUID, m queu
 	if n != 1 {
 		return errors.New("bootstrap already queued")
 	}
+	if err = s.saveContinuationCheckpoint(ctx, tx, id, m); err != nil {
+		return err
+	}
 	if err = s.operationChanged(ctx, tx, id); err != nil {
 		return err
 	}

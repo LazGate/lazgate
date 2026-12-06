@@ -177,3 +177,39 @@ test "$(wc -l </fixture/failed-orders)" = 2
 		t.Fatalf("isolated job: %v: %s", err, out)
 	}
 }
+
+func TestCertificateCancellationWaitsForQueuedSystemdJob(t *testing.T) {
+	for _, tc := range []struct {
+		name, state   string
+		pending, fail bool
+	}{
+		{"queued", "LoadState=loaded\nActiveState=inactive\nJob=42 /org/freedesktop/systemd1/job/42", true, false},
+		{"stopped", "LoadState=loaded\nActiveState=inactive\nJob=0", false, false},
+		{"unknown", "LoadState=loaded\nActiveState=inactive", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			id := util.New()
+			if err := os.WriteFile(filepath.Join(dir, "lazgate-certificate-"+id.String()+"-fixture.service"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\nif test \"$1\" = show; then printf '%s\\n' \"$UNIT_STATE\"; else touch \"$DISABLED\"; fi\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			err := AwaitCertificateCancellation(context.Background(), func(_ context.Context, script string) (string, error) {
+				cmd := exec.Command("sh", "-s")
+				cmd.Stdin = strings.NewReader(strings.ReplaceAll(script, "/etc/systemd/system", dir))
+				cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "UNIT_STATE="+tc.state, "DISABLED="+dir+"/disabled")
+				out, err := cmd.CombinedOutput()
+				return string(out), err
+			}, id)
+			if errors.Is(err, ErrCertificatePending) != tc.pending || (err != nil && !errors.Is(err, ErrCertificatePending)) != tc.fail {
+				t.Fatal(err)
+			}
+			_, disabled := os.Stat(dir + "/disabled")
+			if (disabled == nil) != (!tc.pending && !tc.fail) {
+				t.Fatal("disabled before observing stop")
+			}
+		})
+	}
+}

@@ -160,3 +160,40 @@ func TestSSHOutputBounded(t *testing.T) {
 		t.Fatal("output grew past limit")
 	}
 }
+
+func TestMarkerControlDoesNotAcquireOuterSSHLock(t *testing.T) {
+	commands := make(chan string, 1)
+	cfg, _ := sshTestServer(t, func(channels <-chan ssh.NewChannel) {
+		for incoming := range channels {
+			channel, requests, err := incoming.Accept()
+			if err != nil {
+				return
+			}
+			for request := range requests {
+				if request.Type != "exec" {
+					request.Reply(false, nil)
+					continue
+				}
+				var command struct{ Command string }
+				ssh.Unmarshal(request.Payload, &command)
+				commands <- command.Command
+				request.Reply(true, nil)
+				io.Copy(io.Discard, channel)
+				channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+				channel.Close()
+				break
+			}
+		}
+	})
+	conn, err := DialSSH(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err = RunSSH(DetachedControlContext(context.Background()), conn, "true"); err != nil {
+		t.Fatal(err)
+	}
+	if command := <-commands; command != "sh -s" {
+		t.Fatalf("outer lock precedes marker script: %s", command)
+	}
+}

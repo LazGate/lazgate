@@ -78,6 +78,14 @@ The execution queue is not another copy of the complete operation journal.
 
 ### Operation recovery and cleanup
 
+Open the operation log and read the last failed step and the reason it stopped.
+If **Continue** is available, fix the cause and resume the same operation.
+Confirmed steps stay complete. If the log offers an editor or a DNS recovery
+plan, review and save those changes before continuing. A newer operation or
+requested cleanup may make the old operation ineligible for continuation.
+An unreachable VPS can still be running a previous step. Wait for the
+operation to confirm that it has stopped before launching a replacement.
+
 Use **Clean VPS** when you want to remove the resources of a stopped VPN
 installation. The action is available on eligible failed, expired or cancelled
 installations, including before server registration, and from eligible registered
@@ -90,6 +98,28 @@ for shared tunnels.
 For an older registered server, use **Prepare legacy cleanup** if it is
 offered in the server menu. LazGate checks evidence of the original
 installation before enabling cleanup and preserves unrecognized resources.
+
+### Managed updates
+
+1. Open **Administration → Updates**. The page requires both settings and
+   server write permissions.
+2. Select LazGate or a VPS and a target release. Choose **Inspect and prepare
+   plan**. The plan lists affected servers, component versions and services
+   that will stop. The VPS update covers its installed components together.
+   LazGate is updated separately.
+3. Review the plan before selecting **Start update**. VPN service may be
+   interrupted, and the web interface may disconnect during a LazGate restart.
+   Open the operation log to follow the saved progress.
+
+An SSH disconnect does not on its own stop an update. After a VPS reboot, check
+the operation log and select **Continue** if the saved update supports it.
+Managed updates do not offer release rollback. If the LazGate interface is
+unavailable, inspect `/var/lib/lazgate/updates/<UUID>/state.json` and run
+`journalctl -u lazgate-release-<UUID>.service` on the affected host.
+An installation predating the privileged updater needs an initial upgrade
+with root access and verified release artifacts. If inspection reports an
+unsupported source version or an unknown component, resolve the reported
+condition before preparing another plan.
 
 ## Settings
 

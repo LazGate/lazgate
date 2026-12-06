@@ -62,3 +62,25 @@ func TestEmbeddedContractMatchesDelivery(t *testing.T) {
 		t.Fatal("host execution locks diverged")
 	}
 }
+
+func TestCleanupDispatcherPreservesAcknowledgementInput(t *testing.T) {
+	script, err := CleanupScript(Hysteria, util.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exercise the generated Python descriptor transport with an ACK on stdin.
+	start := strings.Index(script, "python3 -c 'exec(open(3).read())'")
+	if start < 0 {
+		t.Fatal("missing separate script descriptor")
+	}
+	script = script[start:]
+	body := strings.Index(script, "\n")
+	end := strings.LastIndex(script, "LAZGATE_CLEANUP_DISPATCH")
+	script = script[:body+1] + "import sys; print(sys.stdin.readline().strip())\n" + script[end:]
+	cmd := exec.Command("sh", "-c", script)
+	cmd.Stdin = strings.NewReader("ACK\n")
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "ACK" {
+		t.Fatalf("ACK input lost: %s %v", out, err)
+	}
+}

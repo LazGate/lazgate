@@ -54,6 +54,9 @@ func (h InstallSystemHandler) Handle(ctx context.Context, m queue.Message) (Resu
 	if s.OperationID.IsZero() || s.Next.ID.IsZero() {
 		return Result{Status: queue.StatusFailed, PublicReason: "Invalid system preparation state"}, nil
 	}
+	if err := h.refreshAccess(&s); err != nil {
+		return Result{Status: queue.StatusFailed, KeepOperationLock: true, PublicReason: err.Error()}, nil
+	}
 	preparingDependencies := false
 	var conn *ssh.Client
 	defer func() {
@@ -159,29 +162,91 @@ func (h InstallSystemHandler) HandleCancellation(ctx context.Context, m queue.Me
 	if err := json.Unmarshal(m.Payload, &s); err != nil {
 		return Result{}, err
 	}
+	if err := h.refreshAccess(&s); err != nil {
+		return Result{Status: queue.StatusPending, KeepOperationLock: true, RetryAt: time.Now().Add(15 * time.Second), PublicReason: err.Error()}, err
+	}
+	ctx = provisioning.DetachedControlContext(provisioning.CancellationContext(ctx))
 	if s.Upgrade || provisioning.HasStages(ctx) {
-		var out string
-		var err error
-		script := provisioning.CancelUpgradeScript(s.OperationID)
-		if provisioning.HasStages(ctx) {
-			script = provisioning.CancelAllStagesScript(s.OperationID)
-		}
-		if h.Run != nil {
-			out, err = h.Run(ctx, s, script)
-		} else {
-			conn, e := provisioning.DialSSH(ctx, provisioning.SSHConfig{Trust: h.Trust, Host: s.Host, Port: s.Port, User: s.User, PrivateKey: s.PrivateKey})
-			if e != nil {
-				return Result{RetryAt: time.Now().Add(15 * time.Second)}, e
+		var conn *ssh.Client
+		defer func() {
+			if conn != nil {
+				_ = conn.Close()
 			}
-			defer conn.Close()
-			out, err = provisioning.RunSSH(ctx, conn, "sudo -n sh -c "+provisioning.ShellQuote(script))
+		}()
+		run := func(ctx context.Context, script string) (string, error) {
+			if h.Run != nil {
+				return h.Run(ctx, s, script)
+			}
+			var err error
+			if conn == nil {
+				conn, err = provisioning.DialSSH(ctx, provisioning.SSHConfig{Trust: h.Trust, Host: s.Host, Port: s.Port, User: s.User, PrivateKey: s.PrivateKey})
+				if err != nil {
+					return "", err
+				}
+			}
+			return provisioning.RunSSH(ctx, conn, "sudo -n sh -c "+provisioning.ShellQuote(script))
+		}
+		var running bool
+		var err error
+		if provisioning.HasStages(ctx) {
+			running, err = provisioning.CancelStages(ctx, run)
+		} else {
+			var out string
+			out, err = run(ctx, provisioning.CancelUpgradeScript(s.OperationID))
+			running = strings.TrimSpace(out) != "STOPPED"
 		}
 		if err != nil {
-			return Result{RetryAt: time.Now().Add(15 * time.Second)}, err
+			return Result{KeepOperationLock: true, RetryAt: time.Now().Add(15 * time.Second)}, err
 		}
-		if strings.TrimSpace(out) != "STOPPED" {
-			return Result{Status: queue.StatusPending, RetryAt: time.Now().Add(15 * time.Second), PublicReason: "Waiting for package manager to finish before cancellation"}, nil
+		if running {
+			return Result{Status: queue.StatusPending, KeepOperationLock: true, RetryAt: time.Now().Add(15 * time.Second), PublicReason: "Waiting for package manager to finish before cancellation"}, nil
 		}
 	}
+
 	return Result{Status: queue.StatusFailed, OperationState: "cancelled", PublicReason: "Installation cancelled"}, nil
+}
+
+func (h InstallSystemHandler) refreshAccess(s *InstallSystemState) error {
+	if h.Trust == nil {
+		return nil
+	}
+	var node, instance, installation, replaces util.UUID
+	_, err := EditInstallationSeed(s.Next, func(raw json.RawMessage) (json.RawMessage, error) {
+		var state struct {
+			NodeID         util.UUID `json:"node_id"`
+			InstanceID     util.UUID `json:"instance_id"`
+			NodeInstanceID util.UUID `json:"node_instance_id"`
+			InstallationID util.UUID `json:"installation_id"`
+			Replaces       util.UUID `json:"replaces"`
+			Identity       struct {
+				NodeID         util.UUID `json:"node_id"`
+				NodeInstanceID util.UUID `json:"node_instance_id"`
+				InstallationID util.UUID `json:"installation_id"`
+			} `json:"identity"`
+		}
+		if err := json.Unmarshal(raw, &state); err != nil {
+			return nil, err
+		}
+		node, instance, installation, replaces = state.NodeID, state.NodeInstanceID, state.InstallationID, state.Replaces
+		if instance.IsZero() {
+			instance = state.InstanceID
+		}
+		if node.IsZero() {
+			node, instance, installation = state.Identity.NodeID, state.Identity.NodeInstanceID, state.Identity.InstallationID
+		}
+		return raw, nil
+	})
+	if err != nil {
+		return err
+	}
+	if node.IsZero() || instance.IsZero() || installation.IsZero() {
+		return errors.New("system preparation has no installation identity")
+	}
+	access, err := provisioning.CurrentInstallationAccess(h.Trust, node, instance, installation, provisioning.SSHConfig{Host: s.Host, Port: s.Port, User: s.User, PrivateKey: s.PrivateKey}, replaces)
+	if err != nil {
+		return err
+	}
+	s.Host, s.Port, s.User, s.PrivateKey = access.Host, access.Port, access.User, access.PrivateKey
+	s.Next, err = reinstallationAccess(s.Next, access)
+	return err
 }

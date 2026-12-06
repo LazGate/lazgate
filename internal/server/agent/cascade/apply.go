@@ -76,6 +76,11 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 		if n.Status == model.StatusMaintenance || n.Status == model.StatusDeleted {
 			continue
 		}
+		if !p.SettingsRecovery.IsZero() {
+			if _, enrolled := settingsRoutingComponent(p, n.Type); !enrolled {
+				continue
+			}
+		}
 		policy := p.Plan.Membership.Policy
 		if id != p.NodeID {
 			for _, member := range v.State.Memberships {
@@ -89,6 +94,9 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 			src.Name = "masque"
 			src.Interface = "masque0"
 			src.LocalUser = "masque"
+		}
+		if err := s.prepareTunnelTransit(ctx, p, id, src.Name, b.OutgoingIPv6); err != nil {
+			return err
 		}
 		sources = append(sources, src)
 	}
@@ -221,14 +229,19 @@ func (s *Service) ApplyTunnel(ctx context.Context, p operations.CascadeUpdate) e
 		if err != nil {
 			return err
 		}
-		if p.Plan.CreateLink {
+		if err := s.checkTunnelEgress(ctx, p, b.EndpointHost, b.EndpointPort); err != nil {
+			return err
+		}
+		if p.UpdateTunnel {
 			if provisioning.HasStages(ctx) {
 				run := func(ctx context.Context, script string) (string, error) { return s.runOperation(ctx, p, script) }
 				deps := append(append([]provisioning.Dependency{}, provisioning.BaseDependencies...), awgNative.Dependencies...)
-				if err := provisioning.RunStage(ctx, run, provisioning.DependencyStage(deps)); err != nil {
+				dependencyStage := provisioning.DependencyStage(deps)
+				dependencyStage.ID = "cascade-amnezia-dependencies"
+				if err := provisioning.RunStage(ctx, run, dependencyStage); err != nil {
 					return err
 				}
-				if err := awgNative.RunModuleStages(ctx, run); err != nil {
+				if err := awgNative.RunModuleStages(ctx, run, "cascade-amnezia-"); err != nil {
 					return err
 				}
 			} else if _, err = s.runOperation(ctx, p, awgNative.CascadePackagesScript()); err != nil {
@@ -253,9 +266,15 @@ func (s *Service) ApplyTunnel(ctx context.Context, p operations.CascadeUpdate) e
 	if err != nil {
 		return err
 	}
+	if err := s.checkTunnelEgress(ctx, p, c.EndpointHost, c.EndpointPort); err != nil {
+		return err
+	}
 	dropin := "[Service]\nExecStart=\nExecStart=/usr/local/bin/hysteria server -c /etc/hysteria/config.yaml --client-config /etc/hysteria/lazgate-cascade-client.yaml\n"
 	script := "set -eu\numask 077\n" + writeFile("/etc/hysteria/lazgate-cascade-client.yaml", string(raw)) + writeFile("/etc/systemd/system/hysteria-server.service.d/60-lazgate-cascade.conf", dropin)
 	script += "hy_user=$(systemctl show hysteria-server -p User --value)\nchown \"${hy_user:-root}\" /etc/hysteria/lazgate-cascade-client.yaml\nsystemctl daemon-reload\nsystemctl restart hysteria-server\n"
+	if p.Plan.CreateLink {
+		script += "if test -f /var/lib/lazgate/release-baselines/hysteria-agent.json; then \n" + provisioning.MigrationBaselineScript("hysteria-cascade", "/var/lib/lazgate/release-baselines/hysteria-agent.json", "/usr/local/bin/lazgate-hysteria-agent") + "fi\n"
+	}
 	_, err = s.runOperation(ctx, p, script)
 	return err
 }
@@ -310,6 +329,10 @@ func (s *Service) VerifyRouting(ctx context.Context, p operations.CascadeUpdate)
 		} else {
 			script += "if iptables -w 10 -t mangle -C PREROUTING -j LZC_IN 2>/dev/null; then exit 1; fi\n"
 		}
+	}
+	if !v.Hysteria && (!p.Detach || !p.RemoveLink) {
+		script += uninstall.FinishScript(uninstall.Cascade)
+		script += "if test -f /var/lib/lazgate/release-baselines/cascade.json; then \n" + provisioning.MigrationBaselineScript("cascade", "/var/lib/lazgate/release-baselines/cascade.json", "/usr/local/bin/lazgate-cascade-utils") + "fi\n"
 	}
 	_, err = s.runOperation(ctx, p, script)
 	return err

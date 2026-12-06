@@ -184,3 +184,73 @@ func testUnregisteredInstallationCleanup(t *testing.T, retained, failedCleanup b
 	}
 
 }
+
+func TestFailedReinstallationCanBeCleanedAgain(t *testing.T) {
+	for _, step := range []string{operations.ReinstallAccess, operations.ReinstallCleanup, operations.ReinstallVerify, operations.ReinstallPrefix + "hysteria.install.write_config"} {
+		t.Run(step, func(t *testing.T) {
+			ctx := context.Background()
+			_, st := continuationStores(t)
+			id, node := util.New(), util.New()
+			p := operations.Reinstallation{OperationID: id, NodeID: node, Kind: "hysteria2.install", ReplacementID: util.New(), Target: operations.InstallationCleanupTarget{InstallationID: util.New()}, Inner: queue.Message{ID: util.New(), Type: "hysteria.install.write_config", Payload: []byte(`{"state":{"input":{}}}`)}}
+			m := p.Message(step)
+			if err := st.StartOperation(ctx, operations.Operation{ID: id, NodeID: node, Initiator: util.New(), Kind: "hysteria2.reinstall"}, "host:restart", m); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Complete(ctx, m, operations.Result{Status: queue.StatusFailed, KeepOperationLock: true}); err != nil {
+				t.Fatal(err)
+			}
+			newID := util.New()
+			builder := func(kind string, m queue.Message) (util.UUID, queue.Message, error) {
+				if kind != "hysteria2.install" {
+					t.Fatal(kind)
+				}
+				next := p
+				next.OperationID = newID
+				next.ReplacementID = util.New()
+				return node, next.Message(operations.ReinstallAccess), nil
+			}
+			if err := st.StartReinstallation(ctx, id, newID, util.New(), builder); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.StartReinstallation(ctx, id, util.New(), util.New(), builder); err == nil {
+				t.Fatal("duplicate accepted")
+			}
+			op, err := st.GetOperation(ctx, id)
+			if err != nil || op.Continuation.Available {
+				t.Fatal(op, err)
+			}
+		})
+	}
+}
+
+func TestCleanupOnlyOfStoppedReinstallationPreservesLineage(t *testing.T) {
+	for _, step := range []string{operations.ReinstallAccess, operations.ReinstallCleanup, operations.ReinstallVerify, operations.ReinstallPrefix + "hysteria.install.dns"} {
+		ctx := context.Background()
+		_, st := continuationStores(t)
+		p := operations.Reinstallation{OperationID: util.New(), NodeID: util.New(), Kind: "hysteria2.install", ReplacementID: util.New(), Target: operations.InstallationCleanupTarget{InstallationID: util.New()}, Inner: queue.Message{ID: util.New(), Type: "hysteria.install.dns", Payload: []byte(`{"state":{"input":{}}}`)}}
+		m := p.Message(step)
+		if err := st.StartOperation(ctx, operations.Operation{ID: p.OperationID, NodeID: p.NodeID, Initiator: util.New(), Kind: "hysteria2.reinstall"}, "host:cleanup", m); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Complete(ctx, m, operations.Result{Status: queue.StatusFailed, KeepOperationLock: true}); err != nil {
+			t.Fatal(err)
+		}
+		err := st.StartInstallationCleanup(ctx, p.OperationID, util.New(), util.New(), func(kind string, m queue.Message) (util.UUID, queue.Message, error) {
+			var got operations.Reinstallation
+			if e := json.Unmarshal(m.Payload, &got); e != nil {
+				return util.UUID{}, queue.Message{}, e
+			}
+			if got.ReplacementID != p.ReplacementID || got.Target.InstallationID != p.Target.InstallationID {
+				t.Fatal("lineage lost")
+			}
+			return p.NodeID, queue.Message{ID: util.New(), ActorID: queue.ServerActorID, Type: "hysteria.uninstall.cleanup", Payload: []byte(`{}`), Status: queue.StatusPending, AvailableAt: time.Now(), ExpirationBase: time.Now()}, nil
+		})
+		if err != nil {
+			t.Fatal(step, err)
+		}
+		op, _ := st.GetOperation(ctx, p.OperationID)
+		if op.CleanupOperationID.IsZero() || op.Continuation.Available {
+			t.Fatal("source can continue after cleanup request")
+		}
+	}
+}

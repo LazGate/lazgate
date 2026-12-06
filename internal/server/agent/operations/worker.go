@@ -43,6 +43,7 @@ type Completer interface {
 }
 
 type Worker struct {
+	Markers   *RemoteMarkers
 	Guard     func(context.Context, transportstore.Message) (*Result, error)
 	Problems  problems.Store
 	Reconcile func(context.Context) error
@@ -149,6 +150,19 @@ func (w *Worker) runOnce(ctx context.Context) (int, error) {
 }
 
 func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
+	if fence, ok := w.completer.(interface {
+		OperationMessageCurrent(context.Context, transportstore.Message) (bool, error)
+	}); ok {
+		current, err := fence.OperationMessageCurrent(ctx, msg)
+		if err != nil {
+			_ = w.store.MarkFailed(ctx, msg.ID, err.Error(), time.Now().Add(10*time.Second))
+			return
+		}
+		if !current {
+			_ = w.store.MarkFailed(ctx, msg.ID, "Operation was superseded", time.Time{})
+			return
+		}
+	}
 	handler := w.handlers[msg.Type]
 	if handler == nil {
 		_ = w.store.MarkFailed(ctx, msg.ID, "unknown message type", time.Time{})
@@ -188,6 +202,14 @@ func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
 			intercepted = &r
 		}
 	}
+	if err == nil && intercepted == nil && w.Markers != nil {
+		var markerErr error
+		workCtx, markerErr = w.Markers.Before(workCtx, msg)
+		if markerErr != nil {
+			r := Result{Status: transportstore.StatusFailed, PublicReason: diagnostics.Text(markerErr.Error())}
+			intercepted = &r
+		}
+	}
 	if err == nil && intercepted == nil {
 		result, err = handler.Handle(workCtx, msg)
 	} else if intercepted != nil {
@@ -213,6 +235,9 @@ func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
 	if reason := provisioning.StagePending(workCtx); reason != "" && intercepted == nil && result.OperationState != "cancelled" {
 		result = Result{Status: transportstore.StatusPending, RetryAt: time.Now().Add(10 * time.Second), PublicReason: reason}
 		err = nil
+	}
+	if err == nil && intercepted == nil && w.Markers != nil {
+		result, err = w.Markers.Finalize(workCtx, msg, result)
 	}
 	cancel()
 	if err != nil {

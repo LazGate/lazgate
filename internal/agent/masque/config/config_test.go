@@ -36,7 +36,7 @@ func TestConfigLoopbackBoundary(t *testing.T) {
 			t.Fatal(url)
 		}
 	}
-	c.Masque.AuthListen = "[::1]:28263"
+	c.Masque.AuthListen = "[::1]:28266"
 	c.Masque.StatsURL = "http://[::1]:9091"
 	if err := Validate(c); err != nil {
 		t.Fatal(err)

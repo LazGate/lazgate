@@ -168,3 +168,18 @@ func TestResumeFullSequenceAndNoRollback(t *testing.T) {
 		})
 	}
 }
+
+func TestReinstallationGuardBeforeRegistrationAndDuringMaintenance(t *testing.T) {
+	p := Reinstallation{NodeID: util.New()}
+	for _, step := range []string{ReinstallAccess, ReinstallCleanup, ReinstallPrefix + "hysteria.install.certificate"} {
+		l := Lifecycle{Store: &missingLifecycleNode{}}
+		if result, err := l.Guard(context.Background(), p.Message(step)); err != nil || result != nil {
+			t.Fatal(result, err)
+		}
+		l.Store = &lifecycleMemory{node: model.Node{ID: p.NodeID, Status: model.StatusMaintenance}}
+		result, err := l.Guard(context.Background(), p.Message(step))
+		if err != nil || result == nil || result.Status != queue.StatusFailed || !result.KeepOperationLock {
+			t.Fatal(result, err)
+		}
+	}
+}

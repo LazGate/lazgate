@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"laz/internal/server/common/storageerrors"
 	"time"
 
@@ -21,6 +22,8 @@ import (
 	hysteriasettings "laz/internal/server/agent/hysteria/settings"
 
 	workqueue "laz/internal/server/agent/operations"
+	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/agent/provisioning/uninstall"
 	"laz/internal/server/common/model"
 )
 
@@ -52,7 +55,45 @@ func (s SettingsOperation) PrepareNetwork(p *workqueue.SettingsUpdate, enabled b
 	p.Hysteria = &c
 	return "", nil
 }
-func (s SettingsOperation) Apply(ctx context.Context, requestID util.UUID, p workqueue.SettingsUpdate, rollback bool) (string, error) {
+func (s SettingsOperation) Apply(ctx context.Context, requestID util.UUID, p workqueue.SettingsUpdate, rollback bool) (reason string, err error) {
+	return provisioning.ApplyRecoverableVPNSettings(ctx, s.Store, uninstall.Hysteria, p.NodeID, p.RecoveryID(), rollback, p.DeferRecoveryCommit || len(p.Related) > 0, func(ctx context.Context) (string, error) {
+		if _, err := s.prepareFirewall(ctx, p, rollback); err != nil {
+			return "", err
+		}
+		return s.apply(ctx, requestID, p, rollback, false)
+	})
+}
+
+func (s SettingsOperation) SettingsRecovery(ctx context.Context, p workqueue.SettingsUpdate, action string) (string, error) {
+	return provisioning.RunVPNSettingsRecovery(ctx, s.Store, uninstall.Hysteria, p.NodeID, p.RecoveryID(), action)
+}
+
+// ConfirmInstalled requests a new correlated ACK from the current agent stream.
+func (s SettingsOperation) ConfirmInstalled(ctx context.Context, nodeID, operationID util.UUID) error {
+	c, err := s.Store.GetHysteria2NodeConfig(nodeID)
+	if err != nil {
+		return err
+	}
+	return s.confirmConfiguration(ctx, c, operationID)
+}
+
+// ConfirmConfiguration acknowledges the exact revision read by the installer.
+func (s SettingsOperation) ConfirmConfiguration(ctx context.Context, config model.Hysteria2NodeConfig) error {
+	return s.confirmConfiguration(ctx, config, util.UUID{})
+}
+
+func (s SettingsOperation) confirmConfiguration(ctx context.Context, config model.Hysteria2NodeConfig, operationID util.UUID) error {
+	reason, err := s.apply(ctx, util.New(), workqueue.SettingsUpdate{NodeID: config.NodeID, OperationID: operationID, Hysteria: &config}, false, true)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		return fmt.Errorf("%s", reason)
+	}
+	return nil
+}
+
+func (s SettingsOperation) apply(ctx context.Context, requestID util.UUID, p workqueue.SettingsUpdate, rollback, confirm bool) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	var response *commonproto.AgentMessage
@@ -90,7 +131,15 @@ func (s SettingsOperation) Apply(ctx context.Context, requestID util.UUID, p wor
 	if err != nil {
 		return "", err
 	}
-	return workqueue.ValidateSettingsResponse(response, requestID, p)
+	reason, err := workqueue.ValidateSettingsResponse(response, requestID, p)
+	if err == nil && reason == "" && confirm {
+		result := response.GetServerConfigApplyResult()
+		expected := uint64(max(c.ConfigVersionMS, 1))
+		if result.GetDesiredRevision() != expected || result.GetAppliedRevision() != expected {
+			return "", errors.New("agent acknowledged a different configuration revision")
+		}
+	}
+	return reason, err
 }
 func (s SettingsOperation) Publish(p workqueue.SettingsUpdate) (string, error) {
 	current, err := s.Store.GetHysteria2NodeConfig(p.NodeID)

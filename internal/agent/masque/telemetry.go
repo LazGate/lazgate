@@ -11,7 +11,7 @@ import (
 type telemetrySource struct{ client *native.Client }
 
 func (s telemetrySource) ReadTelemetry(ctx context.Context, _ time.Time) agentcommon.NativeTelemetry {
-	snapshot, err := s.client.Stats(ctx)
+	snapshot, err := s.client.CollectStats(ctx)
 	if err != nil {
 		return agentcommon.NativeTelemetry{TrafficError: err, OnlineError: err}
 	}

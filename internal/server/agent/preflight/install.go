@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"laz/internal/common/managedweb"
+	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/common/ddns"
 )
@@ -25,6 +26,7 @@ type Command struct{ ID, Title, Script, Recommendation string }
 type Installation struct {
 	SSH                provisioning.SSHConfig
 	Name               string
+	NodeID             util.UUID
 	Ports              []Port
 	AllowedPorts       map[string]map[int]bool
 	Subnet             string
@@ -37,6 +39,7 @@ type Installation struct {
 	Certificate        bool
 	Dependencies       []provisioning.Dependency
 	Commands           []Command
+	Firewall           *FirewallRequirements
 	Validate           func() error
 	ValidatePort       func(int, int) error
 	ValidateSubnet     func(netip.Prefix) error
@@ -60,7 +63,7 @@ func CheckInstallation(ctx context.Context, p Installation, run func(context.Con
 		observations = append(observations, provisioning.ServerFact{ID: id, Source: source, Value: raw, Status: status, ObservedAt: time.Now().UTC()})
 	}
 	defer func() {
-		snapshot := provisioning.ServerSnapshot{Host: p.SSH.Host, Port: p.SSH.Port, User: p.SSH.User, ObservedAt: observed, Facts: observations}
+		snapshot := provisioning.ServerSnapshot{Host: p.SSH.Host, Port: p.SSH.Port, User: p.SSH.User, NodeID: p.NodeID, ObservedAt: observed, Facts: observations}
 		seen := map[string]bool{}
 		for _, check := range r.Checks {
 			status := provisioning.FactUnavailable
@@ -151,7 +154,12 @@ func CheckInstallation(ctx context.Context, p Installation, run func(context.Con
 		r.Checks = append(r.Checks, Check{ID: "package:" + name, Title: name, Status: "planned", Detail: "Will be installed"})
 	}
 	for _, c := range p.Commands {
-		out, e := run(ctx, c.Script)
+		isUFW := c.ID == "ufw" || c.ID == "awg:ufw"
+		commandContext := ctx
+		if isUFW {
+			commandContext = provisioning.ObservationContext(ctx)
+		}
+		out, e := run(commandContext, c.Script)
 		if ctx.Err() != nil {
 			add(Check{ID: c.ID, Title: c.Title, Recommendation: "Проверка не завершилась вовремя. Восстановите стабильную SSH-связь и повторите проверку; остальные пункты ещё не проверены."}, ctx.Err())
 			return r
@@ -162,7 +170,20 @@ func CheckInstallation(ctx context.Context, p Installation, run func(context.Con
 			}
 			e = fmt.Errorf("%s: %w", strings.TrimSpace(out), e)
 		}
-		add(Check{ID: c.ID, Title: c.Title, Recommendation: c.Recommendation}, e)
+		check := Check{ID: c.ID, Title: c.Title, Recommendation: c.Recommendation}
+		if e == nil && isUFW {
+			switch strings.TrimSpace(out) {
+			case "UFW: absent":
+				check.Detail = "UFW отсутствует"
+			case "UFW: inactive":
+				check.Detail = "UFW выключен"
+			case "UFW: active":
+				check.Detail = "UFW активен. Доступность VPN через firewall не проверялась."
+			default:
+				e = errors.New("Не удалось определить состояние UFW")
+			}
+		}
+		add(check, e)
 	}
 	occupied, portsKnown := checkPorts(ctx, &r, p, run, valid)
 	if portsKnown {
@@ -245,6 +266,11 @@ func CheckInstallation(ctx context.Context, p Installation, run func(context.Con
 		if e == nil {
 			shared, e = managedweb.ParseProbe(out)
 		}
+		if shared && e == nil && p.Firewall != nil && len(p.Firewall.SharedListeners) > 0 {
+			requirements := *p.Firewall
+			requirements.Listeners = append(append([]FirewallListener(nil), requirements.Listeners...), requirements.SharedListeners...)
+			p.Firewall = &requirements
+		}
 		add(Check{ID: "web", Title: "Совместимость HTTP и выпуска сертификата", Recommendation: "Освободите TCP 80 для выпуска сертификата или восстановите управляемую конфигурацию веб-сервера сервиса."}, e)
 		if e == nil && !shared && portsKnown {
 			if _, taken := occupied["tcp"][80]; taken {
@@ -273,6 +299,9 @@ func CheckInstallation(ctx context.Context, p Installation, run func(context.Con
 		}
 	}
 	add(c, e)
+	if valid && p.Firewall != nil && ctx.Err() == nil {
+		checkUFW(ctx, &r, p, enabled && e == nil, run, observe)
+	}
 	return r
 }
 

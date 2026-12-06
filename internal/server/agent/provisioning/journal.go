@@ -13,6 +13,8 @@ import (
 
 // Action stores filtered execution evidence. API status is distinct from a shell exit code.
 type Action struct {
+	AttemptID    util.UUID `json:"attempt_id,omitempty"`
+	FullOutput   bool      `json:"full_output,omitempty"`
 	Kind         string    `json:"kind,omitempty"`
 	HTTPStatus   int       `json:"http_status,omitempty"`
 	Host         string    `json:"host,omitempty"`
@@ -33,6 +35,22 @@ type ActionRecorder interface {
 	RecordAction(context.Context, util.UUID, Action) error
 }
 
+// ActionEvent is an immutable portion of already-masked executor evidence.
+// Sequence numbers are scoped to one operation; they are never reused.
+type ActionEvent struct {
+	Sequence int64  `json:"sequence"`
+	Action   Action `json:"action"`
+	Output   string `json:"output"`
+}
+type ActionBatch struct {
+	Through int64         `json:"through"`
+	Events  []ActionEvent `json:"events"`
+	More    bool          `json:"more"`
+}
+type ActionBatchRecorder interface {
+	RecordActionBatch(context.Context, util.UUID, util.UUID, ActionBatch) error
+}
+
 type actionContext struct {
 	recorder  ActionRecorder
 	messageID util.UUID
@@ -41,6 +59,12 @@ type actionContext struct {
 type actionContextKey struct{}
 type actionNameKey struct{}
 type observationOnlyKey struct{}
+
+// ObservationContext reads durable executor state without recording each poll as
+// a new remote action. The caller imports the original stable action identities.
+func ObservationContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, observationOnlyKey{}, true)
+}
 
 // Names are static descriptions supplied by the installer, never shell text.
 func withActionName(ctx context.Context, name string) context.Context {
@@ -176,4 +200,10 @@ func CheckInstallationCancellation(ctx context.Context) error {
 		return errors.New("installation cancellation requested")
 	}
 	return nil
+}
+
+// CurrentMessageID is execution routing metadata for common orchestration hooks.
+func CurrentMessageID(ctx context.Context) util.UUID {
+	journal, _ := ctx.Value(actionContextKey{}).(actionContext)
+	return journal.messageID
 }

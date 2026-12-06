@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	agentcommon "laz/internal/agent/common"
+	masqueconfig "laz/internal/common/protocol/masque/config"
 )
 
 const AgentType = "masque"
@@ -49,7 +50,7 @@ func WithDefaults(c Config) Config {
 	}
 	c.Config = agentcommon.WithCommonDefaults(c.Config)
 	if c.Masque.AuthListen == "" {
-		c.Masque.AuthListen = "127.0.0.1:28263"
+		c.Masque.AuthListen = masqueconfig.DefaultAuthorizationAddress
 	}
 	if c.Masque.StatsURL == "" {
 		c.Masque.StatsURL = "http://127.0.0.1:9091"

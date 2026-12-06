@@ -34,28 +34,35 @@ var ErrCascadePending = errors.New("waiting for exit server to confirm credentia
 // CascadeUpdate is carried by the encrypted persistent operation queue. Snapshot
 // is protocol-owned restoration data, never a field in a public operation view.
 type CascadeUpdate struct {
-	ExecutionNodeID util.UUID                  `json:"execution_node_id,omitempty"`
-	Deferred        bool                       `json:"deferred,omitempty"`
-	ExitMaintenance bool                       `json:"exit_maintenance,omitempty"`
-	ActiveServices  []string                   `json:"active_services,omitempty"`
-	UpdateTunnel    bool                       `json:"update_tunnel"`
-	UpdateRouting   bool                       `json:"update_routing"`
-	ExitHysteria    *model.Hysteria2NodeConfig `json:"exit_hysteria,omitempty"`
-	ExitAmnezia     *model.AmneziaWGNodeConfig `json:"exit_amnezia,omitempty"`
-	CascadeID       util.UUID                  `json:"cascade_id"`
-	Name            string                     `json:"name"`
-	Reapply         bool                       `json:"reapply,omitempty"`
-	OperationID     util.UUID                  `json:"operation_id"`
-	NodeID          util.UUID                  `json:"node_id"`
-	Initiator       util.UUID                  `json:"initiator"`
-	Plan            cascade.Plan               `json:"plan"`
-	Previous        *cascade.Membership        `json:"previous,omitempty"`
-	Detach          bool                       `json:"detach"`
-	Rotate          bool                       `json:"rotate"`
-	RemoveLink      bool                       `json:"remove_link"`
-	Snapshot        []byte                     `json:"snapshot,omitempty"`
-	Failure         string                     `json:"failure,omitempty"`
-	DeadlineMS      int64                      `json:"deadline_ms"`
+	SettingsRecovery    util.UUID                  `json:"settings_recovery,omitempty"`
+	ReplacedUpdates     []util.UUID                `json:"replaced_updates,omitempty"`
+	RetryID             util.UUID                  `json:"retry_id,omitempty"`
+	ExtendRoutingBackup bool                       `json:"extend_routing_backup,omitempty"`
+	ExtendTunnelBackup  bool                       `json:"extend_tunnel_backup,omitempty"`
+	ReplacesOperationID util.UUID                  `json:"replaces_operation_id,omitempty"`
+	ReplacesKind        string                     `json:"replaces_kind,omitempty"`
+	ExecutionNodeID     util.UUID                  `json:"execution_node_id,omitempty"`
+	Deferred            bool                       `json:"deferred,omitempty"`
+	ExitMaintenance     bool                       `json:"exit_maintenance,omitempty"`
+	ActiveServices      []string                   `json:"active_services,omitempty"`
+	UpdateTunnel        bool                       `json:"update_tunnel"`
+	UpdateRouting       bool                       `json:"update_routing"`
+	ExitHysteria        *model.Hysteria2NodeConfig `json:"exit_hysteria,omitempty"`
+	ExitAmnezia         *model.AmneziaWGNodeConfig `json:"exit_amnezia,omitempty"`
+	CascadeID           util.UUID                  `json:"cascade_id"`
+	Name                string                     `json:"name"`
+	Reapply             bool                       `json:"reapply,omitempty"`
+	OperationID         util.UUID                  `json:"operation_id"`
+	NodeID              util.UUID                  `json:"node_id"`
+	Initiator           util.UUID                  `json:"initiator"`
+	Plan                cascade.Plan               `json:"plan"`
+	Previous            *cascade.Membership        `json:"previous,omitempty"`
+	Detach              bool                       `json:"detach"`
+	Rotate              bool                       `json:"rotate"`
+	RemoveLink          bool                       `json:"remove_link"`
+	Snapshot            []byte                     `json:"snapshot,omitempty"`
+	Failure             string                     `json:"failure,omitempty"`
+	DeadlineMS          int64                      `json:"deadline_ms"`
 }
 
 func (p CascadeUpdate) Message(step string) queue.Message {
@@ -92,6 +99,17 @@ func (h CascadeHandler) Handle(ctx context.Context, msg queue.Message) (Result, 
 	}
 	if h.Runtime == nil {
 		return Result{}, errors.New("cascade runtime is unavailable")
+	}
+	if p.ExtendRoutingBackup || p.ExtendTunnelBackup {
+		runtime, ok := h.Runtime.(interface {
+			ExtendBackup(context.Context, CascadeUpdate) error
+		})
+		if !ok {
+			return Result{Status: queue.StatusFailed, KeepOperationLock: true, PublicReason: "Cascade backup extension unavailable"}, nil
+		}
+		if err := runtime.ExtendBackup(ctx, p); err != nil {
+			return Result{Status: queue.StatusFailed, KeepOperationLock: true, PublicReason: err.Error()}, nil
+		}
 	}
 	now := time.Now()
 	if h.Now != nil {
@@ -208,4 +226,22 @@ func (h CascadeHandler) Handle(ctx context.Context, msg queue.Message) (Result, 
 	}
 	result.Events = []model.Event{{Topic: events.AdminTopic(p.Initiator), Type: "cascade.operation.changed", EntityType: "node", EntityID: p.NodeID, PayloadJSON: MustJSON(map[string]any{"operation_id": p.OperationID, "step_type": msg.Type, "status": result.Status})}}
 	return result, nil
+}
+
+func (h CascadeHandler) HandleCancellation(ctx context.Context, m queue.Message) (Result, error) {
+	var p CascadeUpdate
+	if err := json.Unmarshal(m.Payload, &p); err != nil {
+		return Result{}, err
+	}
+	runtime, ok := h.Runtime.(interface {
+		CancelStages(context.Context, CascadeUpdate) (bool, error)
+	})
+	if !ok {
+		return Result{Status: queue.StatusPending, RetryAt: time.Now().Add(10 * time.Second), KeepOperationLock: true, PublicReason: "Remote cancellation unavailable; reservation retained"}, nil
+	}
+	running, err := runtime.CancelStages(ctx, p)
+	if err != nil || running {
+		return Result{Status: queue.StatusPending, RetryAt: time.Now().Add(10 * time.Second), KeepOperationLock: true, PublicReason: "Waiting for remote cascade work to stop"}, err
+	}
+	return Result{Status: queue.StatusFailed, OperationState: "cancelled", PublicReason: "Cascade operation cancelled"}, nil
 }

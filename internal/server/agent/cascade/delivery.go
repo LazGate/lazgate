@@ -65,5 +65,9 @@ func (s *Service) runOperation(ctx context.Context, p operations.CascadeUpdate, 
 	if id.IsZero() {
 		id = p.NodeID
 	}
+	if !p.SettingsRecovery.IsZero() {
+		script = "set -eu\nphase=$(" + cascadeSettingsCommand(p, "check") + ")\n" +
+			"test \"$phase\" = 'LAZGATE_SETTINGS pending' || { echo 'Cascade settings recovery is no longer pending' >&2; exit 1; }\n" + script
+	}
 	return s.run(ctx, id, script)
 }

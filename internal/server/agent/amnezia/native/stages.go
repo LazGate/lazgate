@@ -203,7 +203,7 @@ for include in /lib/modules/*/build/include; do test ! -d "$include" || printf '
 	return stages
 }
 
-func RunModuleStages(ctx context.Context, run provisioning.RunCommand) error {
+func RunModuleStages(ctx context.Context, run provisioning.RunCommand, prefix ...string) error {
 	for _, component := range []uninstall.Component{uninstall.AmneziaModule, uninstall.AmneziaTools} {
 		if _, err := run(ctx, uninstall.PrepareScript(component)); err != nil {
 			return err
@@ -215,6 +215,9 @@ func RunModuleStages(ctx context.Context, run provisioning.RunCommand) error {
 		return err
 	}
 	for _, stage := range ModuleStages(work) {
+		if len(prefix) > 0 {
+			stage.ID = prefix[0] + stage.ID
+		}
 		if err := provisioning.RunStage(ctx, run, stage); err != nil {
 			return err
 		}

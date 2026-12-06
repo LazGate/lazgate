@@ -46,12 +46,13 @@ build-agents:
 	go build $(AGENT_CMDS)
 
 test:
+	python3 internal/server/agent/provisioning/operation_marker_test.py
 	go test ./...
 
 vet:
 	go vet ./...
 
-check: frontend frontend-test generate test vet
+check: frontend frontend-test generate test vet updates-check
 
 .PHONY: installer installer-check
 installer:
@@ -71,3 +72,9 @@ installer-check:
 	python3 deploy/test_dependency_pins.py
 	shellcheck deploy/install.sh deploy/install-server.sh deploy/installer-bootstrap.sh internal/installer/native.sh
 	shellcheck -s sh internal/installer/host-lock.sh
+
+.PHONY: updates-check
+updates-check:
+	python3 deploy/migration_tool.py --check-history
+	python3 -m unittest discover -s deploy -p 'test_update*.py'
+	go test ./internal/server/agent/updates ./cmd/lazgate-updater

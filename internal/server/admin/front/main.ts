@@ -27,6 +27,7 @@ const router = createRouter({
 	{ path: '/cascades/new', component: () => import('./cascades/CascadeEditor.vue') },
 	{ path: '/cascades/:id', component: () => import('./cascades/CascadePage.vue') },
 	{ path: '/cascades/:id/edit', component: () => import('./cascades/CascadeEditor.vue') },
+    { path: '/administration/updates', component: () => import('./administration/UpdatesPage.vue') },
     { path: '/administration', component: () => import('./administration/SystemPage.vue') },
     { path: '/administration/invites', component: () => import('./administration/AdministrationPage.vue') },
     { path: '/administration/settings', component: () => import('./administration/ApplicationSettingsPage.vue') },

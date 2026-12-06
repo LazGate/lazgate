@@ -144,3 +144,14 @@ const sourceDependency = `[Unit]
 Requires=lazgate-cascade-routing.service
 After=lazgate-cascade-routing.service
 `
+
+// Add snapshots only for previously untouched resources. The original ready
+// marker and captured configuration remain unchanged, including absent files.
+func extendedBackupScript(p operations.CascadeUpdate, hy bool, tunnel bool) string {
+	p.UpdateTunnel, p.UpdateRouting = tunnel, !tunnel
+	suffix := "routing"
+	if tunnel {
+		suffix = "tunnel"
+	}
+	return strings.ReplaceAll(backupScript(p, hy), "$backup/ready", "$backup/ready-edit-"+suffix)
+}

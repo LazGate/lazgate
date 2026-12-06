@@ -60,6 +60,8 @@ class NativeLifecycleTest(unittest.TestCase):
         # Host lock is exercised by the disposable root fixtures; this harness
         # mocks privileged commands and redirects only the ownership filesystem.
         source = source.replace('source "$(dirname "$0")/host-lock.sh"', ":")
+        source = source.replace("/run/lazgate-host.lock", str(self.base / "host.lock"))
+        source = source.replace("/var/lib/lazgate", str(self.base / "lifecycle"))
         source = source.replace("/opt/lazgate", str(self.root))
         source = source.replace("/etc/systemd/system", str(self.units))
         mocks = r'''
@@ -68,7 +70,7 @@ id() {
   elif [[ ${1:-} == lazgate-caddy && ${CADDY_USER:-1} == 1 ]]; then return 0;
   else return 1; fi
 }
-stat() { echo 0; }
+stat() { if [[ "$*" == *"%u:%a"* ]]; then echo 0:600; else echo 0; fi; }
 install() {
   local args=()
   while [[ $# -gt 0 ]]; do

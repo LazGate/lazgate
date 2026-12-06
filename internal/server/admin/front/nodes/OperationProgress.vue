@@ -57,7 +57,7 @@ const statuses = { success: "Done", active: "In progress", error: "Error", pendi
         <details class="step-content" :open="row.status === 'active' || row.status === 'error'" @toggle="row.status === 'error' && (($event.target as HTMLDetailsElement).open = true)"><summary><strong>{{ stepName(row.type) }}</strong></summary><p v-if="row.reason" class="step-reason">{{ operationReason(row.reason) }}</p><p v-else-if="row.status === 'active' && stepDescription(row.type)" class="muted">{{ stepDescription(row.type) }}</p>
           <ul v-if="stageActions(operation,row.type).length" class="execution-actions">
             <li v-for="action in stageActions(operation,row.type)" :key="action.id">
-              <OperationAction :action="action" :current="active && (action.step === operation.current_step || row.status === 'active')" />
+              <OperationAction :operation-id="operation.id" :action="action" :current="active && (action.step === operation.current_step || row.status === 'active')" />
             </li>
           </ul>
         </details>
@@ -66,7 +66,7 @@ const statuses = { success: "Done", active: "In progress", error: "Error", pendi
     </ol>
     </section>
     <DDNSRecovery :operation="operation" />
-    <p v-if="operation.actions?.length" class="muted">{{ uiText('The latest 500 actions are retained. Commands without a recorded result may still be running or may have been interrupted. Commands and output are filtered before saving.') }}</p>
+    <p v-if="operation.actions?.length" class="muted">{{ uiText('Commands without a recorded result may still be running or may have been interrupted. Commands and output are filtered before saving.') }}</p>
     <ElAlert v-if="active" :title="uiText('You can close this page. The operation will continue on the server, and its progress and result will be saved in the operation log.')" type="info" :closable="false" show-icon />
     <ElAlert v-else-if="operation.state === 'restored'" :title="uiText('Changes were not applied. Previous settings were restored; the reason for the failure is shown in the corresponding step.')" type="warning" :closable="false" show-icon />
   </div>

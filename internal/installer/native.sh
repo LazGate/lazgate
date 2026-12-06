@@ -174,6 +174,10 @@ verify() {
   (cd "$tmp"; printf '%s  %s\n' "$checksum" "$file" | "sha${algorithm}sum" --check --status) || fail "Checksum mismatch: $file"
 }
 verify "$artifact" "$tmp/checksums.txt"
+fetch "$base/lazgate-updater-linux-$arch" "$tmp/lazgate-updater-linux-$arch"
+verify "lazgate-updater-linux-$arch" "$tmp/checksums.txt"
+fetch "$base/release.json" "$tmp/release.json"
+verify release.json "$tmp/checksums.txt"
 if [[ $shared_caddy == 0 ]]; then
 caddy_tag=v2.11.9
 caddy_version=${caddy_tag#v}
@@ -327,6 +331,7 @@ EOF
 chmod 644 /etc/systemd/system/lazgate-caddy.service
 fi
 chmod 644 /etc/systemd/system/lazgate.service
+LAZGATE_UPDATE_ASSETS="$tmp" bash "$(dirname "$0")/update-service.sh"
 printf 'native-v1\n' >"$root/.lazgate-installation"
 printf '%s\n' "$version" >"$root/version"
 ;;
@@ -359,6 +364,7 @@ for ((i=0; i<30; i++)); do
   sleep 2
 done
 [[ $tls == 1 ]] || fail 'HTTPS not ready. Check DNS, TCP 80/443 and journalctl -u lazgate-caddy. Installation files are preserved.'
+python3 "$(dirname "$0")/migration-baseline.py" lazgate "$tmp/release.json" "$root/bin/laz"
 ;;
 *) fail "Unknown phase";;
 esac

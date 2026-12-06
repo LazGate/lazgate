@@ -2,16 +2,59 @@ package amnezia
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
 
-	"laz/internal/server/agent/amnezia/native"
+	awgconfig "laz/internal/common/protocol/amnezia/config"
 	nativeawg "laz/internal/server/agent/amnezia/config"
+	"laz/internal/server/agent/amnezia/native"
+	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/common/model"
 )
+
+func TestAWGInstallationKeepsPreparedIPv6Pool(t *testing.T) {
+	nodeID := testUUID("preflight-node")
+	ctx := provisioning.WithServerSnapshot(context.Background(), provisioning.ServerSnapshot{NodeID: nodeID})
+	input := AWGRequest{NodeName: "VPN", SSHHost: "192.0.2.1", BootstrapPassword: "fixture-password",
+		EndpointHost: "vpn.example", ListenPort: 51820, Subnet: "10.8.1.0/24", OutgoingIPv6: provisioning.IPv6On}
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, leaf, leaf, public, private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installer := NewInstaller(networkRefreshStore{})
+	installer.SetAgentServerCertPEM(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})))
+	state, err := installer.initialAWGState(ctx, input, "https://lazgate.example", "", "https://downloads.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Config.OutgoingIPv6 = true
+	networks, err := awgNetworks(state.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned, err := awgconfig.TunnelIPv6(nodeID, "10.8.1.1")
+	if err != nil || len(networks) != 2 || networks[1] != netip.PrefixFrom(planned, 64).Masked() {
+		t.Fatalf("installed pools do not match preflight: %v, %v", networks, err)
+	}
+	if state.Identity.NodeID != nodeID {
+		t.Fatalf("installer changed the node ID used in preflight: %s", state.Identity.NodeID)
+	}
+}
 
 func TestAWGPollRebootResume(t *testing.T) {
 	for _, tc := range []struct {

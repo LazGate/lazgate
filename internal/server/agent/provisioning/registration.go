@@ -20,7 +20,7 @@ type RegistrationStore interface {
 
 // EnsureRegistration permits redelivery only for the exact persisted identity.
 // A partial or different identity is never repaired by overwriting credentials.
-func EnsureRegistration(st RegistrationStore, node model.Node, instance model.NodeInstance, installation model.AgentInstallation) (model.Node, model.NodeInstance, model.AgentInstallation, error) {
+func EnsureRegistration(st RegistrationStore, node model.Node, instance model.NodeInstance, installation model.AgentInstallation, replaced ...util.UUID) (model.Node, model.NodeInstance, model.AgentInstallation, error) {
 	if node.ID.IsZero() || instance.ID.IsZero() || installation.ID.IsZero() {
 		return model.Node{}, model.NodeInstance{}, model.AgentInstallation{}, errors.New("persistent installation identifiers are required")
 	}
@@ -51,6 +51,21 @@ func EnsureRegistration(st RegistrationStore, node model.Node, instance model.No
 		return model.Node{}, model.NodeInstance{}, model.AgentInstallation{}, fmt.Errorf("read installation host: %w", err)
 	}
 	agent, err := st.GetAgentInstallation(installation.ID)
+	if errors.Is(err, storageerrors.ErrNotFound) && len(replaced) == 1 && !replaced[0].IsZero() {
+		replacement, ok := st.(interface {
+			ReplaceAgentInstallation(util.UUID, model.AgentInstallation) error
+		})
+		if !ok {
+			return model.Node{}, model.NodeInstance{}, model.AgentInstallation{}, errors.New("replacement registration unavailable")
+		}
+		if host.NodeID != node.ID || host.ID != instance.ID || host.Host != instance.Host || host.SSHUser != instance.SSHUser || host.SSHKey != instance.SSHKey {
+			return model.Node{}, model.NodeInstance{}, model.AgentInstallation{}, errors.New("replacement management identity differs")
+		}
+		if err = replacement.ReplaceAgentInstallation(replaced[0], installation); err != nil {
+			return model.Node{}, model.NodeInstance{}, model.AgentInstallation{}, err
+		}
+		agent, err = st.GetAgentInstallation(installation.ID)
+	}
 	if err != nil {
 		return model.Node{}, model.NodeInstance{}, model.AgentInstallation{}, fmt.Errorf("read agent identity: %w", err)
 	}

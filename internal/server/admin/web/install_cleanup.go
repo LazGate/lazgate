@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"errors"
 	"github.com/go-chi/chi/v5"
 	"laz/internal/common/queue"
@@ -10,12 +11,34 @@ import (
 	"laz/internal/server/agent/hysteria"
 	"laz/internal/server/agent/masque"
 	"laz/internal/server/agent/operations"
+	"laz/internal/server/agent/provisioning"
 	auditsvc "laz/internal/server/common/audit"
 	httpx "laz/internal/server/common/web"
 	"net/http"
+	"strings"
 )
 
 func installationCleanupMessage(id, initiator util.UUID, kind string, saved queue.Message) (util.UUID, queue.Message, error) {
+	if strings.HasPrefix(saved.Type, "reinstall.") {
+		var p operations.Reinstallation
+		if err := json.Unmarshal(saved.Payload, &p); err != nil {
+			return util.UUID{}, queue.Message{}, err
+		}
+		target := p.Target
+		target.Instance.Host, target.Instance.SSHPort = p.Access.Host, p.Access.Port
+		target.Instance.SSHUser, target.Instance.SSHKey, target.Password = p.Access.User, p.Access.PrivateKey, p.Access.Password
+		state, err := hysteria.PrepareInstallationCleanup(target)
+		if err != nil {
+			return util.UUID{}, queue.Message{}, err
+		}
+		state.CleanupLineage = []provisioning.ReinstallationOwner{{OperationID: p.OperationID, ReplacementID: p.ReplacementID}}
+		if p.Restart != nil {
+			state.CleanupLineage = append(state.CleanupLineage, provisioning.ReinstallationOwner{OperationID: p.Restart.OperationID, ReplacementID: p.Restart.ReplacementID})
+			state.CleanupLineage = append(state.CleanupLineage, p.Restart.Ancestors...)
+		}
+		state.EventPrincipal = initiator
+		return state.NodeID, hysteria.NewHysteriaUninstallMessage(id, state), nil
+	}
 	seed, access, err := operations.InstallationCleanupSeed(saved, kind)
 	if err != nil {
 		return util.UUID{}, queue.Message{}, err

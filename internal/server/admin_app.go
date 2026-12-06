@@ -15,6 +15,7 @@ import (
 func (s *Server) AdminApp() *adminapp.App {
 	notificationStore, _ := s.problems.(notifications.Store)
 	return adminapp.New(adminapp.Config{
+		Updates:                s.updates,
 		Lifecycle:              s.lifecycle,
 		SettingsCheck:          s.settingsCheck,
 		Notifications:          notificationStore,

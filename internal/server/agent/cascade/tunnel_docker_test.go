@@ -2,12 +2,77 @@ package cascade
 
 import (
 	"context"
+	"encoding/base64"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
+
+	"laz/internal/common/util"
+	"laz/internal/server/agent/operations"
+	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/agent/provisioning/uninstall"
 )
+
+func TestRelatedCascadeWatchdogDocker(t *testing.T) {
+	image := os.Getenv("LAZGATE_UFW_SYSTEMD_TEST_IMAGE")
+	if image == "" {
+		t.Skip("set LAZGATE_UFW_SYSTEMD_TEST_IMAGE to a disposable systemd image")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	raw, err := exec.CommandContext(ctx, "docker", "run", "--rm", "-d", "--privileged", "--cgroupns=private",
+		"--tmpfs", "/run", "--tmpfs", "/run/lock", "--entrypoint", "/sbin/init", image).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strings.TrimSpace(string(raw))
+	t.Cleanup(func() { _ = exec.Command("docker", "stop", "-t", "5", id).Run() })
+	job := operations.CascadeUpdate{OperationID: util.New(), UpdateTunnel: true, UpdateRouting: true}
+	const setup = `set -eu
+for i in $(seq 1 50); do
+ if test -S /run/systemd/private; then break; fi
+ sleep 0.1
+done
+state=$(systemctl is-system-running --wait || :)
+case "$state" in running|degraded) ;; *) exit 1 ;; esac
+install -d /etc/hysteria
+printf '%s\n' 'previous VPN routing' >/etc/hysteria/config.yaml
+printf '%s\n' 'previous tunnel peer' >/etc/hysteria/lazgate-cascade-client.yaml
+printf '[Service]\nExecStart=/bin/sleep infinity\n' >/etc/systemd/system/hysteria-server.service
+systemctl daemon-reload
+systemctl start hysteria-server
+`
+	restore := base64.StdEncoding.EncodeToString([]byte(restoreScript(job, true)))
+	body := setup + backupScript(job, true) + uninstall.PrepareScript(uninstall.Cascade) +
+		"printf '%s' " + provisioning.ShellQuote(restore) + " | base64 -d | " + cascadeSettingsCommand(job, "arm") + "\n" +
+		"unit=lazgate-settings-cascade-" + job.OperationID.String() + "\n" +
+		`systemctl is-enabled --quiet "$unit.timer"
+systemctl is-active --quiet "$unit.timer"
+printf '%s\n' 'draft VPN routing' >/etc/hysteria/config.yaml
+printf '%s\n' 'draft tunnel peer' >/etc/hysteria/lazgate-cascade-client.yaml
+override="/etc/systemd/system/$unit.timer.d"
+install -d "$override"
+printf '[Timer]\nOnCalendar=\nOnActiveSec=1s\n' >"$override/fixture.conf"
+systemctl daemon-reload
+systemctl restart "$unit.timer"
+for i in $(seq 1 50); do
+ if test -f "$backup/restored"; then break; fi
+ sleep 0.2
+done
+grep -Fx 'previous VPN routing' /etc/hysteria/config.yaml
+grep -Fx 'previous tunnel peer' /etc/hysteria/lazgate-cascade-client.yaml
+systemctl is-active --quiet hysteria-server
+` + cascadeSettingsCommand(job, "check") + " | grep -Fx 'LAZGATE_SETTINGS rolled-back'\n"
+	cmd := exec.CommandContext(ctx, "docker", "exec", "-i", id, "/bin/bash", "-s")
+	cmd.Stdin = strings.NewReader(body)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("local cascade watchdog: %v\n%s", err, out)
+	} else {
+		t.Log(string(out))
+	}
+}
 
 func TestTunnelReplacementPreservesRoutingDocker(t *testing.T) {
 	image := os.Getenv("LAZGATE_CASCADE_DOCKER_IMAGE")

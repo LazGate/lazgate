@@ -262,6 +262,20 @@ func (a *App) cascade(w http.ResponseWriter, r *http.Request, id, cascadeID util
 				response["draft"] = map[string]any{"name": p.Name, "id": p.CascadeID, "exit_node_id": p.Plan.Link.ExitNodeID, "policy": p.Plan.Membership.Policy}
 			}
 		}
+		if raw := r.URL.Query().Get("continuation"); raw != "" {
+			opID, e := util.Parse(raw)
+			if e != nil {
+				httpx.Error(w, 400, "Invalid operation ID")
+				return
+			}
+			op, e := a.operations.GetOperation(r.Context(), opID)
+			if e != nil || op.NodeID != id || !op.Continuation.Available {
+				httpx.Error(w, 409, "Operation cannot be edited")
+				return
+			}
+			delete(response, "operation")
+			response["attempt_id"] = op.AttemptID
+		}
 		httpx.JSON(w, 200, response)
 		return
 	}
@@ -276,6 +290,44 @@ func (a *App) cascade(w http.ResponseWriter, r *http.Request, id, cascadeID util
 	}
 	if input.Action != "apply" && input.Action != "detach" && input.Action != "rotate" {
 		httpx.Error(w, 400, "Invalid cascade action")
+		return
+	}
+	if raw := r.URL.Query().Get("continuation"); raw != "" {
+		opID, ok := httpx.ParseUUID(w, raw)
+		if !ok {
+			return
+		}
+		attempt, ok := httpx.ParseUUID(w, r.URL.Query().Get("attempt_id"))
+		if !ok {
+			return
+		}
+		if input.Action != "apply" {
+			httpx.Error(w, 400, "Only input editing is allowed here")
+			return
+		}
+		policy, e := domain.Normalize(input.Policy, node.Type, scenario.Countries())
+		if e != nil {
+			httpx.Error(w, 400, e.Error())
+			return
+		}
+		if r.URL.Query().Get("check") == "1" {
+			httpx.JSON(w, 200, map[string]any{"ok": true, "checks": []any{}})
+			return
+		}
+		control, ok := a.operations.(interface {
+			EditCascadeInput(context.Context, util.UUID, util.UUID, operations.CascadeUpdate) error
+		})
+		if !ok {
+			httpx.Error(w, 503, "Cascade input unavailable")
+			return
+		}
+		candidate := operations.CascadeUpdate{NodeID: id, Name: input.Name, Plan: domain.Plan{Link: domain.Link{ExitNodeID: input.Exit}, Membership: domain.Membership{Policy: policy}}}
+		if e = control.EditCascadeInput(r.Context(), opID, attempt, candidate); e != nil {
+			httpx.Error(w, 409, e.Error())
+			return
+		}
+		a.recordAudit(r, auditsvc.Event{Action: "nodes.cascade.settings", EntityType: "node_operation", EntityID: opID})
+		httpx.JSON(w, 200, map[string]any{"operation_id": opID})
 		return
 	}
 	if r.URL.Query().Get("check") == "1" {

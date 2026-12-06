@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"laz/internal/common/firewall"
 	"laz/internal/common/managedweb"
 	"laz/internal/server/common/storageerrors"
 	"net"
 	"net/url"
+	"strconv"
 
 	"golang.org/x/crypto/ssh"
 
@@ -38,6 +40,8 @@ const (
 )
 
 type InstallState struct {
+	InputEdited         bool               `json:"input_edited,omitempty"`
+	Replaces            util.UUID          `json:"replaces,omitempty"`
 	DDNSSelection       *ddns.Installation `json:"ddns_selection,omitempty"`
 	OutgoingIPv6Enabled *bool              `json:"outgoing_ipv6_enabled,omitempty"`
 	EventPrincipal      util.UUID          `json:"event_principal"`
@@ -124,6 +128,11 @@ func InitialInstallState(command Hysteria2Command) (InstallState, error) {
 }
 
 func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, state InstallState) (StepResult, error) {
+	if agentprovisioning.IsContinuation(ctx) || !state.Replaces.IsZero() {
+		if err := i.refreshInstallation(&state); err != nil {
+			return StepResult{}, err
+		}
+	}
 	state.Input.PublicDomain = state.PublicDomain
 	state.Steps = normalizeInstallSteps(state.Steps)
 	r := &runner{installer: i, Client: native.New(native.Options{Secrets: []string{state.ObfsPassword, state.StatsSecret, state.PrivateKey, state.NodeKeyPEM}}), Input: state.Input, ServerCAPEM: i.agentServerCertPEM, steps: state.Steps, logs: state.Logs}
@@ -144,6 +153,16 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 			r.ok(stepType, "Публичные адреса определены")
 		}
 	case StepTypeDNS:
+		if agentprovisioning.NeedsDDNSResolution(state.Input.DDNS) {
+			err = i.withLazgate(ctx, state, func(conn *ssh.Client) error {
+				return agentprovisioning.ResolveDDNSAddresses(ctx, state.Input.DDNS, func(ctx context.Context, script string) (string, error) {
+					return agentprovisioning.RunSSH(ctx, conn, script)
+				})
+			})
+			if err != nil {
+				break
+			}
+		}
 		r.start(stepType)
 		st, ok := i.store.(ddns.Store)
 		if !ok {
@@ -170,10 +189,13 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 		}
 		err = i.withLazgate(ctx, state, func(conn *ssh.Client) error {
 			run := func(ctx context.Context, script string) (string, error) {
-				return agentprovisioning.RunSSH(ctx, conn, "sudo -n sh -c "+agentprovisioning.ShellQuote(script))
+				return agentprovisioning.RunPrivilegedSSH(ctx, conn, script)
 			}
 			out, err := run(ctx, managedweb.ProbeScript)
 			if err != nil {
+				return err
+			}
+			if err := agentprovisioning.CheckACMEEgress(ctx, run); err != nil {
 				return err
 			}
 			shared, err := managedweb.ParseProbe(out)
@@ -185,9 +207,15 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 				if err != nil {
 					return err
 				}
-				if _, err = run(ctx, managedweb.PrepareScript+"\n"+route); err != nil {
+				if _, err := run(ctx, managedweb.PrepareScript); err != nil {
 					return err
 				}
+				if _, err := run(ctx, route); err != nil {
+					return err
+				}
+			}
+			if err := i.ensureUFWPort(ctx, conn, state, firewall.TCP, agentprovisioning.ACMEHTTPPort); err != nil {
+				return err
 			}
 			script, err := agentprovisioning.CertificateScript("hysteria", state.PublicDomain, shared)
 			if err != nil {
@@ -221,7 +249,40 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 			}
 			hy2config.SetOutgoingIPv6(state.Input.Settings, *state.OutgoingIPv6Enabled)
 			r.Input.Settings = state.Input.Settings
-			serviceName, err := r.writeConfig(ctx, conn, state.ObfsPassword, state.StatsSecret)
+			if err := i.ensureUFWListener(ctx, conn, state, state.Input.Settings.ListenPort); err != nil {
+				return err
+			}
+			shared, err := r.Client.ProbeWeb(ctx, conn)
+			if err != nil {
+				return err
+			}
+			masquerade := resolvedHysteriaMasquerade(state.Input.Settings.Masquerade, shared)
+			httpAddress, httpsAddress, _ := masquerade.WebListeners()
+			for _, address := range []string{httpAddress, httpsAddress} {
+				if address == "" {
+					continue
+				}
+				host, number, err := net.SplitHostPort(address)
+				if err != nil {
+					return err
+				}
+				port, err := strconv.Atoi(number)
+				if err != nil {
+					return err
+				}
+				if host != "" {
+					if err := i.ensureBoundUFWPort(ctx, conn, state, host, firewall.TCP, port); err != nil {
+						return err
+					}
+					continue
+				}
+				if err := i.ensureUFWPort(ctx, conn, state, firewall.TCP, port); err != nil {
+					return err
+				}
+			}
+			serviceName, err := r.writeConfig(ctx, conn, state.ObfsPassword, state.StatsSecret, func() error {
+				return i.ensureSharedHTTPS(ctx, conn, state)
+			})
 			state.ServiceName = serviceName
 			if err == nil && state.Input.Settings == nil {
 				settings, e := r.readSettings(ctx, conn)
@@ -286,7 +347,7 @@ func (i *Installer) registerNode(state InstallState) (model.Node, error) {
 		CertificateSerial:            cert.SerialNumber.String(),
 		CertificateNotBefore:         cert.NotBefore,
 		CertificateNotAfter:          cert.NotAfter,
-	})
+	}, state.Replaces)
 	if err == nil {
 		config := model.Hysteria2NodeConfig{NodeID: state.NodeID, EndpointHost: state.PublicDomain, EndpointPort: state.Input.HysteriaPort, ObfsEnabled: state.Input.ObfsEnabled, ObfsType: state.Input.ObfsType, ObfsPassword: state.ObfsPassword, MasqueradeURL: state.Input.MasqueradeURL}
 		config.MasqueradeFileSetID = state.Input.FileSetID
@@ -334,7 +395,7 @@ func (i *Installer) registerNode(state InstallState) (model.Node, error) {
 }
 
 func (i *Installer) withBootstrap(ctx context.Context, input Hysteria2BootstrapInput, fn func(*ssh.Client) error) error {
-	conn, err := agentprovisioning.DialSSH(ctx, agentprovisioning.SSHConfig{Trust: i.store, Host: input.SSHHost, Port: input.SSHPort, User: input.BootstrapUser, Password: input.BootstrapPassword})
+	conn, err := agentprovisioning.DialSSH(ctx, agentprovisioning.BootstrapAccess(ctx, agentprovisioning.SSHConfig{Trust: i.store, Host: input.SSHHost, Port: input.SSHPort, User: input.BootstrapUser, Password: input.BootstrapPassword}))
 	if err != nil {
 		return err
 	}
@@ -343,7 +404,11 @@ func (i *Installer) withBootstrap(ctx context.Context, input Hysteria2BootstrapI
 }
 
 func (i *Installer) withLazgate(ctx context.Context, state InstallState, fn func(*ssh.Client) error) error {
-	conn, err := agentprovisioning.DialSSH(ctx, agentprovisioning.SSHConfig{Trust: i.store, Host: state.Input.SSHHost, Port: state.Input.SSHPort, User: native.AgentUser, PrivateKey: state.PrivateKey})
+	access, err := agentprovisioning.CurrentInstallationAccess(i.store, state.NodeID, state.NodeInstanceID, state.InstallationID, agentprovisioning.SSHConfig{Trust: i.store, Host: state.Input.SSHHost, Port: state.Input.SSHPort, User: native.AgentUser, PrivateKey: state.PrivateKey}, state.Replaces)
+	if err != nil {
+		return err
+	}
+	conn, err := agentprovisioning.DialSSH(ctx, access)
 	if err != nil {
 		return err
 	}
@@ -436,7 +501,7 @@ func nextInstallStep(current string) string {
 func (i *Installer) CancelCertificate(ctx context.Context, state InstallState) error {
 	return i.withLazgate(ctx, state, func(conn *ssh.Client) error {
 		return agentprovisioning.AwaitCertificateCancellation(ctx, func(ctx context.Context, script string) (string, error) {
-			return agentprovisioning.RunSSH(ctx, conn, "sudo -n sh -c "+agentprovisioning.ShellQuote(script))
+			return agentprovisioning.RunPrivilegedSSH(ctx, conn, script)
 		}, state.InstallationID)
 	})
 }
@@ -449,12 +514,16 @@ func (i *Installer) CancelDNS(ctx context.Context, state InstallState) error {
 }
 
 func (i *Installer) CancelStages(ctx context.Context, state InstallState) (bool, error) {
-	conn, err := agentprovisioning.DialSSH(ctx, agentprovisioning.SSHConfig{Trust: i.store, Host: state.Input.SSHHost, Port: state.Input.SSHPort, User: native.AgentUser, PrivateKey: state.PrivateKey})
+	access, err := agentprovisioning.CurrentInstallationAccess(i.store, state.NodeID, state.NodeInstanceID, state.InstallationID, agentprovisioning.SSHConfig{Trust: i.store, Host: state.Input.SSHHost, Port: state.Input.SSHPort, User: native.AgentUser, PrivateKey: state.PrivateKey}, state.Replaces)
+	if err != nil {
+		return false, err
+	}
+	conn, err := agentprovisioning.DialSSH(ctx, access)
 	if err != nil {
 		return false, err
 	}
 	defer conn.Close()
 	return agentprovisioning.CancelStages(ctx, func(ctx context.Context, script string) (string, error) {
-		return agentprovisioning.RunSSH(ctx, conn, "sudo -n sh -c "+agentprovisioning.ShellQuote(script))
+		return agentprovisioning.RunPrivilegedSSH(ctx, conn, script)
 	})
 }

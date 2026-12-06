@@ -81,3 +81,16 @@ func CertificateWait(err error) (Result, bool) {
 	}
 	return Result{}, false
 }
+
+func ReinstallationBootstrap(id util.UUID, protocol string, seed any, access provisioning.SSHConfig) (queue.Message, error) {
+	raw, err := json.Marshal(seed)
+	if err != nil {
+		return queue.Message{}, err
+	}
+	access.Trust = nil
+	payload, err := json.Marshal(BootstrapJob{OperationID: id, Seed: raw, Access: access})
+	if err != nil {
+		return queue.Message{}, err
+	}
+	return queue.Message{ID: util.New(), ActorID: queue.ServerActorID, Type: protocol + ".install.bootstrap", Payload: payload, Status: queue.StatusPending, AvailableAt: time.Now(), ExpirationBase: time.Now()}, nil
+}

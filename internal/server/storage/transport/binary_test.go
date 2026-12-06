@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"laz/internal/common/queue"
-	"laz/internal/server/common/encryption"
 	workqueue "laz/internal/server/agent/operations"
+	"laz/internal/server/common/encryption"
 )
 
 func TestTransactionalBinaryPayloads(t *testing.T) {

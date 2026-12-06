@@ -94,10 +94,15 @@ curl -fsSL -o "$tmp/checksums.txt" %[2]s/checksums.txt
 (cd "$tmp" && grep " $agent_asset$" checksums.txt | sed "s/$agent_asset/%[9]s/" | sha256sum -c -)
 sudo test ! -L /usr/local/bin/%[9]s
 if sudo test -e /usr/local/bin/%[9]s; then sudo cmp -s "$tmp/%[9]s" /usr/local/bin/%[9]s || { echo 'Existing agent binary differs from this installation' >&2; exit 1; }; fi
+curl -fsSL -o "$tmp/release.json" %[2]s/release.json
+(cd "$tmp" && grep ' release.json$' checksums.txt | sha256sum -c -)
+sudo install -d -m 700 /var/lib/lazgate/release-baselines
+sudo test ! -L /var/lib/lazgate/release-baselines/%[10]s.json
+sudo install -m 600 "$tmp/release.json" /var/lib/lazgate/release-baselines/%[10]s.json
 sudo install -m 755 "$tmp/%[9]s" /usr/local/bin/%[9]s
 %[3]s
 sudo chown -R %[1]s:%[1]s /var/lib/%[9]s
-`, user, ShellQuote(input.AgentDownloadBase), initialAgentFiles(input, user, binary, unit), "", "", "", "", "", binary)
+`, user, ShellQuote(input.AgentDownloadBase), initialAgentFiles(input, user, binary, unit), "", "", "", "", "", binary, strings.TrimPrefix(binary, "lazgate-"))
 }
 
 // Activation contains no secret material and is executed as a separate action.
@@ -107,7 +112,7 @@ func AgentActivationScript(binary string) string {
 	default:
 		panic("invalid agent namespace")
 	}
-	return "set -eu\nsudo systemd-analyze verify /etc/systemd/system/" + binary + ".service\nsudo systemctl daemon-reload\nsudo systemctl enable " + binary + "\nsudo systemctl restart " + binary + "\nsudo systemctl is-active --quiet " + binary + "\nsudo -n sh -c " + ShellQuote(uninstall.FinishScript(uninstall.Component(strings.TrimSuffix(strings.TrimPrefix(binary, "lazgate-"), "-agent"))))
+	return "set -eu\nsudo systemd-analyze verify /etc/systemd/system/" + binary + ".service\nsudo systemctl daemon-reload\nsudo systemctl enable " + binary + "\nsudo systemctl restart " + binary + "\nsudo systemctl is-active --quiet " + binary + "\n" + uninstall.FinishScript(uninstall.Component(strings.TrimSuffix(strings.TrimPrefix(binary, "lazgate-"), "-agent"))) + AgentBaselineScript(binary)
 }
 
 func initialAgentFiles(input AgentInstallScriptInput, user, binary, unit string) string {

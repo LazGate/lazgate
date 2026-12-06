@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+
+	"laz/internal/common/firewall"
 )
 
 const (
@@ -79,12 +81,18 @@ func routingScript(sources []LinuxSource, countries CountryPrefixes, ipv6 bool, 
 	}
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\nset -eu\ncommand -v ipset >/dev/null\ncommand -v iptables >/dev/null\ncommand -v ip6tables >/dev/null\n")
-	if len(sources) > 0 {
-		b.WriteString("sysctl -q -w net.ipv4.conf.lz-awg-out.rp_filter=2\n")
-	}
 	// A failed apply leaves the guard in place until restoration succeeds. Never
 	// remove it in a shell exit trap: that would expose partially changed rules.
 	b.WriteString(guardScript(guards))
+	if len(sources) > 0 {
+		// Validate the installed hooks behind the guard, including on boot and
+		// recovery. Do not remove participants or route their packets directly
+		// if a changed UFW layout invalidates the cascade's assumptions.
+		b.WriteString(firewall.InspectUFW)
+		b.WriteString("if test \"$ufw_state\" != absent; then\n")
+		b.WriteString(firewall.CheckStockUFWHooks)
+		b.WriteString("fi\nsysctl -q -w net.ipv4.conf.lz-awg-out.rp_filter=2\n")
+	}
 	// Unreachable fallback survives link loss, unlike a device route.
 	for _, family := range []int{4, 6} {
 		fmt.Fprintf(&b, "ip -%d route replace unreachable default metric 32760 table %d\nip -%d rule show | grep -q 'fwmark 0x20000000/0x20000000 lookup %d' || ip -%d rule add priority 10123 fwmark %s lookup %d\n", family, RoutingTable, family, RoutingTable, family, RoutingMark, RoutingTable)

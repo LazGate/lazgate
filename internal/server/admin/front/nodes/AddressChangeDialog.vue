@@ -10,10 +10,10 @@ import IPAddressInput from '@shared/IPAddressInput.vue';
 import { publicIP as validPublicIP } from '../install/publicAddress';
 import { adminContext } from '../context';
 
-const props=defineProps<{nodeId:string; retry?:string}>();
+const props=defineProps<{nodeId:string; retry?:string; continuation?:string}>();
 const emit=defineEmits<{close:[]}>();
 const session=inject(adminContext)!, router=useRouter(), {t}=useI18n();
-interface View {maintenance?:boolean;endpoint:string;ip_mode:'v4'|'v6'|'dual';ipv4:string;ipv6:string;ddns:boolean;automatic_domain:boolean;direct_ip:boolean;outgoing_ipv6:string;client_config_may_change:boolean;input_ipv4?:string;input_ipv6?:string}
+interface View {attempt_id?:string;maintenance?:boolean;endpoint:string;ip_mode:'v4'|'v6'|'dual';ipv4:string;ipv6:string;ddns:boolean;automatic_domain:boolean;direct_ip:boolean;outgoing_ipv6:string;client_config_may_change:boolean;input_ipv4?:string;input_ipv6?:string}
 const view=ref<View>(),error=ref(''),busy=ref(false),attempted=ref(false);
 const form=reactive({ipv4:'auto',ipv6:'auto'});
 const controller=new AbortController();
@@ -28,7 +28,7 @@ function message(cause:unknown){
 async function load(){
  error.value='';busy.value=true;
  try{
-  view.value=await session.json<View>(`/nodes/${encodeURIComponent(props.nodeId)}/addresses${props.retry?`?retry=${encodeURIComponent(props.retry)}`:''}`,{signal:controller.signal});
+  view.value=await session.json<View>(`/nodes/${encodeURIComponent(props.nodeId)}/addresses${props.continuation?`?continuation=${encodeURIComponent(props.continuation)}`:props.retry?`?retry=${encodeURIComponent(props.retry)}`:''}`,{signal:controller.signal});
   form.ipv4=view.value.ip_mode==='v6'?'':view.value.input_ipv4||'auto';
   form.ipv6=view.value.ip_mode==='v4'?'':view.value.input_ipv6||'auto';
  }catch(cause){if(!controller.signal.aborted)error.value=message(cause)}finally{busy.value=false}
@@ -38,7 +38,7 @@ async function submit(){
  if(busy.value||!view.value||issues.value.ipv4||issues.value.ipv6)return;
  busy.value=true;error.value='';
  try{
-  const result=await session.json<{operation_id?:string;saved?:boolean}>(`/nodes/${encodeURIComponent(props.nodeId)}/addresses`,{method:'POST',body:{...form},signal:controller.signal});
+  const result=await session.json<{operation_id?:string;saved?:boolean}>(`/nodes/${encodeURIComponent(props.nodeId)}/addresses${props.continuation?`?continuation=${encodeURIComponent(props.continuation)}&attempt_id=${encodeURIComponent(view.value.attempt_id || '')}`:''}`,{method:'POST',body:{...form},signal:controller.signal});
   if(result.operation_id)await router.push(`/nodes/operations/${encodeURIComponent(result.operation_id)}`);emit('close');
  }catch(cause){if(!controller.signal.aborted)error.value=message(cause)}finally{busy.value=false}
 }
@@ -47,7 +47,8 @@ onMounted(load);onUnmounted(()=>controller.abort());
 <template>
  <ElDialog :model-value="true" :title="uiText('Update IP addresses')" width="min(640px, calc(100vw - 24px))" class="address-change-dialog" destroy-on-close @close="emit('close')">
   <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-error"/>
-  <ElSkeleton v-if="!view&&busy" :rows="4" animated/>
+  <ElAlert v-if="props.continuation" title="Сохранение изменяет текущую операцию. Для запуска нажмите «Продолжить» в журнале." type="info" :closable="false"/>
+ <ElSkeleton v-if="!view&&busy" :rows="4" animated/>
   <ElForm v-if="view" label-position="top" @submit.prevent="submit">
    <ElAlert v-if="view.maintenance" type="info" :closable="false" :title="uiText('Settings will be saved and applied when the server returns to service')"/>
    <ElFormItem :label="uiText('Public VPN address')"><ElInput :model-value="view.endpoint" readonly/></ElFormItem>
@@ -68,7 +69,7 @@ onMounted(load);onUnmounted(()=>controller.abort());
   <template #footer>
    <ElButton @click="emit('close')">{{uiText("Cancel")}}</ElButton>
    <ElButton v-if="!view" :loading="busy" @click="load">{{uiText("Retry")}}</ElButton>
-   <ElButton v-else type="primary" :loading="busy" @click="submit">{{uiText("Update IP addresses")}}</ElButton>
+   <ElButton v-else type="primary" :loading="busy" @click="submit">{{props.continuation ? "Сохранить" : uiText("Update IP addresses")}}</ElButton>
   </template>
  </ElDialog>
 </template>

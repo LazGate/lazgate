@@ -17,12 +17,16 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
 
       - name: Prepare release notes
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           python3 deploy/test_release_notes.py
+          python3 deploy/migration_tool.py --check-history
+          python3 -m unittest discover -s deploy -p test_update*.py
           python3 deploy/release-notes.py --tag "$RELEASE_TAG" --output "$RUNNER_TEMP/release-notes.md"
 
       - name: Set up Node
@@ -80,7 +84,9 @@ jobs:
           cp deploy/uninstall.sh dist/
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o dist/lazgate-cascade-utils-linux-amd64 ./cmd/lazgate-cascade-utils
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o dist/lazgate-cascade-utils-linux-arm64 ./cmd/lazgate-cascade-utils
-          (cd dist && sha256sum laz-linux-* lazgate-*-agent-linux-* lazgate-cascade-utils-linux-* lazgate-installer-linux-* install.sh install.cmd install-server.sh uninstall.sh > checksums.txt)
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o dist/lazgate-updater-linux-amd64 ./cmd/lazgate-updater
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o dist/lazgate-updater-linux-arm64 ./cmd/lazgate-updater
+          python3 deploy/build-update-release.py --version "$VERSION" --output dist
 
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -110,5 +116,10 @@ jobs:
             dist/lazgate-masque-agent-linux-amd64
             dist/lazgate-masque-agent-linux-arm64
             dist/checksums.txt
+            dist/release.json
+            dist/migrations.json
+            dist/*-migrations.sh
+            dist/*-uninstaller-*.sh
+            dist/lazgate-updater-linux-*
             dist/lazgate-cascade-utils-linux-amd64
             dist/lazgate-cascade-utils-linux-arm64

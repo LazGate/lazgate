@@ -43,6 +43,7 @@ const tab = computed({
   set: value => { void router.replace({ query: { ...route.query, tab: value === 'errors' ? undefined : value } }) },
 });
 const actions = computed(() => [
+  { path: '/administration/updates', label: uiText('Updates'), visible: session.can('settings:write') && session.can('nodes:write') },
   { path: '/administration/settings', label: uiText("{serviceName} settings", { serviceName: serviceName.value }), visible: session.can('settings:write') },
   { path: '/administration/policies', label: uiText("Access policies"), visible: session.can('users:write') },
   { path: '/administration/invites', label: t("Invitations"), visible: session.principal.value?.role === 'owner' },

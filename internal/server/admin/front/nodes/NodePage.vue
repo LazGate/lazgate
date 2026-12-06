@@ -47,6 +47,7 @@ const confirmation = ref<{ title: string; message: string; confirm: string; acti
 const canWrite = computed(() => session.can('nodes:write') && details.value?.node.status !== 'deleted');
 const commands = computed(() => runtimeActions(details.value?.node.type || ''));
 const native = computed(() => ['native_hysteria', 'native_amneziawg', 'native_masque'].includes(details.value?.node.type || ''));
+const cleanupAfterRelease = computed(() => details.value?.operation?.kind === 'release.vps' && details.value?.operation?.state === 'failed');
 const commandsBlocked = computed(() => busy.value || !!details.value?.operation);
 const maintenance = computed(() => details.value?.node.status === 'maintenance');
 const runtimeBlocked = computed(() => commandsBlocked.value || details.value?.node.status !== 'active');
@@ -128,6 +129,7 @@ function run(type: string) {
   } else void requestDiagnostic(type);
 }
 function selectAction(action: string) {
+  if (action === 'updates') { void router.push({path:'/administration/updates', query:{node_id:id.value}}); return }
   if (action === 'resume' && canWrite.value && !commandsBlocked.value) {
     busy.value = true;
     void session.json<{ssh_ip:string}>(`/nodes/${encodeURIComponent(id.value)}/resume`).then(value=>{resumeIP.value=value.ssh_ip;resumeDialog.value=true}).catch(cause=>{error.value=publicError(cause,t)}).finally(()=>{busy.value=false});
@@ -142,7 +144,7 @@ function selectAction(action: string) {
     void router.push({ path: '/nodes/operations', query: { node: id.value } });
     return;
   }
-  if (!canWrite.value || commandsBlocked.value) return;
+  if (!canWrite.value || (commandsBlocked.value && !(action === 'cleanup-vps' && cleanupAfterRelease.value && !busy.value))) return;
   if (action === 'maintenance' || action === 'resume') {
     const resume = action === 'resume';
     confirmation.value = {title:uiText(resume ? "Return to service" : "Enter maintenance mode"), confirm:uiText(resume ? "Return to service" : "Enter maintenance mode"), message:uiText(resume ? "All saved settings will be applied. The VPN may start temporarily. If a step fails, the server will remain in maintenance." : "The server will stop its VPN after receiving the status. Until it reconnects, the VPN may continue running. Settings can be saved without applying them to the server."), action:()=>changeLifecycle(resume)};
@@ -182,6 +184,7 @@ onUnmounted(() => { controller?.abort(); actionController.abort(); diagnosticReq
         <template #dropdown>
           <ElDropdownMenu>
             <ElDropdownItem v-if="canWrite && commands.logs" :command="commands.logs" :disabled="runtimeBlocked">{{ uiText("VPN logs") }}</ElDropdownItem>
+            <ElDropdownItem v-if="canWrite && session.can('settings:write')" command="updates">{{ uiText('VPS updates') }}</ElDropdownItem>
             <ElDropdownItem command="journal">{{ uiText("Operation log") }}</ElDropdownItem>
             <ElDropdownItem v-if="canWrite && native" command="ssh-key" :disabled="busy">{{ uiText("Server SSH key") }}</ElDropdownItem>
             <ElDropdownItem v-if="canWrite && commands.dump" :command="commands.dump" :disabled="runtimeBlocked">{{ uiText("Stream snapshot") }}</ElDropdownItem>
@@ -190,7 +193,7 @@ onUnmounted(() => { controller?.abort(); actionController.abort(); diagnosticReq
             <ElDropdownItem v-if="canWrite && native && details.node.type !== 'native_masque'" command="addresses" :disabled="runtimeBlocked">{{ uiText("Update IP addresses") }}</ElDropdownItem>
             <ElDropdownItem v-if="canWrite && native" divided :command="maintenance ? 'resume' : 'maintenance'" :disabled="commandsBlocked || details.node.status === 'resuming'">{{ uiText(maintenance ? "Return to service" : "Enter maintenance mode") }}</ElDropdownItem>
             <ElDropdownItem v-if="canWrite && native" divided command="adopt-uninstall" :disabled="commandsBlocked">{{ uiText("Prepare legacy cleanup") }}</ElDropdownItem>
-            <ElDropdownItem v-if="canWrite && native" divided command="cleanup-vps" :disabled="commandsBlocked">{{ uiText("Clean VPS") }}</ElDropdownItem>
+            <ElDropdownItem v-if="canWrite && native" divided command="cleanup-vps" :disabled="commandsBlocked && !cleanupAfterRelease">{{ uiText("Clean VPS") }}</ElDropdownItem>
           </ElDropdownMenu>
         </template>
       </ElDropdown>

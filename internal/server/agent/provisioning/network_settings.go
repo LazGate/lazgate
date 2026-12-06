@@ -32,3 +32,24 @@ func SaveNetworkPreferences(ctx context.Context, source any, node util.UUID, mod
 	}
 	return nil
 }
+
+// RefreshInstallationDDNS keeps the user's selection separate from addresses
+// already resolved by this installation. Plan/adoption evidence belongs to the
+// operation and is deliberately absent from persisted network preferences.
+func RefreshInstallationDDNS(resolved, selection **ddns.Installation, current *ddns.Installation) {
+	previous := *selection
+	if previous != nil && current != nil && previous.EntryID == current.EntryID &&
+		previous.Subdomain == current.Subdomain && previous.IPMode == current.IPMode &&
+		previous.IPv4 == current.IPv4 && previous.IPv6 == current.IPv6 && *resolved != nil {
+		return
+	}
+	clone := func(value *ddns.Installation) *ddns.Installation {
+		if value == nil {
+			return nil
+		}
+		copy := *value
+		copy.ExpectedRecords = append([]ddns.Record(nil), value.ExpectedRecords...)
+		return &copy
+	}
+	*resolved, *selection = clone(current), clone(current)
+}

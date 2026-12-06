@@ -13,10 +13,6 @@ const plan=ref<Plan>(),busy=ref(false),confirmed=ref(false),error=ref(''),saved=
 watch(()=>[props.operation.id,props.operation.state,props.operation.current_step],()=>{revision++;plan.value=undefined;confirmed.value=false;error.value='';saved.value=false;busy.value=false});
 onUnmounted(()=>{revision++});
 function values(records:Record[]|null){return (records||[]).map(r=>`${r.Type} ${r.Value}`).join(', ')||'∅'}
-async function resume(){
- if(!session)return;busy.value=true;error.value='';
- try{await session.json(`/nodes/operations/${props.operation.id}/retry-dns`,{method:'POST'})}catch(e){error.value=e instanceof APIError?e.detail:uiText('Could not inspect DNS records')}finally{busy.value=false}
-}
 async function request(confirm=false){
  if(!session)return;const current=++revision;busy.value=true;error.value='';saved.value=false;
  try{
@@ -28,9 +24,8 @@ async function request(confirm=false){
 }
 </script>
 <template>
- <section v-if="session?.can('nodes:write') && ['failed','expired','cancelled'].includes(operation.state) && (operation.kind.endsWith('.install') && operation.current_step.endsWith('.dns') || ['settings.dns','settings.dns_wait','settings.cleanup_dns'].includes(operation.current_step))">
+ <section v-if="session?.can('nodes:write') && ['failed','expired','cancelled'].includes(operation.state) && ((operation.kind.endsWith('.install') || operation.kind.endsWith('.reinstall') && operation.kind !== 'cascade.reinstall') && operation.current_step.endsWith('.dns') || ['settings.dns','settings.dns_wait','settings.cleanup_dns'].includes(operation.current_step))">
   <ElButton v-if="operation.current_step.endsWith('.dns')" :loading="busy" @click="request()">{{uiText('Refresh DNS recovery plan')}}</ElButton>
-  <ElButton v-if="!operation.kind.endsWith('.install')" :loading="busy" @click="resume">{{uiText('Continue DNS step')}}</ElButton>
   <ElAlert v-if="error" :title="error" type="error" :closable="false" />
   <template v-if="plan">
    <p>{{plan.name}}</p><p>{{values(plan.initial)}} → {{values(plan.desired)}}</p>

@@ -3,14 +3,80 @@ package native
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	masqueconfig "laz/internal/common/protocol/masque/config"
 	"laz/internal/common/util"
 )
+
+func TestCollectStatsWaitsForReadinessAndAccounting(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	instance := util.New()
+	accounting := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/stats" {
+			t.Error("unexpected accounting path", r.URL.Path)
+		}
+		_ = json.NewEncoder(w).Encode(Snapshot{InstanceID: instance, Traffic: []Traffic{}, Online: []util.UUID{}})
+	})}
+	defer accounting.Close()
+	var readinessRequests atomic.Int32
+	health := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/readyz" {
+			t.Error("unexpected readiness path", r.URL.Path)
+		}
+		switch readinessRequests.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case 3:
+			// Until now the accounting socket was listening but serving no requests.
+			go accounting.Serve(listener)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer health.Close()
+	c := New(Options{StatsURL: "http://" + listener.Addr().String(), Integration: masqueconfig.Integration{HealthAddress: health.Listener.Addr().String()}})
+	defer c.Close()
+	c.http.Timeout = 100 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	got, err := c.CollectStats(ctx)
+	if err != nil || got.InstanceID != instance || readinessRequests.Load() != 3 {
+		t.Fatalf("snapshot = %+v, error = %v, readiness requests = %d", got, err, readinessRequests.Load())
+	}
+}
+
+func TestCollectStatsDoesNotReadAccountingWhenUnready(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/stats" {
+			requests.Add(1)
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	c := New(Options{StatsURL: server.URL, Integration: masqueconfig.Integration{HealthAddress: server.Listener.Addr().String()}})
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := c.CollectStats(ctx); !errors.Is(err, context.DeadlineExceeded) || requests.Load() != 0 {
+		t.Fatalf("error = %v, accounting requests = %d", err, requests.Load())
+	}
+}
 
 func TestKickContract(t *testing.T) {
 	id := util.New()

@@ -18,7 +18,7 @@ import { parseRuleValues } from './ruleValues';
 type Rule={kind:'network'|'country'|'domain';values:string[];action:'direct'|'tunnel'};
 type Policy={default:'direct'|'tunnel';rules:Rule[]};
 type Node={id:string;name:string;type:string;status:string};
-type View={operation?:{id:string;state:string};draft?:{id:string;name:string;exit_node_id:string;policy:Policy};node?:Node;sources:Node[];targets?:Node[];membership?:{id:string;name:string;policy:Policy};link?:{exit_node_id:string;user_id:string};members?:string[];countries:string[]};
+type View={attempt_id?:string;operation?:{id:string;state:string};draft?:{id:string;name:string;exit_node_id:string;policy:Policy};node?:Node;sources:Node[];targets?:Node[];membership?:{id:string;name:string;policy:Policy};link?:{exit_node_id:string;user_id:string};members?:string[];countries:string[]};
 const session=inject(adminContext)!,route=useRoute(),router=useRouter(),{t,locale}=useI18n();
 const id=computed(()=>typeof route.params.id==='string'?route.params.id:''),view=ref<View>(),loading=ref(false),busy=ref(false),error=ref('');
 const form=reactive({name:'',node_id:'',exit_node_id:'',policy:{default:'tunnel',rules:[]} as Policy});
@@ -37,14 +37,14 @@ function review(){
 }
 async function check(){
  if(busy.value)return;busy.value=true;stage.value=2;error.value='';checkReport.value=undefined;
- try{checkReport.value=await session.json<CheckReport>(`${id.value?`/cascades/${id.value}`:'/cascades'}?check=1`,{method:'POST',body:{action:'apply',...form},signal:controller.signal})}
+ try{checkReport.value=await session.json<CheckReport>(`${id.value?`/cascades/${id.value}`:'/cascades'}?check=1${continuationQuery()}`,{method:'POST',body:{action:'apply',...form},signal:controller.signal})}
  catch(e){error.value=publicError(e,t)}finally{busy.value=false}
 }
 let controller=new AbortController();
 const writable=computed(()=>session.can('nodes:write'));
 async function load(source?:string){controller.abort();controller=new AbortController();const {signal}=controller;loading.value=true;error.value='';try{
  stage.value=0;checkReport.value=undefined;
- const query=new URLSearchParams();const node=source||String(route.query.node_id||'');if(node)query.set('node_id',node);if(typeof route.query.retry==='string')query.set('retry',route.query.retry);
+ const query=new URLSearchParams();const node=source||String(route.query.node_id||'');if(node)query.set('node_id',node);if(typeof route.query.retry==='string')query.set('retry',route.query.retry);if(typeof route.query.continuation==='string'){query.set('retry',route.query.continuation);query.set('continuation',route.query.continuation)}
  const value=await session.json<View>(`${id.value?`/cascades/${id.value}`:'/cascades/options'}?${query}`,{signal});
  if(signal.aborted)return;
  if(!id.value&&value.membership?.id&&route.query.retry){await router.replace({path:`/cascades/${value.membership.id}/edit`,query:{retry:route.query.retry}});return}
@@ -60,12 +60,13 @@ async function submit(action:'apply'|'detach'|'rotate'){
  if(action==='apply'&&(stage.value!==2||!checkReport.value?.ok))return;
  if(action==='apply'&&(!form.name.trim()||!form.node_id||!form.exit_node_id||form.policy.rules.some(r=>!r.values.length))){error.value=uiText("Enter a name, select the entry and exit servers, and complete the rules");return}
  busy.value=true;error.value='';try{
- const result=await session.json<{operation_id?:string;saved?:boolean}>(id.value?`/cascades/${id.value}`:'/cascades',{method:'POST',body:{action,...form},signal:controller.signal});
+ const result=await session.json<{operation_id?:string;saved?:boolean}>(`${id.value?`/cascades/${id.value}`:'/cascades'}?${continuationQuery().replace(/^&/,'')}`,{method:'POST',body:{action,...form},signal:controller.signal});
  await router.push(result.saved ? `/cascades/${id.value}` : `/nodes/operations/${result.operation_id}`);
  }catch(e){error.value=e instanceof APIError&&e.detail?uiText(e.detail):publicError(e,t)}finally{busy.value=false}
 }
 function move(index:number,delta:number){const [row]=form.policy.rules.splice(index,1);form.policy.rules.splice(index+delta,0,row!)}
-watch(()=>[route.params.id,route.query.retry],()=>load(),{immediate:true});onUnmounted(()=>controller.abort());
+function continuationQuery(){return typeof route.query.continuation==='string'?`&continuation=${encodeURIComponent(route.query.continuation)}&attempt_id=${encodeURIComponent(view.value?.attempt_id||'')}`:''}
+watch(()=>[route.params.id,route.query.retry,route.query.continuation],()=>load(),{immediate:true});onUnmounted(()=>controller.abort());
 </script>
 <template>
  <PageHeader :title="uiText(id?'Edit cascade':'Create cascade')" :back="id?`/cascades/${id}`:'/cascades'"/>

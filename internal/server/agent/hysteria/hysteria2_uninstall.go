@@ -25,13 +25,14 @@ type NodeInstallationReader interface {
 }
 
 type UninstallState struct {
-	SSHPassword    string             `json:"ssh_password,omitempty"`
-	EventPrincipal util.UUID          `json:"event_principal"`
-	NodeID         util.UUID          `json:"node_id"`
-	Node           model.Node         `json:"node"`
-	Instance       model.NodeInstance `json:"instance"`
-	ServiceName    string             `json:"service_name"`
-	InstallationID util.UUID          `json:"installation_id"`
+	CleanupLineage []agentprovisioning.ReinstallationOwner `json:"cleanup_lineage,omitempty"`
+	SSHPassword    string                                  `json:"ssh_password,omitempty"`
+	EventPrincipal util.UUID                               `json:"event_principal"`
+	NodeID         util.UUID                               `json:"node_id"`
+	Node           model.Node                              `json:"node"`
+	Instance       model.NodeInstance                      `json:"instance"`
+	ServiceName    string                                  `json:"service_name"`
+	InstallationID util.UUID                               `json:"installation_id"`
 }
 
 func (i *Installer) PrepareHysteria2Uninstall(nodeID util.UUID) (UninstallState, error) {
@@ -72,6 +73,31 @@ func (i *Installer) SoftDeletePreparedNode(state UninstallState) (model.Node, er
 }
 
 func (i *Installer) ExecuteHysteriaUninstallStep(ctx context.Context, stepType string, state UninstallState) error {
+	if stepType == StepTypeUninstallCleanup {
+		observed, err := agentprovisioning.CleanupObserved(ctx, state.InstallationID)
+		if err != nil {
+			return err
+		}
+		if observed {
+			return nil
+		}
+	}
+	if len(state.CleanupLineage) > 0 {
+		ctx = agentprovisioning.WithInstallationCleanup(ctx, state.CleanupLineage)
+	}
+	previous := agentprovisioning.ReinstallationFromContext(ctx).PreviousInstallations()
+	for _, owner := range state.CleanupLineage {
+		previous = append(previous, owner.ReplacementID)
+	}
+	access, err := agentprovisioning.CurrentInstallationAccess(i.store, state.NodeID, state.Instance.ID, state.InstallationID, agentprovisioning.SSHConfig{Host: state.Instance.Host, Port: state.Instance.SSHPort, User: state.Instance.SSHUser, PrivateKey: state.Instance.SSHKey, Password: state.SSHPassword}, previous...)
+	if err != nil {
+		return err
+	}
+	state.Instance.Host = access.Host
+	state.Instance.SSHPort = access.Port
+	state.Instance.SSHUser = access.User
+	state.Instance.SSHKey = access.PrivateKey
+	state.SSHPassword = access.Password
 	switch stepType {
 	case StepTypeUninstallCleanup, StepTypeUninstallAdopt:
 		return i.withNodeSSH(ctx, state.Instance, state.SSHPassword, func(conn *ssh.Client) error {
@@ -84,7 +110,7 @@ func (i *Installer) ExecuteHysteriaUninstallStep(ctx context.Context, stepType s
 				if err != nil {
 					return err
 				}
-				_, err = agentprovisioning.RunSSH(ctx, conn, "sudo -n sh -c "+agentprovisioning.ShellQuote(script))
+				_, err = agentprovisioning.RunPrivilegedSSH(ctx, conn, script)
 				return err
 			}
 			return agentprovisioning.RunUninstall(ctx, conn, component, state.InstallationID)

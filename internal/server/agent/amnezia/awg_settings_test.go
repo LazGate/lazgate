@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"laz/internal/common/util"
-	amneziasettings "laz/internal/server/agent/amnezia/settings"
 	nativeawg "laz/internal/server/agent/amnezia/config"
+	amneziasettings "laz/internal/server/agent/amnezia/settings"
 	"laz/internal/server/common/model"
 )
 

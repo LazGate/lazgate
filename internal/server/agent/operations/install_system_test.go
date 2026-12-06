@@ -7,6 +7,7 @@ import (
 	"laz/internal/common/queue"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/common/model"
 	"strings"
 	"testing"
 	"time"
@@ -120,5 +121,77 @@ func TestSystemPreparationRenewsAWGDeadlineWithoutChangingIdentity(t *testing.T)
 	}
 	if got.OperationID != op || got.State.Identity.NodeID != node || got.State.Identity.PrivateKey != "preserved-key" || !got.State.Deadline.After(time.Now()) {
 		t.Fatal("identity/deadline damaged")
+	}
+}
+
+func TestSystemContinuationAndCancellationRefreshAccess(t *testing.T) {
+	key, _, err := provisioning.GenerateSSHKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, instance, installation := util.New(), util.New(), util.New()
+	st := refreshedReinstallStore{instance: model.NodeInstance{ID: instance, NodeID: node, Host: "192.0.2.2", SSHPort: 2222, SSHUser: "management", SSHKey: key}, agent: model.AgentInstallation{ID: installation, NodeInstanceID: instance}}
+	seed, _ := json.Marshal(map[string]any{"state": map[string]any{"node_id": node, "node_instance_id": instance, "installation_id": installation, "input": map[string]any{}, "private_key": "stale"}})
+	m := PrepareInstallSystem(util.New(), provisioning.SSHConfig{Host: "192.0.2.1", Port: 22, User: "old", PrivateKey: "stale"}, true, nil, queue.Message{ID: util.New(), Type: "hysteria.install.write_config", Payload: seed})
+	for _, cancel := range []bool{false, true} {
+		calls := 0
+		h := InstallSystemHandler{Trust: st, Run: func(_ context.Context, s InstallSystemState, _ string) (string, error) {
+			calls++
+			if s.Port != 2222 || s.PrivateKey != key || s.User != "management" {
+				t.Fatal("stale SSH access")
+			}
+			if cancel {
+				return "STOPPED", nil
+			}
+			return "RUNNING", nil
+		}}
+		if cancel {
+			_, err = h.HandleCancellation(context.Background(), m)
+		} else {
+			_, err = h.Handle(context.Background(), m)
+		}
+		if err != nil || calls == 0 {
+			t.Fatal(calls, err)
+		}
+		changed := st
+		changed.agent.ID = util.New()
+		h.Trust = changed
+		calls = 0
+		if cancel {
+			_, _ = h.HandleCancellation(context.Background(), m)
+		} else {
+			_, _ = h.Handle(context.Background(), m)
+		}
+		if calls != 0 {
+			t.Fatal("replaced installation executed")
+		}
+	}
+}
+
+func TestSystemCancellationUsesCurrentStageAttempt(t *testing.T) {
+	for _, status := range []string{"STOPPED", "RUNNING"} {
+		operation, attempt := util.New(), util.New()
+		ctx := provisioning.WithStages(context.Background(), operation, attempt)
+		m := PrepareInstallSystem(operation, provisioning.SSHConfig{}, true, nil, queue.Message{ID: util.New()})
+		var actual string
+		h := InstallSystemHandler{Run: func(_ context.Context, _ InstallSystemState, script string) (string, error) {
+			actual = script
+			return status, nil
+		}}
+		result, err := h.HandleCancellation(ctx, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var expected string
+		_, err = provisioning.CancelStages(ctx, func(_ context.Context, script string) (string, error) { expected = script; return status, nil })
+		if err != nil || actual != expected || !strings.Contains(actual, attempt.String()) {
+			t.Fatal("cancellation did not fence the current attempt")
+		}
+		if status == "STOPPED" && result.OperationState != "cancelled" {
+			t.Fatal(result)
+		}
+		if status == "RUNNING" && (result.OperationState == "cancelled" || !result.KeepOperationLock) {
+			t.Fatal("unconfirmed cancellation released operation")
+		}
 	}
 }

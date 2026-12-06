@@ -6,16 +6,25 @@ import (
 	"fmt"
 	"strings"
 
+	"laz/internal/common/firewall"
 	"laz/internal/common/hostlock"
 	"laz/internal/common/util"
 )
 
 // ProcedureVersion is the version of the installation/removal contract, not
 // the upstream VPN release. Changing any embedded procedure requires a bump.
-const ProcedureVersion Version = "1.0.0"
+const ProcedureVersion Version = "1.3.17"
 
 //go:embed host.py
-var hostSource string
+var embeddedHostSource string
+
+var hostSource = "UFW_CHANGE_SOURCE = __import__('base64').b64decode('" +
+	base64.StdEncoding.EncodeToString([]byte(firewall.UFWChangePythonSource())) + "').decode()\n" +
+	"UFW_STOCK_HOOKS_SOURCE = __import__('base64').b64decode('" +
+	base64.StdEncoding.EncodeToString([]byte(firewall.CheckStockUFWHooks)) + "').decode()\n" + embeddedHostSource
+
+// PythonSource exposes the existing lifecycle primitives to the host update executor.
+func PythonSource() string { return hostSource }
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 
@@ -80,6 +89,16 @@ root='/var/lib/lazgate'
 component,installation=sys.argv[1:]
 for path in [root,root+'/components.json',root+'/uninstallers',root+'/uninstallers/'+component]:
  if os.path.islink(path): raise RuntimeError('unsafe procedure path')
+work=root+'/updates'
+if os.path.islink(work): raise RuntimeError('unsafe update state')
+if os.path.isdir(work):
+ for name in os.listdir(work):
+  path=work+'/'+name+'/state.json'
+  if os.path.islink(work+'/'+name) or os.path.islink(path): raise RuntimeError('unsafe update receipt')
+  state=json.load(open(path))
+  if state['state'] in ('prepared','resuming','running','awaiting_confirmation') or not (state.get('acknowledged') or state.get('observed')):
+   raise RuntimeError('active or unacknowledged update prevents cleanup')
+life.recover_update_pruning()
 record=None
 if os.path.exists(root+'/components.json'):
  r=json.load(open(root+'/components.json'))
@@ -104,7 +123,8 @@ if not stat.S_ISREG(s.st_mode) or s.st_uid!=0 or stat.S_IMODE(s.st_mode)!=0o700:
 if hashlib.sha256(open(path,'rb').read()).hexdigest()!=expected: raise RuntimeError('procedure checksum mismatch')
 os.execv('/bin/sh',['/bin/sh',path,'cleanup',installation])
 `
-	return HostLockScript + "exec python3 -c " + quote(dispatcher) + " " + quote(string(component)) + " " + quote(installation.String()) + "\n", nil
+	dispatcher = "import base64,types\nlife=types.ModuleType('lifecycle')\nexec(base64.b64decode('" + base64.StdEncoding.EncodeToString([]byte(hostSource)) + "'),life.__dict__)\nlife.recover_update_preparations()\n" + dispatcher
+	return "LAZGATE_ALLOW_UPDATE_CLEANUP=1\nexport LAZGATE_ALLOW_UPDATE_CLEANUP\n" + HostLockScript + "python3 -c 'exec(open(3).read())' " + quote(string(component)) + " " + quote(installation.String()) + " 3<<'LAZGATE_CLEANUP_DISPATCH'\n" + dispatcher + "\nLAZGATE_CLEANUP_DISPATCH\n", nil
 }
 
 // AdoptScript is an explicit action. Normal installation never upgrades an

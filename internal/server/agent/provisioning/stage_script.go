@@ -82,6 +82,12 @@ while :; do test ! -L "$parent" || exit 78; test "$parent" != / || break; parent
 install -d -m 700 ` + ShellQuote(stageRoot) + ` ` + ShellQuote(stageRoot+"/"+id.String()) + ` ` + ShellQuote(stageRoot+"/"+id.String()+"/stages") + `
 exec 8>` + ShellQuote(stageRoot+"/"+id.String()+"/stages/control.lock") + `
 flock -w 10 8
+cancel=` + ShellQuote(stageRoot+"/"+id.String()+"/cancel-request") + `
+if test -f "$cancel"; then
+ cancelled_attempt=$(cat "$cancel")
+ if test "$cancelled_attempt" = all || test "$cancelled_attempt" = ` + ShellQuote(retry.String()) + `; then echo 'Operation cancellation already requested' >&2; exit 78; fi
+ rm -f "$cancel"
+fi
 active=$(systemctl show -p ActiveState --value ` + ShellQuote(unit) + ` 2>/dev/null || true)
 case "$active" in active|activating|deactivating) exit 0;; esac
 if ! test -d ` + ShellQuote(dir) + `; then
@@ -207,20 +213,41 @@ atomic state done
 func CancelAllStagesScript(id util.UUID) string {
 	return stageCancelScript(id)
 }
-func stageCancelScript(id util.UUID) string {
+func stageCancelScript(id util.UUID, attempt ...string) string {
+	token := util.UUID{}.String()
+	if len(attempt) > 0 {
+		token = attempt[0]
+	}
 	return `set -eu
 umask 077
+root=` + ShellQuote(stageRoot+"/"+id.String()) + `
+parent="$root/stages"
+while :; do test ! -L "$parent" || exit 78; test "$parent" != / || break; parent=$(dirname "$parent"); done
+install -d -m 700 "$root" "$root/stages"
+exec 8>"$root/stages/control.lock"
+flock -w 10 8
+printf '%s\n' ` + ShellQuote(token) + ` >"$root/cancel-request.next"
+mv "$root/cancel-request.next" "$root/cancel-request"
 running=0
-legacy=lazgate-upgrade-` + id.String() + `.service
-if test -d ` + ShellQuote(stageRoot+"/"+id.String()) + `; then touch ` + ShellQuote(stageRoot+"/"+id.String()+"/cancel-request") + `; fi
-active=$(systemctl show -p ActiveState --value "$legacy" 2>/dev/null || true)
-case "$active" in active|activating|deactivating) running=1;; esac
-for dir in ` + ShellQuote(stageRoot+"/"+id.String()+"/stages") + `/*; do
+inspect_unit() {
+ code=0
+ status=$(systemctl show -p LoadState -p ActiveState -p Job "$1" 2>/dev/null) || code=$?
+ load=$(printf '%s\n' "$status" | sed -n 's/^LoadState=//p')
+ active=$(printf '%s\n' "$status" | sed -n 's/^ActiveState=//p')
+ job=$(printf '%s\n' "$status" | sed -n 's/^Job=//p')
+ if test "$load" = not-found; then return; fi
+ test "$code" = 0 && test -n "$job" || { echo 'Cannot confirm remote executor stopped' >&2; exit 1; }
+ case "$active" in
+ inactive|failed) case "$job" in 0|0\ *) ;; *) running=1;; esac;;
+ active|activating|deactivating|reloading) running=1;;
+ *) echo 'Unknown remote executor state' >&2; exit 1;;
+ esac
+}
+inspect_unit lazgate-upgrade-` + id.String() + `.service
+for dir in "$root/stages"/*; do
  test -d "$dir" || continue
  touch "$dir/cancel-request"
- unit=lazgate-stage-` + id.String() + `-${dir##*/}.service
- active=$(systemctl show -p ActiveState --value "$unit" 2>/dev/null || true)
- case "$active" in active|activating|deactivating) running=1;; esac
+ inspect_unit lazgate-stage-` + id.String() + `-${dir##*/}.service
 done
 sync
 if test "$running" = 1; then echo RUNNING; else echo STOPPED; fi

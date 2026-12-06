@@ -31,6 +31,10 @@ func (a *App) nodeAddresses(w http.ResponseWriter, r *http.Request, id util.UUID
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	if r.URL.Query().Get("continuation") != "" {
+		a.addressContinuation(w, r, id)
+		return
+	}
 	node, err := a.store.GetNode(id)
 	if err != nil {
 		httpx.StoreError(w, err)

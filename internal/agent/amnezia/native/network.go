@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"gopkg.in/ini.v1"
+	"laz/internal/common/firewall"
 	"net/netip"
 	"os"
 	"slices"
@@ -23,12 +24,29 @@ type NetworkRules struct {
 	network6      string
 }
 
+func amneziaManagedUFW() (bool, error) {
+	info, err := os.Lstat(firewall.AmneziaUFWMarker)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o644 {
+		return false, fmt.Errorf("unsafe AmneziaWG UFW marker")
+	}
+	return true, nil
+}
+
 func (c *Client) AddIPv6Network(set *NetworkRules, address string, port int) error {
 	v6, err := c.NetworkRules(address, port)
 	if err != nil {
 		return err
 	}
-	set.rules6, set.network6 = v6.rules[1:], v6.network
+	set.rules6, set.network6 = v6.rules, v6.network
+	if len(v6.rules) > 1 {
+		set.rules6 = v6.rules[1:]
+	}
 	return nil
 }
 
@@ -66,6 +84,13 @@ func (c *Client) NetworkRules(address string, listenPort int) (NetworkRules, err
 		{"FORWARD", "-o", c.iface, "-d", network, "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-m", "comment", "--comment", "lazgate-awg", "-j", "ACCEPT"},
 		{"POSTROUTING", "-s", network, "-m", "comment", "--comment", "lazgate-awg", "-j", "MASQUERADE"},
 	}
+	managed, err := amneziaManagedUFW()
+	if err != nil {
+		return NetworkRules{}, err
+	}
+	if managed {
+		rules = [][]string{{"POSTROUTING", "-s", network, "!", "-o", c.iface, "-m", "comment", "--comment", "lazgate-awg", "-j", "MASQUERADE"}}
+	}
 	return NetworkRules{rules: rules, network: network, port: port}, nil
 }
 
@@ -79,7 +104,7 @@ func (c *Client) InstallNetworkRules(ctx context.Context, set NetworkRules) erro
 		}
 	}
 	v6 := set.rules[0]
-	if c.ipv6Enabled(ctx) {
+	if v6[0] == "INPUT" && c.ipv6Enabled(ctx) {
 		if err := c.runHost(ctx, "ip6tables", append([]string{"-w", "5", "-C"}, v6...)...); err != nil {
 			if err = c.runHost(ctx, "ip6tables", append([]string{"-w", "5", "-I"}, v6...)...); err != nil {
 				return err
@@ -146,8 +171,11 @@ func (c *Client) WriteBootNetwork(host BootConfiguration, address string, set Ne
 		up = append(up, ipv6ForwardingScript)
 		up = append(up, "sysctl -w net.ipv6.conf."+c.iface+".accept_ra=0 >/dev/null")
 	}
-	up = append(up, ipv6BootHook("ip6tables -I "+strings.Join(rules[0], " ")))
-	down = append(down, ipv6BootHook("ip6tables -D "+strings.Join(rules[0], " ")))
+	if rules[0][0] == "INPUT" {
+		up = append(up, firewall.RequireDirectMode)
+		up = append(up, ipv6BootHook("ip6tables -I "+strings.Join(rules[0], " ")))
+		down = append(down, ipv6BootHook("ip6tables -D "+strings.Join(rules[0], " ")))
+	}
 	for _, rule := range rules {
 		table := ""
 		if rule[0] == "POSTROUTING" {
@@ -181,6 +209,7 @@ func (c *Client) WriteBootNetwork(host BootConfiguration, address string, set Ne
 
 func (c *Client) PruneNetworkRules(ctx context.Context, set NetworkRules) error {
 	port := set.port
+	managed := set.rules[0][0] != "INPUT"
 	for _, pair := range [][2]string{{"iptables", "filter"}, {"iptables", "nat"}, {"ip6tables", "filter"}, {"ip6tables", "nat"}} {
 		binary, table := pair[0], pair[1]
 		network := set.network
@@ -226,7 +255,7 @@ func (c *Client) PruneNetworkRules(ctx context.Context, set NetworkRules) error 
 			// iptables -S reorders arguments and adds implicit modules (e.g. -m udp).
 			keep := parts[1] == "INPUT" && flag("--dport") == port || network != "" && (parts[1] == "FORWARD" && flag("-i") == c.iface && flag("-s") == network ||
 				parts[1] == "FORWARD" && flag("-o") == c.iface && flag("-d") == network ||
-				parts[1] == "POSTROUTING" && flag("-s") == network && flag("-o") == "")
+				parts[1] == "POSTROUTING" && flag("-s") == network && (flag("-o") == "" && !managed || managed && flag("-o") == c.iface))
 			if !keep {
 				parts[0] = "-D"
 				if err := c.runHost(ctx, binary, append([]string{"-w", "5", "-t", table}, parts...)...); err != nil {

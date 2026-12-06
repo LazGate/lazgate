@@ -13,7 +13,7 @@ import (
 )
 
 func (a *App) retryInstallation(w http.ResponseWriter, r *http.Request) {
-	a.controlInstallation(w, r, false)
+	a.continueOperation(w, r)
 }
 func (a *App) cancelInstallation(w http.ResponseWriter, r *http.Request) {
 	a.controlInstallation(w, r, true)
@@ -55,7 +55,7 @@ func (a *App) installationDNSPlan(w http.ResponseWriter, r *http.Request) {
 		httpx.StoreError(w, err)
 		return
 	}
-	if (!strings.HasSuffix(op.Kind, ".install") && op.CurrentStep != operations.SettingsDNS) || (op.State != "failed" && op.State != "expired" && op.State != "cancelled") {
+	if (!(strings.HasSuffix(op.Kind, ".install") || strings.HasSuffix(op.Kind, ".reinstall") && op.Kind != "cascade.reinstall") && op.CurrentStep != operations.SettingsDNS) || (op.State != "failed" && op.State != "expired" && op.State != "cancelled") {
 		httpx.Error(w, 409, "DDNS: обновление плана доступно для остановленной установки")
 		return
 	}
@@ -84,21 +84,4 @@ func (a *App) installationDNSPlan(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, 200, map[string]bool{"accepted": true})
 }
 
-func (a *App) retryDNS(w http.ResponseWriter, r *http.Request) {
-	id, ok := httpx.ParseUUID(w, chi.URLParam(r, "id"))
-	if !ok {
-		return
-	}
-	control, ok := a.operations.(interface {
-		RetryDNS(context.Context, util.UUID) error
-	})
-	if !ok {
-		httpx.Error(w, 503, "DNS recovery unavailable")
-		return
-	}
-	if err := control.RetryDNS(r.Context(), id); err != nil {
-		httpx.Error(w, 409, err.Error())
-		return
-	}
-	httpx.JSON(w, 202, map[string]bool{"accepted": true})
-}
+func (a *App) retryDNS(w http.ResponseWriter, r *http.Request) { a.continueOperation(w, r) }

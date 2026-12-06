@@ -158,7 +158,7 @@ func run(root string) error {
 				return err
 			}
 		} else if name == "masque" {
-			config["masque"] = map[string]any{"auth_listen": "127.0.0.1:28263", "stats_url": "http://127.0.0.1:9091", "service_name": "laz-masque", "config_path": "/etc/masque/masque.toml", "binary_path": "/usr/local/bin/laz-masque-server", "health_address": "127.0.0.1:9090", "certificate_path": "/etc/masque/certs/server.crt", "private_key_path": "/etc/masque/certs/server.key", "client_ca_path": "/etc/masque/certs/client-ca.pem"}
+			config["masque"] = map[string]any{"auth_listen": masqueconfig.DefaultAuthorizationAddress, "stats_url": "http://127.0.0.1:9091", "service_name": "laz-masque", "config_path": "/etc/masque/masque.toml", "binary_path": "/usr/local/bin/laz-masque-server", "health_address": "127.0.0.1:9090", "certificate_path": "/etc/masque/certs/server.crt", "private_key_path": "/etc/masque/certs/server.key", "client_ca_path": "/etc/masque/certs/client-ca.pem"}
 			settings := masqueconfig.Defaults()
 			settings.ProtectInternal = false
 			listen := port("LAZ_DEV_MASQUE_PORT", 18643)
@@ -178,7 +178,7 @@ func run(root string) error {
 			if err != nil {
 				return err
 			}
-			raw, err := masqueconfig.Render(settings, masqueconfig.Integration{Domain: "masque.localhost", AuthorizationURL: "http://127.0.0.1:28263/authorize", AccountingAddress: "127.0.0.1:9091", HealthAddress: "127.0.0.1:9090", CertificatePath: "/etc/masque/certs/server.crt", PrivateKeyPath: "/etc/masque/certs/server.key", ClientCAPath: "/etc/masque/certs/client-ca.pem"})
+			raw, err := masqueconfig.Render(settings, masqueconfig.Integration{Domain: "masque.localhost", AuthorizationURL: masqueconfig.DefaultAuthorizationURL, AccountingAddress: "127.0.0.1:9091", HealthAddress: "127.0.0.1:9090", CertificatePath: "/etc/masque/certs/server.crt", PrivateKeyPath: "/etc/masque/certs/server.key", ClientCAPath: "/etc/masque/certs/client-ca.pem"})
 			if err != nil {
 				return err
 			}

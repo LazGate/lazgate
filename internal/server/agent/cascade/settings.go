@@ -2,16 +2,19 @@ package cascade
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
+	"laz/internal/common/util"
 	awgSettings "laz/internal/server/agent/amnezia/settings"
 	domain "laz/internal/server/agent/common/cascade"
 	hySettings "laz/internal/server/agent/hysteria/settings"
 	"laz/internal/server/agent/operations"
 	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/agent/provisioning/uninstall"
 	"laz/internal/server/common/model"
 )
 
@@ -26,6 +29,7 @@ func (s *Service) PrepareSettings(ctx context.Context, p *operations.SettingsUpd
 	if err != nil {
 		return err
 	}
+	previous := p.Related
 	p.Related = nil
 	for _, link := range state.Links {
 		var members []domain.Membership
@@ -98,7 +102,7 @@ func (s *Service) PrepareSettings(ctx context.Context, p *operations.SettingsUpd
 		if e != nil {
 			return e
 		}
-		job := operations.CascadeUpdate{OperationID: p.OperationID.Derive("cascade:" + link.ID.String()), NodeID: source.ID, Initiator: p.Initiator, Reapply: true, UpdateTunnel: tunnel, UpdateRouting: routing, Plan: domain.Plan{Link: link, Membership: selected}, Previous: &selected, Snapshot: raw, DeadlineMS: time.Now().Add(operations.SettingsStepLifetime).UnixMilli()}
+		job := operations.CascadeUpdate{OperationID: p.RecoveryID().Derive("cascade:" + link.ID.String()), SettingsRecovery: p.RecoveryID(), NodeID: source.ID, Initiator: p.Initiator, Reapply: true, UpdateTunnel: tunnel, UpdateRouting: routing, Plan: domain.Plan{Link: link, Membership: selected}, Previous: &selected, Snapshot: raw, DeadlineMS: time.Now().Add(operations.SettingsStepLifetime).UnixMilli()}
 		if link.ExitNodeID == p.NodeID {
 			job.ExitHysteria = p.Hysteria
 			job.ExitAmnezia = p.Amnezia
@@ -109,9 +113,122 @@ func (s *Service) PrepareSettings(ctx context.Context, p *operations.SettingsUpd
 		if _, e = s.run(ctx, source.ID, backupScript(job, v.Hysteria)); e != nil {
 			return fmt.Errorf("%s: %w", source.Name, e)
 		}
+		for _, old := range previous {
+			if old.Plan.Link.ID == job.Plan.Link.ID {
+				job.ExtendTunnelBackup = old.ExtendTunnelBackup || job.UpdateTunnel && !old.UpdateTunnel
+				job.ExtendRoutingBackup = old.ExtendRoutingBackup || job.UpdateRouting && !old.UpdateRouting
+				job.UpdateTunnel = job.UpdateTunnel || old.UpdateTunnel
+				job.UpdateRouting = job.UpdateRouting || old.UpdateRouting
+				if e = s.ExtendBackup(ctx, job); e != nil {
+					return e
+				}
+			}
+		}
 		p.Related = append(p.Related, job)
 	}
+	for _, old := range previous {
+		found := false
+		for _, job := range p.Related {
+			if job.Plan.Link.ID == old.Plan.Link.ID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			if err = s.ExtendBackup(ctx, old); err != nil {
+				return err
+			}
+			p.Related = append(p.Related, old)
+		}
+	}
 	return nil
+}
+
+func cascadeSettingsCommand(job operations.CascadeUpdate, action string) string {
+	path, _ := uninstall.ProcedureVersion.Path(uninstall.Cascade)
+	return "/bin/sh " + provisioning.ShellQuote(path) + " cascade-settings-" + action + " " + job.OperationID.String()
+}
+
+func (s *Service) RelatedSettingsRecovery(ctx context.Context, p operations.SettingsUpdate, action string) error {
+	var failures []error
+	for _, job := range p.Related {
+		if job.SettingsRecovery.IsZero() {
+			continue
+		}
+		v, err := decode(job)
+		if err != nil {
+			return err
+		}
+		if action != "forget" {
+			phase, err := s.runCascadeSettingsRecovery(ctx, job, v.Hysteria, action)
+			if err == nil && !recoveryPhaseOK(action, phase, false) {
+				err = fmt.Errorf("%w: каскад %s (%s)", operations.ErrSettingsRecoveryExpired, job.NodeID, phase)
+			}
+			if err != nil {
+				failures = append(failures, err)
+				if action != "abort" {
+					break
+				}
+			}
+		}
+		if v.Hysteria || !job.UpdateRouting || action == "arm" {
+			continue
+		}
+		for _, node := range v.Sources {
+			if node == p.NodeID {
+				continue
+			}
+			source, err := s.Store.GetNode(node)
+			if err != nil {
+				failures = append(failures, err)
+				continue
+			}
+			component, enrolled := settingsRoutingComponent(job, source.Type)
+			if !enrolled {
+				continue
+			}
+			phase, err := provisioning.RunVPNSettingsRecovery(ctx, s.Store, component, node, job.SettingsRecovery, action)
+			if err == nil && !recoveryPhaseOK(action, phase, true) {
+				err = operations.ErrSettingsRecoveryExpired
+			}
+			if err != nil {
+				failures = append(failures, err)
+			}
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (s *Service) runCascadeSettingsRecovery(ctx context.Context, job operations.CascadeUpdate, hysteria bool, action string) (string, error) {
+	command := cascadeSettingsCommand(job, action)
+	if action == "arm" {
+		restore := base64.StdEncoding.EncodeToString([]byte(restoreScript(job, hysteria)))
+		command = uninstall.PrepareScript(uninstall.Cascade) + "printf '%s' " + provisioning.ShellQuote(restore) + " | base64 -d | " + command
+	}
+	raw, err := s.run(ctx, job.NodeID, "set -eu\n"+provisioning.SettingsGroupPrefix(ctx)+command+"\n")
+	if err != nil {
+		return "", err
+	}
+	return provisioning.ParseSettingsRecoveryPhase(raw)
+}
+
+func recoveryPhaseOK(action, phase string, optional bool) bool {
+	if phase == "absent" && (optional || action == "abort") {
+		return true
+	}
+	switch action {
+	case "arm":
+		return phase == "pending"
+	case "check":
+		return phase == "pending" || phase == "prepared" || phase == "committed"
+	case "vote":
+		return phase == "prepared" || phase == "committed"
+	case "commit", "forget":
+		return phase == "committed"
+	case "abort":
+		return phase == "rolled-back"
+	}
+	return false
 }
 
 // RelatedSettings never publishes or rotates credentials: these jobs belong to
@@ -146,10 +263,11 @@ func (s *Service) RelatedSettings(ctx context.Context, p operations.SettingsUpda
 		case operations.SettingsRollback:
 			var v snapshot
 			v, err = decode(job)
-			if err == nil {
+			if err == nil && job.SettingsRecovery.IsZero() {
 				_, err = s.run(ctx, job.NodeID, restoreScript(job, v.Hysteria))
 			}
 			if err == nil {
+				job.SettingsRecovery = util.UUID{}
 				job.ExitAmnezia, job.ExitHysteria = nil, nil
 				if job.UpdateTunnel {
 					err = s.Verify(ctx, job)
@@ -174,4 +292,20 @@ func (s *Service) RelatedSettings(ctx context.Context, p operations.SettingsUpda
 		}
 	}
 	return errors.Join(failures...)
+}
+
+func (s *Service) ExtendBackup(ctx context.Context, p operations.CascadeUpdate) error {
+	v, err := decode(p)
+	if err != nil {
+		return err
+	}
+	p.SettingsRecovery = util.UUID{}
+	for _, item := range []struct{ needed, tunnel bool }{{p.ExtendTunnelBackup, true}, {p.ExtendRoutingBackup, false}} {
+		if item.needed {
+			if _, err = s.runOperation(ctx, p, extendedBackupScript(p, v.Hysteria, item.tunnel)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

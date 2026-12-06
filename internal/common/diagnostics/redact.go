@@ -19,7 +19,7 @@ var tokenPath = regexp.MustCompile(`(?i)/(?:client|sub|c|hp|export|export-group)
 // Text deliberately suppresses the whole diagnostic when it contains labelled
 // credentials. This handles multiline/JSON dumps without leaking adjacent values.
 // Unlabelled secrets must also be supplied by the caller when known.
-func Text(value string, secrets ...string) string {
+func redactText(value string, secrets ...string) string {
 	if value == "" {
 		return value
 	}
@@ -47,6 +47,14 @@ func Text(value string, secrets ...string) string {
 			}
 		}
 	}
+	return value
+}
+
+// FullOutput applies credential filtering without the GUI preview size limit.
+func FullOutput(value string) string { return redactText(value) }
+
+func Text(value string, secrets ...string) string {
+	value = redactText(value, secrets...)
 	if len(value) > 8000 {
 		if strings.HasSuffix(value, "...<truncated>") && len(strings.TrimSuffix(value, "...<truncated>")) <= 8000 {
 			return value
@@ -58,6 +66,25 @@ func Text(value string, secrets ...string) string {
 		return value[:end] + "...<truncated>"
 	}
 	return value
+}
+
+// Output preserves the first and last 6 kB of action diagnostics. Redact before
+// slicing so credentials crossing a retention boundary cannot escape filtering.
+func Output(value string, secrets ...string) string {
+	value = redactText(value, secrets...)
+	const limit = 6000
+	const omitted = "\n...<middle omitted>...\n"
+	if len(value) <= 2*limit || (len(value) <= 2*limit+len(omitted) && strings.Contains(value, omitted)) {
+		return value
+	}
+	end, start := limit, len(value)-limit
+	for end > 0 && !utf8.RuneStart(value[end]) {
+		end--
+	}
+	for start < len(value) && !utf8.RuneStart(value[start]) {
+		start++
+	}
+	return value[:end] + omitted + value[start:]
 }
 
 func Arguments(values []string) []string {

@@ -29,7 +29,7 @@ func (i *Installer) bootstrapAccess(ctx context.Context, state AWGState, bootstr
 	}
 	defer conn.Close()
 	run := func(ctx context.Context, script string) (string, error) {
-		return agentprovisioning.RunSSH(ctx, conn, script)
+		return agentprovisioning.RunPrivilegedSSH(ctx, conn, script)
 	}
 	if err := agentprovisioning.PrepareBootstrapAccess(ctx, run); err != nil {
 		return err

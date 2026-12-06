@@ -10,6 +10,8 @@ import (
 
 var dnsLabel = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 
+const HTTPSPort = 443
+
 func validDomain(domain string) bool {
 	if len(domain) > 253 || !strings.Contains(domain, ".") || net.ParseIP(domain) != nil {
 		return false

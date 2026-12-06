@@ -77,3 +77,25 @@ func TestAcceptedPlanIsNotRecollected(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBootstrapRejectsUnsupportedPythonBeforeAgentInstallation(t *testing.T) {
+	expected := errors.New("unsupported Python runtime")
+	checked := false
+	run := func(_ context.Context, script string) (string, error) {
+		if script == InspectPlatform {
+			return "ubuntu\n20.04\nx86_64\n5.4.0", nil
+		}
+		if script == VerifyPythonRuntime {
+			checked = true
+			return "Python 3.8 or newer is required", expected
+		}
+		return "", nil
+	}
+	if err := PrepareBootstrapAccess(context.Background(), run); !errors.Is(err, expected) || !checked {
+		t.Fatalf("Python requirement ignored: %v", err)
+	}
+	stage := DependencyStage([]Dependency{{"python3", []string{"python3"}}})
+	if !strings.Contains(stage.Actions[0].Verify, VerifyPythonRuntime) {
+		t.Fatal("checkpoint verification omits Python requirement")
+	}
+}

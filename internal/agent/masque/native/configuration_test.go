@@ -116,7 +116,7 @@ func setupConfiguration(t *testing.T) (*Client, *configurationRunner, []byte) {
 	}))
 	t.Cleanup(health.Close)
 	u, _ := url.Parse(health.URL)
-	i := masqueconfig.Integration{Domain: "vpn.example.com", AuthorizationURL: "http://127.0.0.1:28263/authorize", AccountingAddress: "127.0.0.1:9091", HealthAddress: u.Host, CertificatePath: certPath, PrivateKeyPath: filepath.Join(dir, "server.key")}
+	i := masqueconfig.Integration{Domain: "vpn.example.com", AuthorizationURL: "http://127.0.0.1:28266/authorize", AccountingAddress: "127.0.0.1:9091", HealthAddress: u.Host, CertificatePath: certPath, PrivateKeyPath: filepath.Join(dir, "server.key")}
 	settings := masqueconfig.Defaults()
 	original, err := masqueconfig.Render(settings, i)
 	if err != nil {

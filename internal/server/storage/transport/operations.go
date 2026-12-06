@@ -101,7 +101,7 @@ func (s *Store) StartOperation(ctx context.Context, op workqueue.Operation, lock
 
 func (s *Store) startOperationTx(ctx context.Context, tx *sql.Tx, op workqueue.Operation, lockKey string, first queue.Message) error {
 	var draft string
-	if first.Type == workqueue.SettingsCheck || first.Type == workqueue.SettingsApply || first.Type == workqueue.SettingsNetwork || first.Type == workqueue.CascadePrepare {
+	if first.Type == workqueue.SettingsCheck || first.Type == workqueue.SettingsApply || first.Type == workqueue.SettingsNetwork || first.Type == workqueue.CascadePrepare || first.Type == workqueue.CascadeReinstallPrepare {
 		if s.box == nil {
 			return errors.New("settings operations require transport encryption")
 		}
@@ -128,6 +128,20 @@ values(?,?,?,?,?,'running',?,?,?,?,?) on conflict(lock_key) do nothing`),
 	if err := s.reserveOperationNodes(ctx, tx, op); err != nil {
 		return err
 	}
+	for _, node := range op.LockNodeIDs {
+		if node.IsZero() {
+			continue
+		}
+		if _, err := s.execTx(ctx, tx, s.bind("insert into server_operation_related_nodes(operation_id,node_id) values(?,?) on conflict do nothing"), op.ID, node); err != nil {
+			return err
+		}
+	}
+	if err := s.saveContinuationCheckpoint(ctx, tx, op.ID, first); err != nil {
+		return err
+	}
+	if err := s.checkpointInstallation(ctx, tx, op.ID, first); err != nil {
+		return err
+	}
 	if err := s.enqueueOutboxTx(ctx, tx, first); err != nil {
 		return err
 	}
@@ -140,7 +154,7 @@ values(?,?,?,?,?,'running',?,?,?,?,?) on conflict(lock_key) do nothing`),
 func (s *Store) OperationDraft(ctx context.Context, id util.UUID) (workqueue.SettingsUpdate, error) {
 	var raw string
 	var draft workqueue.SettingsUpdate
-	err := s.queryRow(ctx, s.bind("select draft from server_operations where id=? and (state='restored' or (state in ('failed','expired') and current_step in ('settings.check','settings.cascade_prepare')) or (state='failed' and current_step='settings.network' and kind like '%.addresses.update')) and draft<>''"), id).Scan(&raw)
+	err := s.queryRow(ctx, s.bind("select draft from server_operations where id=? and (state='restored' or (state in ('failed','expired','cancelled') and current_step like 'settings.%')) and draft<>''"), id).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return draft, storageerrors.ErrNotFound
 	}
@@ -214,8 +228,8 @@ func (s *Store) ListOperations(ctx context.Context, nodeID util.UUID) ([]workque
 	query := "select " + operationColumns + " from server_operations"
 	var args []any
 	if !nodeID.IsZero() {
-		query += " where node_id=?"
-		args = append(args, nodeID)
+		query += " where (node_id=? or id in (select operation_id from server_operation_related_nodes where node_id=?))"
+		args = append(args, nodeID, nodeID)
 	}
 	query += " order by case when lock_key is null then 1 else 0 end, started_at_ms desc,id desc limit 200"
 	rows, err := s.query(ctx, s.bind(query), args...)
@@ -235,7 +249,7 @@ func (s *Store) ListOperations(ctx context.Context, nodeID util.UUID) ([]workque
 }
 
 func (s *Store) ListActiveOperations(ctx context.Context) ([]workqueue.Operation, error) {
-	rows, err := s.query(ctx, `select `+operationColumns+` from server_operations where finished_at_ms is null or finished_at_ms=0 order by started_at_ms desc,id desc`)
+	rows, err := s.query(ctx, `select `+operationColumns+` from server_operations where finished_at_ms is null or finished_at_ms=0 or (kind like 'release.%' and lock_key is not null) order by started_at_ms desc,id desc`)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +262,32 @@ func (s *Store) ListActiveOperations(ctx context.Context) ([]workqueue.Operation
 		}
 		out = append(out, op)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		related, err := s.query(ctx, s.bind("select node_id from server_operation_related_nodes where operation_id=?"), out[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		for related.Next() {
+			var node util.UUID
+			if err := related.Scan(&node); err != nil {
+				related.Close()
+				return nil, err
+			}
+			out[i].RelatedNodeIDs = append(out[i].RelatedNodeIDs, node)
+		}
+		err = related.Err()
+		related.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) GetOperation(ctx context.Context, id util.UUID) (workqueue.Operation, error) {
@@ -261,7 +300,7 @@ func (s *Store) GetOperation(ctx context.Context, id util.UUID) (workqueue.Opera
 	if err != nil {
 		return op, err
 	}
-	if strings.HasSuffix(op.Kind, ".install") {
+	if strings.HasSuffix(op.Kind, ".install") || strings.HasSuffix(op.Kind, ".reinstall") && op.Kind != "cascade.reinstall" {
 		var raw string
 		if err = s.queryRowTx(ctx, tx, s.bind("select draft from server_operations where id=?"), id).Scan(&raw); err != nil {
 			return op, err
@@ -303,14 +342,14 @@ func (s *Store) GetOperation(ctx context.Context, id util.UUID) (workqueue.Opera
 			}
 		}
 	}
-	rows, err := s.queryTx(ctx, tx, s.bind(`select step,state,reason,completed_at_ms from server_operation_results where operation_id=? order by completed_at_ms,message_id`), id)
+	rows, err := s.queryTx(ctx, tx, s.bind(`select r.step,r.state,r.reason,r.completed_at_ms,am.attempt_id from server_operation_results r left join server_operation_attempt_messages am on am.message_id=r.message_id where r.operation_id=? order by r.completed_at_ms,r.message_id`), id)
 	if err != nil {
 		return op, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var step workqueue.OperationStep
-		if err := rows.Scan(&step.Type, &step.State, &step.Reason, &step.CompletedAtMS); err != nil {
+		if err := rows.Scan(&step.Type, &step.State, &step.Reason, &step.CompletedAtMS, &step.AttemptID); err != nil {
 			return op, err
 		}
 		step.Reason = diagnostics.Text(step.Reason)
@@ -340,6 +379,30 @@ func (s *Store) GetOperation(ctx context.Context, id util.UUID) (workqueue.Opera
 		return op, err
 	}
 	op.Actions, err = s.operationActions(ctx, tx, id)
+	if err != nil {
+		return op, err
+	}
+	op.Continuation = s.continuationCapability(ctx, tx, op)
+	op.Reinstallation = s.reinstallationCapability(ctx, tx, op)
+	attempts, e := s.queryTx(ctx, tx, s.bind("select id,number,initiator,started_at_ms,step from server_operation_attempts where operation_id=? order by number"), id)
+	if e != nil {
+		return op, e
+	}
+	for attempts.Next() {
+		var attempt workqueue.OperationAttempt
+		if e = attempts.Scan(&attempt.ID, &attempt.Number, &attempt.Initiator, &attempt.StartedAtMS, &attempt.Step); e != nil {
+			attempts.Close()
+			return op, e
+		}
+		op.Attempts = append(op.Attempts, attempt)
+		op.AttemptID = attempt.ID
+	}
+	e = attempts.Err()
+	attempts.Close()
+	if e != nil {
+		return op, e
+	}
+
 	if strings.HasSuffix(op.Kind, ".install") {
 		seen := map[string]bool{}
 		for _, step := range op.Steps {
@@ -364,6 +427,11 @@ func (s *Store) finishOperationStep(ctx context.Context, tx *sql.Tx, msg queue.M
 	if err != nil {
 		return err
 	}
+	if len(msg.Payload) > 0 {
+		if err := s.saveContinuationCheckpoint(ctx, tx, id, msg); err != nil {
+			return err
+		}
+	}
 	if err := s.checkpointInstallation(ctx, tx, id, msg); err != nil {
 		return err
 	}
@@ -387,6 +455,9 @@ func (s *Store) finishOperationStep(ctx context.Context, tx *sql.Tx, msg queue.M
 	}
 	if len(result.Next) == 1 {
 		next := result.Next[0]
+		if err := s.saveContinuationCheckpoint(ctx, tx, id, next); err != nil {
+			return err
+		}
 		if err := s.checkpointInstallation(ctx, tx, id, next); err != nil {
 			return err
 		}
@@ -417,11 +488,21 @@ func (s *Store) finishOperationStep(ctx context.Context, tx *sql.Tx, msg queue.M
 		final = result.OperationState
 	}
 	if result.KeepOperationLock {
+		if strings.HasPrefix(msg.Type, "release.") {
+			_, err := s.execTx(ctx, tx, s.bind("update server_operations set state=?,finished_at_ms=? where id=?"), final, now, id)
+			return err
+		}
 		_, err := s.execTx(ctx, tx, s.bind("update server_operations set state=? where id=?"), final, id)
 		return err
 	}
 	_, err = s.execTx(ctx, tx, s.bind("update server_operations set state=?,finished_at_ms=?,lock_key=null where id=?"), final, now, id)
-	return err
+	if err != nil {
+		return err
+	}
+	if final == "done" {
+		return s.releaseCleanedUpdateReservations(ctx, tx, id)
+	}
+	return nil
 }
 
 func (s *Store) CleanupOperations(ctx context.Context, ttl time.Duration) error {
@@ -467,7 +548,7 @@ on conflict(message_id) do nothing`), append([]any{now, queue.ServerActorID}, ex
 	if err != nil {
 		return err
 	}
-	if _, err := s.execTx(ctx, tx, s.bind(`update server_operations set state='failed',finished_at_ms=?,lock_key=case when kind like '%.install' then lock_key else null end
+	if _, err := s.execTx(ctx, tx, s.bind(`update server_operations set state='failed',finished_at_ms=?,lock_key=case when kind like '%.install' or kind like '%.reinstall' or kind like 'release.%' then lock_key else null end
 where lock_key is not null and kind not like '%.update' and state in ('running','waiting') and current_message_id in
 (select message_id from server_operation_results where state='expired')`), now); err != nil {
 		return err
@@ -482,14 +563,14 @@ where lock_key is not null and kind not like '%.update' and state in ('running',
 	}
 	cutoff := nowMS() - ttl.Milliseconds()
 	if _, err := s.execTx(ctx, tx, s.bind(`delete from server_operation_actions where operation_id in
-(select id from server_operations where lock_key is null and finished_at_ms < ?)`), cutoff); err != nil {
+(select id from server_operations where lock_key is null and kind not like 'release.%' and state in ('done','restored') and finished_at_ms < ?)`), cutoff); err != nil {
 		return err
 	}
 	if _, err := s.execTx(ctx, tx, s.bind(`delete from server_operation_results where operation_id in
-(select id from server_operations where lock_key is null and finished_at_ms < ?)`), cutoff); err != nil {
+(select id from server_operations where lock_key is null and kind not like 'release.%' and state in ('done','restored') and finished_at_ms < ?)`), cutoff); err != nil {
 		return err
 	}
-	deleted, err := s.execTx(ctx, tx, s.bind("delete from server_operations where lock_key is null and finished_at_ms < ?"), cutoff)
+	deleted, err := s.execTx(ctx, tx, s.bind("delete from server_operations where lock_key is null and kind not like 'release.%' and state in ('done','restored') and finished_at_ms < ?"), cutoff)
 	if err != nil {
 		return err
 	}

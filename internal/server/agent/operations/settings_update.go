@@ -3,8 +3,11 @@ package operations
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"time"
 
+	"laz/internal/common/diagnostics"
 	"laz/internal/common/queue"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning"
@@ -33,23 +36,36 @@ const (
 var SettingsSteps = []string{SettingsCheck, SettingsNetwork, SettingsDNS, SettingsDNSWait, SettingsCascadePrepare, SettingsApply, SettingsTunnelApply, SettingsTunnelVerify, SettingsRoutingApply, SettingsRoutingVerify, SettingsCleanup, SettingsPublish, SettingsCascadeCleanup, SettingsRollback}
 
 type SettingsUpdate struct {
-	Related          []CascadeUpdate               `json:"related,omitempty"`
-	TemporarySSHIP   string                        `json:"temporary_ssh_ip,omitempty"`
-	Resuming         bool                          `json:"resuming,omitempty"`
-	Masque           *model.MasqueNodeConfig       `json:"masque,omitempty"`
-	PreviousMasque   *model.MasqueNodeConfig       `json:"previous_masque,omitempty"`
-	AddressChange    *AddressChange                `json:"address_change,omitempty"`
-	Network          *provisioning.NetworkSettings `json:"network,omitempty"`
-	ResolvedDDNS     *ddns.Installation            `json:"resolved_ddns,omitempty"`
-	PreviousDDNS     *ddns.Installation            `json:"previous_ddns,omitempty"`
-	DNSDeadlineMS    int64                         `json:"dns_deadline_ms,omitempty"`
-	OperationID      util.UUID                     `json:"operation_id"`
-	NodeID           util.UUID                     `json:"node_id"`
-	Initiator        util.UUID                     `json:"initiator"`
-	Hysteria         *model.Hysteria2NodeConfig    `json:"hysteria,omitempty"`
-	PreviousHysteria *model.Hysteria2NodeConfig    `json:"previous_hysteria,omitempty"`
-	Amnezia          *model.AmneziaWGNodeConfig    `json:"amnezia,omitempty"`
-	PreviousAmnezia  *model.AmneziaWGNodeConfig    `json:"previous_amnezia,omitempty"`
+	GroupDecision       bool                          `json:"group_decision,omitempty"`
+	DeferRecoveryCommit bool                          `json:"defer_recovery_commit,omitempty"`
+	RecoveryAttempt     util.UUID                     `json:"recovery_attempt,omitempty"`
+	PreviousRecovery    util.UUID                     `json:"previous_recovery,omitempty"`
+	RefreshNetwork      bool                          `json:"refresh_network,omitempty"`
+	RefreshRelated      bool                          `json:"refresh_related,omitempty"`
+	Related             []CascadeUpdate               `json:"related,omitempty"`
+	TemporarySSHIP      string                        `json:"temporary_ssh_ip,omitempty"`
+	Resuming            bool                          `json:"resuming,omitempty"`
+	Masque              *model.MasqueNodeConfig       `json:"masque,omitempty"`
+	PreviousMasque      *model.MasqueNodeConfig       `json:"previous_masque,omitempty"`
+	AddressChange       *AddressChange                `json:"address_change,omitempty"`
+	Network             *provisioning.NetworkSettings `json:"network,omitempty"`
+	ResolvedDDNS        *ddns.Installation            `json:"resolved_ddns,omitempty"`
+	PreviousDDNS        *ddns.Installation            `json:"previous_ddns,omitempty"`
+	DNSDeadlineMS       int64                         `json:"dns_deadline_ms,omitempty"`
+	OperationID         util.UUID                     `json:"operation_id"`
+	NodeID              util.UUID                     `json:"node_id"`
+	Initiator           util.UUID                     `json:"initiator"`
+	Hysteria            *model.Hysteria2NodeConfig    `json:"hysteria,omitempty"`
+	PreviousHysteria    *model.Hysteria2NodeConfig    `json:"previous_hysteria,omitempty"`
+	Amnezia             *model.AmneziaWGNodeConfig    `json:"amnezia,omitempty"`
+	PreviousAmnezia     *model.AmneziaWGNodeConfig    `json:"previous_amnezia,omitempty"`
+}
+
+func (p SettingsUpdate) RecoveryID() util.UUID {
+	if p.RecoveryAttempt.IsZero() {
+		return p.OperationID
+	}
+	return p.RecoveryAttempt
 }
 
 // AddressChange keeps the user's input and resolved addresses across queue steps.
@@ -58,12 +74,15 @@ type AddressChange = provisioning.AddressChange
 
 func (p SettingsUpdate) Message(step string) queue.Message {
 	raw, _ := json.Marshal(p)
-	return queue.Message{ID: p.OperationID.Derive(step), ActorID: queue.ServerActorID, Type: step, Payload: raw, Status: queue.StatusPending, AvailableAt: time.Now().UTC(), ExpirationBase: time.Now().UTC()}
+	return queue.Message{ID: p.RecoveryID().Derive(step), ActorID: queue.ServerActorID, Type: step, Payload: raw, Status: queue.StatusPending, AvailableAt: time.Now().UTC(), ExpirationBase: time.Now().UTC()}
 }
 
 type SettingsUpdateHandler struct {
 	PrepareRelated   func(context.Context, *SettingsUpdate) error
 	RelatedStep      func(context.Context, SettingsUpdate, string) error
+	RelatedRecovery  func(context.Context, SettingsUpdate, string) error
+	GroupRecovery    func(context.Context, SettingsUpdate, string) (string, error)
+	VPNRecovery      func(context.Context, SettingsUpdate, string) (string, error)
 	Check            func(context.Context, SettingsUpdate) (string, error)
 	ConfigureNetwork func(*SettingsUpdate, bool) (string, error)
 	Prepare          func(context.Context, *SettingsUpdate) (string, error)
@@ -72,12 +91,110 @@ type SettingsUpdateHandler struct {
 	Cleanup          func(context.Context, SettingsUpdate) error
 	Apply            func(context.Context, util.UUID, SettingsUpdate, bool) (string, error)
 	Publish          func(SettingsUpdate) (string, error)
+	Finish           func(context.Context, SettingsUpdate, bool) error
+}
+
+var ErrSettingsRecoveryExpired = errors.New("Истёк срок подтверждения настроек VPN или связанного каскада")
+
+func (h SettingsUpdateHandler) confirmRecovery(ctx context.Context, p SettingsUpdate, action string) error {
+	if h.RelatedRecovery != nil {
+		if err := h.RelatedRecovery(ctx, p, action); err != nil {
+			return err
+		}
+	}
+	if h.VPNRecovery == nil {
+		return nil
+	}
+	phase, err := h.VPNRecovery(ctx, p, action)
+	if err != nil {
+		return err
+	}
+	if phase == "committed" || action == "check" && phase == "pending" ||
+		(action == "vote" || action == "check") && phase == "prepared" {
+		return nil
+	}
+	return ErrSettingsRecoveryExpired
+}
+
+func (h SettingsUpdateHandler) recoverPrevious(ctx context.Context, p SettingsUpdate) error {
+	p.RecoveryAttempt = p.PreviousRecovery
+	hasAuthority := false
+	if h.GroupRecovery != nil && len(p.Related) > 0 {
+		decision, err := h.GroupRecovery(ctx, p, "abort")
+		if err != nil {
+			return err
+		}
+		if decision == "commit" {
+			return errors.New("предыдущая попытка уже получила общее подтверждение")
+		}
+		hasAuthority = decision == "abort"
+	}
+	if h.RelatedRecovery != nil {
+		if err := h.RelatedRecovery(ctx, p, "abort"); err != nil {
+			return err
+		}
+	}
+	if h.VPNRecovery != nil {
+		phase, err := h.VPNRecovery(ctx, p, "abort")
+		if err != nil {
+			return err
+		}
+		if phase != "rolled-back" && phase != "absent" {
+			return errors.New("Не удалось восстановить незавершённую попытку настроек VPN")
+		}
+	}
+	if hasAuthority {
+		_, err := h.GroupRecovery(ctx, p, "close")
+		return err
+	}
+	return nil
+}
+
+func (h SettingsUpdateHandler) commitSettingsGroup(ctx context.Context, p SettingsUpdate) error {
+	decision, err := h.GroupRecovery(ctx, p, "read")
+	if err != nil {
+		return err
+	}
+	if decision == "pending" {
+		if err := h.confirmRecovery(ctx, p, "vote"); err != nil {
+			return err
+		}
+		decision, err = h.GroupRecovery(ctx, p, "commit")
+		if err != nil {
+			return err
+		}
+	}
+	if decision != "commit" {
+		return ErrSettingsRecoveryExpired
+	}
+	if err := h.confirmRecovery(ctx, p, "commit"); err != nil {
+		// Once the authority has decided, retry delivery. An individual
+		// response must never turn an irrevocable group commit into abort.
+		return errors.New("ожидается подтверждение участниками общего решения: " + err.Error())
+	}
+	return nil
+}
+
+// A failed port switch may have changed UFW before the agent replied.
+// The durable rollback must restore both states even on an SSH or RPC error.
+type portSwitchError struct{ error }
+
+func (e portSwitchError) Unwrap() error { return e.error }
+
+func PortSwitchFailure(err error) error {
+	if err == nil {
+		return nil
+	}
+	return portSwitchError{err}
 }
 
 func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (Result, error) {
 	var p SettingsUpdate
 	if err := json.Unmarshal(msg.Payload, &p); err != nil {
 		return Result{Status: queue.StatusFailed, PublicReason: "Не удалось прочитать настройки операции"}, nil
+	}
+	if p.GroupDecision {
+		ctx = provisioning.SettingsGroupContext(ctx, p.RecoveryID())
 	}
 	var next, reason string
 	var err error
@@ -109,6 +226,19 @@ func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (R
 			}
 		}
 	case SettingsDNS:
+		if p.RefreshNetwork {
+			reason, err = h.Prepare(ctx, &p)
+			if err != nil || reason != "" {
+				if err != nil {
+					reason = err.Error()
+				}
+				return Result{Status: queue.StatusFailed, KeepOperationLock: true, PublicReason: reason}, nil
+			}
+			p.RefreshNetwork = false
+			next := p.Message(SettingsDNS)
+			next.ID = util.New()
+			return Result{Status: queue.StatusApplied, Next: []queue.Message{next}}, nil
+		}
 		if err = h.DNS(ctx, p, false); err != nil {
 			if wait, ok := DNSProviderWait(err); ok {
 				return wait, err
@@ -136,7 +266,79 @@ func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (R
 			next = SettingsApply
 		}
 	case SettingsApply:
+		if !p.PreviousRecovery.IsZero() {
+			if err := h.recoverPrevious(ctx, p); err != nil {
+				return Result{RetryAt: time.Now().Add(5 * time.Second)}, err
+			}
+			p.PreviousRecovery = util.UUID{}
+			p.Related = nil
+			p.RefreshRelated = false
+			p.GroupDecision = false
+			step := SettingsApply
+			if h.PrepareRelated != nil {
+				step = SettingsCascadePrepare
+			}
+			replay := p.Message(step)
+			return Result{Status: queue.StatusApplied, Next: []queue.Message{replay}}, nil
+		}
+		if p.RefreshRelated && h.PrepareRelated != nil {
+			previous := p.Related
+			if e := h.PrepareRelated(ctx, &p); e != nil {
+				return Result{Status: queue.StatusFailed, KeepOperationLock: true, PublicReason: e.Error()}, nil
+			}
+			// Include earlier touched links even if the new configuration no longer
+			// differs from the original; preserve their rollback snapshots.
+			for _, old := range previous {
+				found := false
+				for i := range p.Related {
+					if p.Related[i].Plan.Link.ID == old.Plan.Link.ID {
+						p.Related[i].Snapshot = old.Snapshot
+						found = true
+						break
+					}
+				}
+				if !found {
+					p.Related = append(p.Related, old)
+				}
+			}
+			p.RefreshRelated = false
+			next := p.Message(SettingsApply)
+			next.ID = util.New()
+			return Result{Status: queue.StatusApplied, Next: []queue.Message{next}}, nil
+		}
+		if len(p.Related) > 0 && h.GroupRecovery != nil {
+			decision, e := h.GroupRecovery(ctx, p, "init")
+			if e != nil {
+				err = e
+				break
+			}
+			if decision == "commit" {
+				p.GroupDecision, p.DeferRecoveryCommit = true, true
+				next = SettingsPublish
+				break
+			}
+			if decision != "pending" {
+				p.GroupDecision = decision == "abort"
+				reason, next = ErrSettingsRecoveryExpired.Error(), SettingsRollback
+				break
+			}
+			p.GroupDecision = true
+			ctx = provisioning.SettingsGroupContext(ctx, p.RecoveryID())
+		}
+		if len(p.Related) > 0 && h.RelatedRecovery != nil {
+			if e := h.RelatedRecovery(ctx, p, "arm"); e != nil {
+				reason, next = e.Error(), SettingsRollback
+				break
+			}
+		}
+		p.DeferRecoveryCommit = h.VPNRecovery != nil
 		reason, err = h.Apply(ctx, msg.ID, p, false)
+		var switched portSwitchError
+		if errors.As(err, &switched) {
+			slog.Error("VPN port switch failed", "operation_id", p.OperationID, "error", diagnostics.Text(err.Error()))
+			reason = "Не удалось переключить порты VPN. Запущено восстановление настроек и правил UFW."
+			err = nil
+		}
 		next = SettingsPublish
 		if p.Network != nil {
 			next = SettingsCleanup
@@ -148,7 +350,9 @@ func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (R
 			next = SettingsRollback
 		}
 	case SettingsTunnelApply, SettingsTunnelVerify, SettingsRoutingApply, SettingsRoutingVerify:
-		if e := h.RelatedStep(ctx, p, msg.Type); e != nil {
+		if e := h.confirmRecovery(ctx, p, "check"); e != nil {
+			reason, next = e.Error(), SettingsRollback
+		} else if e := h.RelatedStep(ctx, p, msg.Type); e != nil {
 			reason, next = e.Error(), SettingsRollback
 		} else {
 			next = p.nextRelated(msg.Type)
@@ -163,18 +367,68 @@ func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (R
 			next = SettingsPublish
 		}
 	case SettingsPublish:
+		if p.GroupDecision {
+			err = h.commitSettingsGroup(ctx, p)
+			if err != nil {
+				if errors.Is(err, ErrSettingsRecoveryExpired) {
+					reason, next, err = err.Error(), SettingsRollback, nil
+				}
+				break
+			}
+		} else if p.DeferRecoveryCommit || len(p.Related) > 0 {
+			if err = h.confirmRecovery(ctx, p, "check"); err != nil {
+				if errors.Is(err, ErrSettingsRecoveryExpired) {
+					reason, next, err = err.Error(), SettingsRollback, nil
+				}
+				break
+			}
+			if err = h.confirmRecovery(ctx, p, "commit"); err != nil {
+				if errors.Is(err, ErrSettingsRecoveryExpired) {
+					reason, next, err = err.Error(), SettingsRollback, nil
+				}
+				break
+			}
+		}
 		reason, err = h.Publish(p)
 		if reason == "" && err == nil && len(p.Related) > 0 {
 			next = SettingsCascadeCleanup
 		}
+		if reason == "" && err == nil && next == "" && p.DeferRecoveryCommit {
+			_, err = h.VPNRecovery(ctx, p, "forget")
+		}
 		if reason != "" {
+			if p.GroupDecision {
+				return Result{RetryAt: time.Now().Add(5 * time.Second), PublicReason: reason}, errors.New(reason)
+			}
 			next = SettingsRollback
 		}
 	case SettingsCascadeCleanup:
+		if h.RelatedRecovery != nil {
+			if err = h.RelatedRecovery(ctx, p, "forget"); err != nil {
+				break
+			}
+		}
 		if e := h.RelatedStep(ctx, p, msg.Type); e != nil {
 			return Result{RetryAt: time.Now().Add(15 * time.Second)}, e
 		}
+		if p.DeferRecoveryCommit {
+			_, err = h.VPNRecovery(ctx, p, "forget")
+		}
+		if err == nil && p.GroupDecision {
+			_, err = h.GroupRecovery(ctx, p, "close")
+		}
 	case SettingsRollback:
+		if p.GroupDecision {
+			decision, e := h.GroupRecovery(ctx, p, "abort")
+			if e != nil {
+				err = e
+				break
+			}
+			if decision != "abort" {
+				err = errors.New("не удалось подтвердить отмену группы настроек")
+				break
+			}
+		}
 		if p.Network != nil {
 			err = h.DNS(ctx, p, true)
 		}
@@ -184,10 +438,22 @@ func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (R
 		} else {
 			reason, err = h.Apply(ctx, msg.ID, p, true)
 		}
+		if err == nil && reason == "" && len(p.Related) > 0 && h.RelatedRecovery != nil {
+			err = h.RelatedRecovery(ctx, p, "abort")
+		}
 		if err == nil && reason == "" && len(p.Related) > 0 {
 			if e := h.RelatedStep(ctx, p, SettingsRollback); e != nil {
 				reason = e.Error()
 			}
+		}
+		if err == nil && reason == "" && p.GroupDecision {
+			_, err = h.GroupRecovery(ctx, p, "close")
+		}
+	}
+	if h.Finish != nil && err == nil && reason == "" && next == "" {
+		switch msg.Type {
+		case SettingsPublish, SettingsCascadeCleanup, SettingsRollback:
+			err = h.Finish(ctx, p, msg.Type == SettingsRollback)
 		}
 	}
 	if err != nil {

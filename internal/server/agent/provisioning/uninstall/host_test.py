@@ -20,6 +20,283 @@ class HostTests(unittest.TestCase):
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
 
+    def test_settings_caddy_reload_failure_does_not_stop_recovered_vpn(self):
+        operation = '87ac8f50-3c88-45b1-8c11-bb455a49cf89'
+        config, fragment = host.settings_files('hysteria')
+        files = {config: 'new config', fragment: 'new fragment'}
+        state = dict(phase='pending', operation=operation, installation=operation,
+                     records={}, changed={}, files={config: 'old config', fragment: 'old fragment'})
+        calls = []
+
+        def command(*args, **kwargs):
+            calls.append(args)
+            if args[:2] == ('systemctl', 'show'):
+                return 'active'
+            if args[:2] == ('systemctl', 'reload') and calls.count(args) == 1:
+                raise RuntimeError('transient Caddy reload failure')
+            return ''
+
+        with contextlib.ExitStack() as stack:
+            for name in ('ufw_installation_owner', 'settings_save', 'remove_recovery_units'):
+                stack.enter_context(patch.object(host, name))
+            stack.enter_context(patch.object(host, 'settings_load', return_value=state))
+            stack.enter_context(patch.object(host, 'settings_file', side_effect=files.get))
+            stack.enter_context(patch.object(host, 'restore_settings_file', side_effect=files.__setitem__))
+            stack.enter_context(patch.object(host, 'settings_ufw_records', return_value={}))
+            stack.enter_context(patch.object(host.fcntl, 'flock'))
+            stack.enter_context(patch.object(host, 'run', side_effect=command))
+            stack.enter_context(patch.object(host, 'settings_recovery_units', return_value=()))
+            with self.assertRaisesRegex(RuntimeError, 'transient Caddy'):
+                host.settings_transaction('hysteria', 'rollback', operation, operation)
+            self.assertTrue(state['files_restored'])
+            self.assertEqual(state['phase'], 'rolling-back')
+            reload = ('systemctl', 'reload', 'lazgate-caddy.service')
+            start = ('systemctl', 'start', 'lazgate-hysteria-agent', 'hysteria-server')
+            self.assertLess(calls.index(start), calls.index(reload))
+            self.assertEqual(host.settings_transaction('hysteria', 'rollback', operation, operation), 'rolled-back')
+            self.assertEqual(calls.count(('systemctl', 'stop', 'lazgate-hysteria-agent', 'hysteria-server')), 1)
+
+    def test_ufw_rollback_is_armed_before_mutation_and_preserves_intent_on_failure(self):
+        import uuid
+        installation = str(uuid.uuid4())
+        stored = {}
+        events = []
+
+        def save_record(record):
+            stored.update(record)
+            events.append(record['phase'])
+
+        def command(*args, **kwargs):
+            if args[:2] == ('systemctl', 'start'):
+                events.append('timer')
+            return ''
+
+        def change(record, action, digest=None, mode=''):
+            events.append(action)
+            if action == 'append':
+                raise RuntimeError('interrupted after write')
+
+        with patch.object(host, 'ufw_installation_owner'), patch.object(host, 'safe'), \
+                patch.object(host, 'UFW_STOCK_HOOKS_SOURCE', '', create=True), \
+                patch.object(host, 'remaining_ufw_listener_consumer', return_value=''), \
+                patch.object(host, 'ufw_record', side_effect=lambda install, family, port=None, transport='udp': dict(stored) if port and stored else None), \
+                patch.object(host, 'save_ufw_record', side_effect=save_record), \
+                patch.object(host, 'private_directory'), patch.object(host, 'atomic'), \
+                patch.object(host, 'run', side_effect=command), patch.object(host, 'ufw_change_listener', side_effect=change), \
+                patch.object(host, 'remove') as remove_record:
+            with self.assertRaisesRegex(RuntimeError, 'interrupted'):
+                host.ufw_open_listener('hysteria', installation, '4', 8443, 'a' * 64)
+            self.assertEqual(events, ['pending', 'timer', 'append'])
+            marker = stored['marker']
+            with self.assertRaisesRegex(RuntimeError, 'interrupted'):
+                host.ufw_open_listener('hysteria', installation, '4', 8443, 'b' * 64)
+            self.assertEqual(stored['marker'], marker)
+            host.ufw_remove_listener('hysteria', installation, '4', rollback_marker=str(uuid.uuid4()), port=8443)
+            remove_record.assert_not_called()
+            host.ufw_remove_listener('hysteria', installation, '4', rollback_marker=marker, port=8443)
+            self.assertEqual(events[-2:], ['removing', 'remove'])
+            remove_record.assert_called_once_with(host.ufw_record_path(installation, '4', 8443))
+
+    def test_ufw_confirmation_verifies_and_suppresses_watchdog(self):
+        import uuid
+        installation = str(uuid.uuid4())
+        record = dict(installation=installation, family='6', port=8443, marker=str(uuid.uuid4()), phase='applied')
+        with patch.object(host, 'ufw_installation_owner'), patch.object(host, 'ufw_record', return_value=record), \
+                patch.object(host, 'save_ufw_record'), patch.object(host, 'ufw_change_listener') as change:
+            with self.assertRaisesRegex(RuntimeError, 'expired attempt'):
+                host.ufw_confirm_listener('hysteria', installation, '6', str(uuid.uuid4()))
+            change.assert_not_called()
+            host.ufw_confirm_listener('hysteria', installation, '6', record['marker'])
+            self.assertEqual(record['phase'], 'confirmed')
+            change.assert_called_once_with(record, 'verify')
+            host.ufw_remove_listener('hysteria', installation, '6', rollback_marker=record['marker'])
+            self.assertEqual(change.call_count, 1)
+
+    def test_ufw_transaction_replays_after_each_mutation(self):
+        import uuid
+
+        boundaries = ('pending', 'arm', 'append', 'applied', 'confirmed', 'disarm',
+                      'removing', 'remove-rule', 'remove-record')
+        for boundary in boundaries:
+            with self.subTest(boundary=boundary), contextlib.ExitStack() as patches:
+                installation = str(uuid.uuid4())
+                current = None
+                armed = set()
+                live = {'foreign-restricted-tcp-2222'}
+                failed = False
+
+                def interrupt(event):
+                    nonlocal failed
+                    if event == boundary and not failed:
+                        failed = True
+                        raise RuntimeError('simulated interruption after ' + event)
+
+                def record(*args):
+                    return dict(current) if current else None
+
+                def save(value):
+                    nonlocal current
+                    current = dict(value)
+                    interrupt(current['phase'])
+
+                def arm(component, value):
+                    armed.add(value['marker'])
+                    interrupt('arm')
+
+                def disarm(component, value):
+                    armed.discard(value['marker'])
+                    interrupt('disarm')
+
+                def change(value, action, digest=None, mode=''):
+                    if action == 'append':
+                        self.assertIn(value['marker'], armed)
+                        live.add(value['marker'])
+                        interrupt('append')
+                    elif action == 'verify':
+                        self.assertIn(value['marker'], live)
+                    elif action == 'remove':
+                        live.discard(value['marker'])
+                        interrupt('remove-rule')
+
+                def remove_record(path):
+                    nonlocal current
+                    current = None
+                    interrupt('remove-record')
+
+                for name, substitute in {
+                    'ufw_installation_owner': lambda *args, **kwargs: None, 'ufw_record': record,
+                    'save_ufw_record': save, 'ufw_arm_watchdog': arm, 'ufw_disarm_watchdog': disarm,
+                    'ufw_change_listener': change, 'remove': remove_record, 'run': lambda *args, **kwargs: '',
+                    'remaining_ufw_listener_consumer': lambda *args, **kwargs: '', 'UFW_STOCK_HOOKS_SOURCE': '',
+                }.items():
+                    patches.enter_context(patch.object(host, name, substitute, create=True))
+
+                def retry(action):
+                    try:
+                        return action()
+                    except RuntimeError as err:
+                        self.assertIn('simulated interruption', str(err))
+                        self.assertIn('foreign-restricted-tcp-2222', live)
+                        return action()
+
+                marker = retry(lambda: host.ufw_open_listener('hysteria', installation, '4', 8443, 'a' * 64))
+                retry(lambda: host.ufw_confirm_listener('hysteria', installation, '4', marker, port=8443))
+                self.assertEqual(live, {'foreign-restricted-tcp-2222', marker})
+                self.assertFalse(armed)
+                retry(lambda: host.ufw_remove_listener('hysteria', installation, '4', port=8443))
+                self.assertEqual(live, {'foreign-restricted-tcp-2222'})
+                self.assertIsNone(current)
+                self.assertTrue(failed)
+
+    def test_reinstallation_preserves_access_and_cleanup_receipt(self):
+        import uuid
+        previous, replacement, operation = (str(uuid.uuid4()) for _ in range(3))
+        owners = self.temp.name + '/owners'
+        item = {'origin': 'lazgate', 'phase': 'installed', 'versions': {}, 'installation_id': previous, 'accounts': {'lazgate-hysteria-agent': 'lazgate'}}
+        registry = {'components': {'hysteria': item}}
+        mkdir = lambda path: os.makedirs(path, mode=0o700, exist_ok=True)
+        mkdir(owners)
+        marker = pathlib.Path(owners, 'lazgate-hysteria-agent')
+        marker.write_text(previous + '\n')
+        with patch.object(host, 'OWNERS', owners), patch.object(host, 'private_directory', side_effect=mkdir), patch.object(host, 'registry', return_value=registry), patch.object(host, 'save'), patch.object(host, 'ownership', return_value=str(marker)), patch.object(host, 'bootstrap_owner'), patch.object(host, 'invoke_saved') as resources, patch.object(host, 'clean_shared'), patch.object(host, 'clean_update_data'), patch.object(host, 'update_cleanup_guard'), patch.object(host, 'clean_account') as account, patch.dict(os.environ, {'LAZGATE_REINSTALL_NEXT': replacement, 'LAZGATE_OPERATION_ID': operation}):
+            host.cleanup('hysteria', previous)
+            self.assertEqual(item['installation_id'], replacement)
+            self.assertEqual(item['phase'], 'installing')
+            self.assertEqual(marker.read_text().strip(), replacement)
+            self.assertTrue(pathlib.Path(self.root, 'reinstall', previous + '.json').exists())
+            account.assert_not_called()
+            host.cleanup('hysteria', previous)
+            self.assertEqual(resources.call_count, 1, 'lost cleanup ACK repeated removal')
+            account.assert_not_called()
+            next_operation, next_installation = str(uuid.uuid4()), str(uuid.uuid4())
+            with patch.dict(os.environ, {'LAZGATE_REINSTALL_PRIOR_OPERATION': operation, 'LAZGATE_REINSTALL_PRIOR_ID': replacement, 'LAZGATE_REINSTALL_NEXT': next_installation, 'LAZGATE_OPERATION_ID': next_operation}):
+                host.cleanup('hysteria', previous)
+                self.assertEqual(item['installation_id'], next_installation)
+                self.assertEqual(resources.call_count, 2)
+                host.cleanup('hysteria', previous)
+                self.assertEqual(resources.call_count, 2)
+                account.assert_not_called()
+            skipped_operation, skipped_installation, final_operation, final_installation = (str(uuid.uuid4()) for _ in range(4))
+            ancestors = json.dumps([dict(operation_id=next_operation, replacement_id=next_installation)])
+            with patch.dict(os.environ, {'LAZGATE_REINSTALL_PRIOR_OPERATION': skipped_operation, 'LAZGATE_REINSTALL_PRIOR_ID': skipped_installation, 'LAZGATE_REINSTALL_ANCESTORS': ancestors, 'LAZGATE_REINSTALL_NEXT': final_installation, 'LAZGATE_OPERATION_ID': final_operation}):
+                host.cleanup('hysteria', previous)
+                self.assertEqual(item['installation_id'], final_installation)
+                self.assertEqual(resources.call_count, 3)
+                host.cleanup('hysteria', previous)
+                self.assertEqual(resources.call_count, 3)
+                account.assert_not_called()
+
+
+    def test_finished_markers_do_not_retain_last_catalogue(self):
+        directory = pathlib.Path(self.root, 'operations')
+        directory.mkdir(parents=True)
+        (directory / 'vpn.cleanup_finished_123').write_text('fixture')
+        with patch.object(host, 'update_cleanup_guard'), patch.object(host, 'exists_before', return_value=False), patch.object(host, 'run', return_value=''), patch.object(host, 'present', side_effect=lambda path: path.startswith(self.root) and os.path.exists(path)), patch.object(host, 'remove') as remove:
+            host.final_cleanup({'components': {}})
+            remove.assert_called_once_with(self.root)
+            remove.reset_mock()
+            (directory / 'amneziawg.install').write_text('active')
+            host.final_cleanup({'components': {}})
+            remove.assert_not_called()
+
+    def test_provisioning_artifacts_and_unknown_data(self):
+        import uuid
+        work = pathlib.Path(self.temp.name, 'provisioning')
+        artifacts = work / str(uuid.uuid4()) / 'artifacts' / 'amnezia'
+        artifacts.mkdir(parents=True, mode=0o700)
+        (artifacts / 'module.deb').write_bytes(b'build')
+        with patch.object(host, 'PROVISIONING_ROOT', str(work)):
+            self.assertEqual(host.provisioning_cleanup_units(), [])
+            (artifacts.parent / 'foreign').mkdir()
+            with self.assertRaisesRegex(RuntimeError, 'unrecognized build artifacts'):
+                host.provisioning_cleanup_units()
+
+    @unittest.skipUnless(os.geteuid() == 0, "requires disposable root fixture")
+    def test_unknown_provisioning_data_preserves_management_access(self):
+        import uuid
+        identity = str(uuid.uuid4())
+        work = pathlib.Path(self.temp.name, 'provisioning')
+        owners = work / 'owners'
+        owners.mkdir(parents=True)
+        marker = owners / 'lazgate-hysteria-agent'
+        marker.write_text(identity)
+        (work / 'unknown').mkdir()
+        item = {'origin': 'lazgate', 'phase': 'installed', 'installation_id': identity, 'accounts': {'lazgate-hysteria-agent': 'lazgate'}}
+        with patch.object(host, 'PROVISIONING_ROOT', str(work)), patch.object(host, 'OWNERS', str(owners)), patch.object(host, 'registry', return_value={'components': {'hysteria': item}}), patch.object(host, 'save'), patch.object(host, 'ownership', return_value=str(marker)), patch.object(host, 'bootstrap_owner'), patch.object(host, 'invoke_saved'), patch.object(host, 'clean_shared'), patch.object(host, 'update_cleanup_guard'), patch.object(host, 'clean_account') as account, patch.object(host, 'remove') as remove:
+            with self.assertRaisesRegex(RuntimeError, 'unrecognized provisioning state'):
+                host.cleanup('hysteria', identity)
+            account.assert_not_called()
+            self.assertNotIn(unittest.mock.call('/etc/sudoers.d/lazgate-hysteria-agent'), remove.call_args_list)
+
+    @unittest.skipUnless(os.geteuid() == 0, "requires disposable root fixture")
+    def test_cleanup_finalization_and_lost_reply(self):
+        import uuid
+        identity, operation = str(uuid.uuid4()), str(uuid.uuid4())
+        receipts = self.temp.name + '/receipts'
+        source = pathlib.Path(self.temp.name, 'procedure.sh')
+        source.write_text('fixture')
+        events = []
+        def finish():
+            result = json.loads(pathlib.Path(receipts, identity, 'result.json').read_text())
+            self.assertEqual(result['state'], 'success')
+            events.append('finish')
+        with patch.object(host, 'CLEANUP_ROOT', receipts), patch.object(host.os, 'geteuid', return_value=0), patch.object(host.sys, 'argv', ['host', 'hysteria', 'cleanup', identity]), patch.dict(os.environ, {'LAZGATE_PROCEDURE_PATH': str(source), 'LAZGATE_OPERATION_ID': operation, 'LAZGATE_OPERATION_KIND': 'vpn.cleanup'}), patch.object(host, 'locked', side_effect=contextlib.nullcontext), patch.object(host, 'cleanup', return_value={'components': {}}) as cleanup, patch.object(host, 'remove_installation_operation_markers'), patch.object(host, 'final_cleanup') as final, patch.object(host, 'finish_cleanup_operation_marker', side_effect=finish), patch.object(host, 'acknowledge_cleanup', side_effect=RuntimeError('lost reply')):
+            final.side_effect = RuntimeError('finalization failed')
+            with self.assertRaisesRegex(RuntimeError, 'finalization failed'):
+                host.main()
+            self.assertEqual(events, [], 'marker finished before finalization')
+            final.side_effect = None
+            final.return_value = False
+            with self.assertRaisesRegex(RuntimeError, 'lost reply'):
+                host.main()
+            self.assertEqual(events, ['finish'])
+            cleanup.reset_mock()
+            final.reset_mock()
+            with self.assertRaisesRegex(RuntimeError, 'lost reply'):
+                host.main()
+            cleanup.assert_not_called()
+            final.assert_not_called()
+
     def test_numeric_version_order_and_paths(self):
         self.assertEqual(sorted(['1.9.0', '1.10.0', '2.0.0'], key=host.version_key, reverse=True), ['2.0.0', '1.10.0', '1.9.0'])
         for value in ('../1.0.0', '01.2.3', 'v1.0.0', '1.0.0;id'):
@@ -423,5 +700,43 @@ class HostTests(unittest.TestCase):
     def test_site_retains_caddy_even_if_service_is_stopped(self):
         with patch.object(host, 'inventory_files', return_value=['foreign.caddy']):
             self.assertEqual(host.consumers('caddy'), 'remaining Caddy site')
+
+
+class ReinstallationCleanupTests(unittest.TestCase):
+    setUp = HostTests.setUp
+    @unittest.skipUnless(os.geteuid() == 0, "root-owned host fixture")
+    def test_cleanup_selects_current_owner_and_rejects_foreign(self):
+        import uuid
+        for phase in ('original', 'replacement', 'partial', 'foreign'):
+            with self.subTest(phase=phase):
+                original, replacement, operation, foreign = (str(uuid.uuid4()) for _ in range(4))
+                actual = original if phase == 'original' else foreign if phase == 'foreign' else replacement
+                owners = self.temp.name + '/owners'
+                os.makedirs(owners, mode=0o700, exist_ok=True)
+                marker = pathlib.Path(owners, 'lazgate-hysteria-agent')
+                marker.write_text(original if phase == 'partial' else actual)
+                os.chmod(marker, 0o600)
+                intent = pathlib.Path(self.root, 'reinstall', original + '.json')
+                intent.parent.mkdir(parents=True, exist_ok=True)
+                os.chmod(self.root, 0o700)
+                os.chmod(intent.parent, 0o700)
+                intent.write_text(json.dumps(dict(component='hysteria', previous=original, next=replacement, operation_id=operation)))
+                item = dict(origin='lazgate', phase='installing', versions={}, installation_id=actual, accounts={'lazgate-hysteria-agent': 'lazgate'})
+                registry = {'components': {'hysteria': item}}
+                lineage = json.dumps([dict(operation_id=operation, replacement_id=replacement)])
+                def ownership(component, identity):
+                    self.assertEqual(marker.read_text().strip(), identity)
+                    return str(marker)
+                with patch.object(host, 'OWNERS', owners), patch.object(host, 'registry', return_value=registry), patch.object(host, 'save'), patch.object(host, 'ownership', side_effect=ownership), patch.object(host, 'bootstrap_owner'), patch.object(host, 'invoke_saved') as resources, patch.object(host, 'clean_shared'), patch.object(host, 'clean_update_data'), patch.object(host, 'update_cleanup_guard'), patch.object(host, 'clean_account') as account, patch.object(host, 'remove'), patch.dict(os.environ, {'LAZGATE_CLEANUP_LINEAGE': lineage}):
+                    if phase == 'foreign':
+                        with self.assertRaisesRegex(RuntimeError, 'another installation'):
+                            host.cleanup('hysteria', original)
+                        resources.assert_not_called()
+                        account.assert_not_called()
+                    else:
+                        host.cleanup('hysteria', original)
+                        self.assertNotIn('hysteria', registry['components'])
+                        resources.assert_called_once()
+                        account.assert_called_once()
 
 if __name__ == '__main__': unittest.main()

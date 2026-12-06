@@ -3,6 +3,7 @@ package provisioning
 import (
 	"context"
 	"errors"
+	"fmt"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning/uninstall"
 	"os"
@@ -313,5 +314,77 @@ func TestSystemStagePlannedAndUnexpectedReboot(t *testing.T) {
 				t.Fatal("verification ran upgrade")
 			}
 		})
+	}
+}
+
+func TestCancellationRequiresObservedStopAndFencesDelayedLaunch(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		code         int
+		want         string
+		fail         bool
+	}{
+		{"active", "LoadState=loaded\nActiveState=active\nJob=0\n", 0, "RUNNING", false},
+		{"queued", "LoadState=loaded\nActiveState=inactive\nJob=42 /job/42\n", 0, "RUNNING", false},
+		{"unknown", "", 1, "", true},
+		{"stopped", "LoadState=loaded\nActiveState=inactive\nJob=0\n", 0, "STOPPED", false},
+		{"absent", "LoadState=not-found\n", 1, "STOPPED", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			bin := filepath.Join(dir, "bin")
+			os.Mkdir(bin, 0700)
+			// The host test checks the generated shell's state handling; Linux fixtures
+			// separately exercise the real flock implementation.
+			os.WriteFile(filepath.Join(bin, "flock"), []byte("#!/bin/sh\nexit 0\n"), 0700)
+			os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\nprintf '%s' \"$UNIT_STATE\"\nexit \"$UNIT_CODE\"\n"), 0700)
+			id, retry := util.New(), util.New()
+			run := func(script string) (string, error) {
+				script = strings.ReplaceAll(script, stageRoot, filepath.Join(dir, "stages"))
+				script = strings.ReplaceAll(script, "/etc/systemd/system/", dir+"/units/")
+				cmd := exec.Command("sh", "-s")
+				cmd.Stdin = strings.NewReader(script)
+				cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "UNIT_STATE="+tc.status, "UNIT_CODE="+fmt.Sprint(tc.code))
+				output, err := cmd.CombinedOutput()
+				return string(output), err
+			}
+			out, err := run(stageCancelScript(id, retry.String()))
+			if (err != nil) != tc.fail || !tc.fail && strings.TrimSpace(out) != tc.want {
+				t.Fatal(out, err)
+			}
+			if tc.fail {
+				return
+			}
+			out, err = run(stageStartScript(id, retry, Stage{ID: "fixture", Version: 1, Actions: []StageAction{{ID: "noop", Run: "true", Verify: "true"}}}))
+			if err == nil || !strings.Contains(out, "cancellation already requested") {
+				t.Fatal("delayed launch escaped cancellation", out, err)
+			}
+		})
+	}
+}
+
+func TestStageJournalSeparatesTargetsAndKeepsRedeliveryIdentity(t *testing.T) {
+	recorder := &memoryActionRecorder{}
+	ctx := WithActionRecorder(WithStages(context.Background(), util.New(), util.New()), recorder, util.New(), "reinstall.cascade")
+	plan := Stage{ID: "install", Actions: []StageAction{{ID: "module", Run: "true", Verify: "true"}}}
+	observation := StageObservation{State: "done", Attempt: 1, Actions: []StageActionObservation{{ID: "module", State: "done"}}}
+	first, second := util.New(), util.New()
+	for _, target := range []util.UUID{first, second, first} {
+		SetStageTarget(ctx, target)
+		if err := recordStage(ctx, plan, observation); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(recorder.actions) != 6 {
+		t.Fatal("missing actions")
+	}
+	if recorder.actions[0].ID == recorder.actions[2].ID || recorder.actions[1].ID == recorder.actions[3].ID {
+		t.Fatal("targets overwrite each other")
+	}
+	if recorder.actions[0].ID != recorder.actions[4].ID || recorder.actions[1].ID != recorder.actions[5].ID {
+		t.Fatal("redelivery identity changed")
 	}
 }

@@ -18,6 +18,7 @@ import (
 	agentmasque "laz/internal/server/agent/masque"
 	workqueue "laz/internal/server/agent/operations"
 	"laz/internal/server/agent/preflight"
+	"laz/internal/server/agent/updates"
 	auditsvc "laz/internal/server/common/audit"
 	"laz/internal/server/common/availability"
 	"laz/internal/server/common/connections"
@@ -35,6 +36,7 @@ type PortalTokenIssuer func(userID util.UUID, expiresAt time.Time) (accesstoken.
 type AbsoluteURL func(r *http.Request, path string) string
 
 type Config struct {
+	Updates                *updates.Service
 	Lifecycle              *workqueue.Lifecycle
 	SettingsCheck          *preflight.Service
 	Notifications          notifications.Store
@@ -69,6 +71,7 @@ type Config struct {
 }
 
 type App struct {
+	updates                *updates.Service
 	installAdmissions      installationAdmissions
 	lifecycle              *workqueue.Lifecycle
 	settingsCheck          *preflight.Service
@@ -107,6 +110,7 @@ type App struct {
 
 func New(config Config) *App {
 	app := &App{
+		updates:                config.Updates,
 		lifecycle:              config.Lifecycle,
 		settingsCheck:          config.SettingsCheck,
 		ddns:                   ddns.New(config.Store),

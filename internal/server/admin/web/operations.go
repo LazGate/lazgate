@@ -102,6 +102,35 @@ func (a *App) reserveInstall(w http.ResponseWriter, r *http.Request, op workqueu
 }
 
 func (a *App) scheduleSettings(w http.ResponseWriter, r *http.Request, node model.Node, payload workqueue.SettingsUpdate) {
+	if target := r.URL.Query().Get("continuation"); target != "" {
+		id, ok := httpx.ParseUUID(w, target)
+		if !ok {
+			return
+		}
+		attempt, ok := httpx.ParseUUID(w, r.URL.Query().Get("attempt_id"))
+		if !ok {
+			return
+		}
+		control, ok := a.operations.(interface {
+			EditSettingsInput(context.Context, util.UUID, util.UUID, workqueue.SettingsUpdate) error
+		})
+		if !ok {
+			httpx.Error(w, 503, "Settings input unavailable")
+			return
+		}
+		payload.NodeID = node.ID
+		if r.Method == http.MethodPost {
+			httpx.JSON(w, 200, map[string]any{"ok": true, "checks": []any{}})
+			return
+		}
+		if err := control.EditSettingsInput(r.Context(), id, attempt, payload); err != nil {
+			httpx.Error(w, 409, err.Error())
+			return
+		}
+		a.recordAudit(r, auditsvc.Event{Action: "nodes.operation.settings", EntityType: "node_operation", EntityID: id})
+		httpx.JSON(w, 200, map[string]any{"operation_id": id})
+		return
+	}
 	preview := r.Method == http.MethodPost && payload.AddressChange == nil
 	if !preview {
 		a.nodeOperationMu.Lock()
@@ -244,7 +273,11 @@ func (a *App) allowNodeChange(w http.ResponseWriter, r *http.Request, nodeID uti
 	if a.operations == nil {
 		return true
 	}
-	_, err = a.operations.ActiveOperation(r.Context(), nodeID)
+	active, activeErr := a.operations.ActiveOperation(r.Context(), nodeID)
+	err = activeErr
+	if err == nil && active.Kind == "release.vps" && active.State == "failed" && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/cleanup-vps") {
+		return true
+	}
 	if errors.Is(err, storageerrors.ErrNotFound) {
 		return true
 	}
@@ -291,7 +324,7 @@ func (a *App) getNodeOperation(w http.ResponseWriter, r *http.Request) {
 		httpx.StoreError(w, err)
 		return
 	}
-	if op.Kind == "cascade.update" {
+	if op.Kind == "cascade.update" || op.Kind == "cascade.reinstall" {
 		if st, ok := a.store.(cascade.Store); ok {
 			state, e := st.CascadeState(r.Context())
 			if e != nil {
@@ -305,6 +338,19 @@ func (a *App) getNodeOperation(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+	}
+	if (op.Kind == "cascade.update" || op.Kind == "cascade.reinstall") && op.Continuation.Available {
+		op.InputSettingsURL = "/cascades/new?node_id=" + op.NodeID.String() + "&continuation=" + op.ID.String()
+		if !op.CascadeID.IsZero() {
+			op.InputSettingsURL = "/cascades/" + op.CascadeID.String() + "/edit?continuation=" + op.ID.String()
+		}
+	}
+	if (strings.HasSuffix(op.Kind, ".install") || strings.HasSuffix(op.Kind, ".reinstall") && op.Kind != "cascade.reinstall") && op.Continuation.Available {
+		protocol := map[string]string{"hysteria2.install": "hysteria", "amneziawg.install": "amnezia", "masque.install": "masque"}[strings.Replace(op.Kind, ".reinstall", ".install", 1)]
+		if protocol != "" {
+			op.InputSettingsURL = "/nodes/install/" + protocol + "?installation=" + op.ID.String()
+		}
+
 	}
 	httpx.JSON(w, http.StatusOK, op)
 }

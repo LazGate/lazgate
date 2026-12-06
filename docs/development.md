@@ -153,9 +153,17 @@ tunnel traffic again. Use dedicated VPS instances, public staging ACME,
 test DNS accounts and real devices to validate those integrations.
 
 ```bash
+MASQUE_INSTALL_UFW=1 bash deploy/dev/dev.sh test-masque
 LAZ_TEST_AWG_STAGES=1 go test ./internal/server/agent/amnezia/native -run '^TestStagedAWGPackageLifecycle$' -count=1
 go test -race ./internal/server/common/ddns
 ```
+
+For `TestUFWListenerLifecycleDocker` in
+`./internal/server/agent/provisioning/uninstall`, set
+`LAZGATE_UFW_SYSTEMD_TEST_IMAGE` to a disposable Ubuntu systemd image.
+`LAZGATE_UFW_REBOOT_TEST=1` adds a container restart. Check IPv4 and IPv6,
+existing SSH access, rollback after partial changes and preservation of
+unrelated rules and shared resources during removal.
 
 Record the revision, local changes, OS, architecture, commands, results and
 limitations. Keep credentials, private diagnostics and incident notes outside
@@ -189,8 +197,37 @@ and release workflow. Check generated launchers with `make installer-check`.
 Do not restore a free-form version selector.
 
 Update pinned actions/images/tools in a dedicated change, test the result and
-review license notices. Rebuild and scan final artifacts. Signatures and verified
-binary upgrades remain roadmap items, not capabilities of a source rebuild.
+review license notices. Rebuild and scan final artifacts.
+
+### Managed updates and migrations
+
+The [release workflow](../.github/workflows/release.yml) runs
+`deploy/build-update-release.py` against built artifacts. It generates release
+metadata, checksums, accumulated migrations and removal procedures. Managed
+updates pin a concrete release and check hashes, architecture, versions and the
+target inventory before stopping services. Independent publisher signatures
+remain on the roadmap.
+
+For installed-state changes, create an idempotent migration for each affected
+component. Use `pre` before replacement and `post` after replacement. Add
+dependencies with `# requires: component/label.sh` and keep published migrations
+unchanged. Select supported source versions and execution order in
+[`deploy/update-policy.json`](../deploy/update-policy.json). Test direct
+upgrades from supported releases, including a retry after partial execution.
+Use the existing SQL migration mechanism for database changes.
+
+```bash
+python3 deploy/migration_tool.py --new hysteria-agent --phase pre --action migrate-example
+python3 deploy/migration_tool.py --check-history
+make updates-check
+```
+
+Fresh installs record a migration baseline after verifying the installed version.
+For older installs derive the baseline from the trusted source release and
+inventory. Never treat missing markers as proof that the target migrations ran.
+Publish a success marker only after verification. Validate saved-plan
+continuation and reject incompatible components. See
+[managed updates](administration.md#managed-updates) for the operator workflow.
 
 Historical benchmark reports are available in Git. Current measurements should
 include revision, dirty-tree state, workload, runtime versions and machine limits.

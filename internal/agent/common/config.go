@@ -134,17 +134,7 @@ func newGRPCClientConfig(identity Identity, cfg Config, agentVersion, protocolVe
 	}
 }
 
-func GRPCTargetFromURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return raw
-	}
-	host := u.Host
-	if !strings.Contains(host, ":") {
-		host += ":9443"
-	}
-	return host
-}
+func GRPCTargetFromURL(raw string) string { return agentlayout.GRPCTargetFromURL(raw) }
 
 func MTLSConfig(cfg MTLS) (*tls.Config, error) {
 	if cfg.CAFile == "" {

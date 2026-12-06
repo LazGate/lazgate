@@ -38,6 +38,32 @@ func NewSettingsUpdateHandler(adapters ...SettingsProtocol) SettingsUpdateHandle
 			}
 			return "В операции отсутствуют настройки VPN", nil
 		},
+		VPNRecovery: func(ctx context.Context, p SettingsUpdate, action string) (string, error) {
+			for _, a := range adapters {
+				if a.Matches(p) {
+					if host, ok := a.(interface {
+						SettingsRecovery(context.Context, SettingsUpdate, string) (string, error)
+					}); ok {
+						return host.SettingsRecovery(ctx, p, action)
+					}
+					break
+				}
+			}
+			return "absent", nil
+		},
+		Finish: func(ctx context.Context, p SettingsUpdate, rollback bool) error {
+			for _, a := range adapters {
+				if a.Matches(p) {
+					if finisher, ok := a.(interface {
+						FinishSettings(context.Context, SettingsUpdate, bool) error
+					}); ok {
+						return finisher.FinishSettings(ctx, p, rollback)
+					}
+					break
+				}
+			}
+			return nil
+		},
 		Publish: func(p SettingsUpdate) (string, error) {
 			for _, a := range adapters {
 				if a.Matches(p) {

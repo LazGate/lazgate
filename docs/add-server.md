@@ -98,7 +98,22 @@ A healthy agent alone is not an end-to-end client connectivity test.
 
 ![Server state and traffic](images/en/server.png)
 
+### UFW and shared hosts
+
+When UFW is active, LazGate applies managed rules to the live firewall and saves
+them for reboot. When UFW is installed but disabled, LazGate prepares persistent
+rules without enabling it. Check reported conflicts and outbound restrictions
+before retrying preflight. The wizard does not migrate firewall rules or startup
+hooks from earlier installations. Provider firewalls must be configured separately.
+Inspect reported Caddy and listener conflicts before sharing web ports with
+another service on the same host.
+
 ## Later Changes
+
+For a stopped installation or reinstallation, open the operation log and use the
+available action to edit the inputs, continue or clean up the VPS. Completed
+steps are retained when continuation is available. See
+[operation recovery and cleanup](administration.md#operation-recovery-and-cleanup).
 
 ### Recover After an IP Block or Address Replacement
 

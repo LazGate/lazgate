@@ -103,3 +103,7 @@ func ResolveDDNSInventory(in *ddns.Installation, raw []byte) error {
 	in.IPv4, in.IPv6 = v4, v6
 	return nil
 }
+
+func NeedsDDNSResolution(in *ddns.Installation) bool {
+	return in != nil && (in.IPv4 == "auto" || in.IPv6 == "auto")
+}

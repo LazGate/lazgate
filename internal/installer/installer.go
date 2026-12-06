@@ -38,7 +38,7 @@ const (
 var Ports = []int{18089, 18090, 18091, 18092, 18093}
 
 //go:generate go run ../../tools/uninstall-gen -out .
-//go:embed web/* native.sh runner.py reserve.py defaults.json caddy-uninstall.sh host-lock.sh
+//go:embed web/* native.sh runner.py reserve.py defaults.json caddy-uninstall.sh host-lock.sh update-service.sh migration-baseline.py
 var assets embed.FS
 
 // Release is stamped by the installer entrypoint; development builds cannot install latest implicitly.
@@ -235,7 +235,7 @@ func load(dir string) (*Engine, error) {
 			_ = os.RemoveAll(runtimeDir)
 		}
 	}()
-	for _, name := range []string{"runner.py", "reserve.py", "native.sh", "defaults.json", "caddy-uninstall.sh", "host-lock.sh"} {
+	for _, name := range []string{"runner.py", "reserve.py", "native.sh", "defaults.json", "caddy-uninstall.sh", "host-lock.sh", "update-service.sh", "migration-baseline.py"} {
 		b, err := assets.ReadFile(name)
 		if err != nil {
 			return nil, err

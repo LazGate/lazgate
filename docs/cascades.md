@@ -45,6 +45,17 @@ An administrator can place a temporarily unavailable server in maintenance.
 Its settings changes are saved and applied when it returns to service.
 A new outgoing tunnel cannot be created without access to the required servers.
 
+If UFW restricts outbound traffic, the participating hosts must be able to
+reach the control plane, DNS resolvers and the cascade exit. Installation or
+renewal may also need access to the artifact source and ACME service. Use
+preflight diagnostics to identify the blocked flow. LazGate does not open
+unrelated outbound traffic for proxied destinations.
+
+For a stopped cascade operation, use the actions in the operation log.
+Shared outgoing tunnels stay in place while another participant still uses them.
+See [operation recovery and cleanup](administration.md#operation-recovery-and-cleanup)
+before replacing a failed operation or cleaning up a participating server.
+
 ## Host Implementation
 
 `lazgate-cascade-utils` is a separate executable, not a permanently running agent.

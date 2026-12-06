@@ -2,9 +2,15 @@ import { message } from '@shared/uiText';
 import { uiText, serverMessage } from '@shared/uiText';
 import { serviceName } from '@shared/serviceName';
 
-export interface OperationStep { type: string; state: string; reason?: string; completed_at_ms: number }
-export interface OperationAction { kind?: string; http_status?: number; host?: string; command?: string; output?: string; truncated?: boolean; name?: string; id: string; step: string; executor: string; state: string; started_at_ms: number; finished_at_ms?: number; exit_code?: number }
+export interface OperationStep { attempt_id?: string | null; type: string; state: string; reason?: string; completed_at_ms: number }
+export interface OperationAction { attempt_id?: string | null; full_output?: boolean; kind?: string; http_status?: number; host?: string; command?: string; output?: string; truncated?: boolean; name?: string; id: string; step: string; executor: string; state: string; started_at_ms: number; finished_at_ms?: number; exit_code?: number }
 export interface Operation {
+ input_settings_url?: string;
+ reinstallation?: {available: boolean; reason?: string};
+ continuation?: {available: boolean; reason?: string};
+ attempt_id?: string | null;
+ attempts?: {id: string; number: number; started_at_ms: number; step: string}[];
+
  wait_reason?: string; retry_at_ms?: number;
  cleanup_operation_id?: string | null;
  cancel_requested?: boolean;
@@ -16,7 +22,9 @@ export interface Operation {
 }
 export const inProgress = (state: string) => ['running', 'waiting', 'restoring'].includes(state);
 export const operationState = (state: string) => uiText(({ cancelled: "Cancelled", running: "In progress", waiting: "Awaiting server confirmation", done: message("Completed", "operation"), applied: "Done", failed: "Error", expired: "Timed out", restoring: "Restoring", restored: "Previous settings restored", restore_failed: "Restore failed" }[state] || state));
-export const operationKind = (kind: string) => uiText(({
+export const operationKind = (kind: string) => kind.endsWith('.reinstall') ? (kind === 'cascade.reinstall' ? 'Очистка и переустановка каскада' : 'Очистка и переустановка VPN') : uiText(({
+  'firewall.transit.reconcile': 'Актуализация маршрутов UFW',
+  'release.vps': 'VPS component update', 'release.lazgate': 'LazGate update',
   'node.resume': message("Returning to service", "operation"),
 	'cascade.update':"Cascade routing",
   'agent.settings': "VPN statistics and health check settings",
@@ -43,6 +51,7 @@ const plans: Record<string, string[]> = {
   'masque.update': ['settings.check','settings.network','settings.dns','settings.dns_wait','settings.apply','settings.cleanup_dns','settings.publish'],
   'amneziawg.update': ['settings.check','settings.network','settings.dns','settings.dns_wait','settings.apply','settings.cleanup_dns','settings.publish'],
   'hysteria2.restart': ['node.restart'], 'amneziawg.restart': ['node.restart'],
+  'firewall.transit.reconcile': ['firewall.transit.reconcile'],
   'agent.settings': ['agent.settings.apply'],
 };
 const labels: Record<string, string> = {
@@ -65,9 +74,10 @@ plans['hysteria2.addresses.update']=plans['hysteria2.update']!.filter(step=>step
 plans['amneziawg.addresses.update']=plans['amneziawg.update']!.filter(step=>step!=='settings.check');
 const cascadeLabels:Record<string,string>={prepare:"Preparing cascade",credentials:"Creating credentials",wait_credentials:"Waiting for the exit server to confirm credentials",tunnel:"Updating the outgoing tunnel",tunnel_verify:"Checking the outgoing tunnel",routing_verify:"Checking routing",apply:"Applying routes",verify:"Checking cascade connectivity",publish:"Saving cascade",cleanup:"Finalizing the cascade update",rollback:"Restoring cascade"};
 const stageLabels: Record<string,string> = {system:'System upgrade',dependencies:'VPN packages and dependencies',prepare:'Preparing VPN sources',build:'Building VPN',install:'Installing VPN'};
-export const stepName = (type: string) => uiText(type === 'hysteria.uninstall.cleanup' ? "VPN cleanup" : type === 'vpn.cleanup.adopt' ? "Prepare legacy cleanup" : type.startsWith('provision.') ? stageLabels[type.slice(10)] || type : type.startsWith('cascade.') ? cascadeLabels[type.split('.').at(-1)!]||type : type === 'agent.settings.apply'
+const releaseLabels: Record<string,string> = {'firewall.transit.reconcile':'Актуализация маршрутов UFW','cascade.reinstall.prepare':'Подготовка переустановки каскада','cascade.reinstall.cleanup_routing':'Очистка маршрутов каскада','cascade.reinstall.cleanup_tunnel':'Очистка туннеля каскада','reinstall.cascade_prepare':'Подготовка восстановления каскадов','reinstall.cascade_apply':'Восстановление каскадных связей','reinstall.access':'Сохранение управляющего доступа','reinstall.cleanup':'Очистка для переустановки','reinstall.verify_access':'Проверка нового SSH-соединения','operation.marker.finish':'Завершение маркера операции на VPS','release.not_started':'Исполнитель не запущен — можно продолжить подготовку','release.launch':'Preparing artifacts and launching executor','release.observe':'Executing and verifying components','release.confirm':'Confirming update result','release.ack':'Completing update'};
+export const stepName = (type: string): string => type.startsWith('reinstall.run.') ? `Установка · ${stepName(type.slice(14))}` : uiText(releaseLabels[type] || (type === 'hysteria.uninstall.cleanup' ? "VPN cleanup" : type === 'vpn.cleanup.adopt' ? "Prepare legacy cleanup" : type.startsWith('provision.') ? stageLabels[type.slice(10)] || type : type.startsWith('cascade.') ? cascadeLabels[type.split('.').at(-1)!]||type : type === 'agent.settings.apply'
   ? "Applying VPN statistics and health check settings"
-  : labels[type.split('.').at(-1) || ''] || type);
+  : labels[type.split('.').at(-1) || ''] || type));
 export function stepDescription(type: string): string {
   const suffix = type.split('.').at(-1);
   if (suffix === 'agent' || suffix === 'install_agent') return uiText("Configuring the management service and connection to {service}.", { service: serviceName.value });

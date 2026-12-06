@@ -27,11 +27,13 @@ type InstallStore interface {
 	CreateHysteria2NodeConfig(model.Hysteria2NodeConfig) (model.Hysteria2NodeConfig, error)
 	GetNodeRuntime(agentInstallationID util.UUID) (model.NodeRuntime, error)
 	GetHysteria2NodeConfig(util.UUID) (model.Hysteria2NodeConfig, error)
+	SetHysteria2ConfigResult(util.UUID, int64, util.UUID) error
 }
 
 type Installer struct {
-	store              InstallStore
-	agentServerCertPEM string
+	store                InstallStore
+	agentServerCertPEM   string
+	ConfirmConfiguration func(context.Context, model.Hysteria2NodeConfig) error
 }
 
 func NewInstaller(st InstallStore) *Installer {
@@ -130,7 +132,7 @@ func (i *Installer) bootstrapHysteriaState(ctx context.Context, command Hysteria
 	if err := i.withBootstrap(ctx, bootstrap, func(conn *ssh.Client) error {
 		r.ok(StepTypeConnect, "SSH-подключение установлено.")
 		run := func(ctx context.Context, script string) (string, error) {
-			return agentprovisioning.RunSSH(ctx, conn, script)
+			return agentprovisioning.RunPrivilegedSSH(ctx, conn, script)
 		}
 		r.start(StepTypeCheckSystem)
 		if err := agentprovisioning.PrepareBootstrapAccess(ctx, run); err != nil {
@@ -316,11 +318,9 @@ func stepDisplayName(stepType string) string {
 func (r *runner) waitAgent(ctx context.Context, installationID util.UUID, nodeID util.UUID) error {
 	r.start(StepTypeWaitAgent)
 	deadline := time.Now().Add(90 * time.Second)
-	connected := false
 	for time.Now().Before(deadline) {
 		runtime, err := r.installer.store.GetNodeRuntime(installationID)
 		if err == nil && runtime.AgentStatus == "online" && !runtime.LastHeartbeatAt.IsZero() {
-			connected = true
 			config, e := r.installer.store.GetHysteria2NodeConfig(nodeID)
 			if e != nil {
 				return e
@@ -329,12 +329,15 @@ func (r *runner) waitAgent(ctx context.Context, installationID util.UUID, nodeID
 				return fmt.Errorf("Hysteria configuration apply failed: %s", config.ConfigErrorID)
 			}
 			if config.SettingsJSON != "" && config.AppliedConfigVersionMS < config.ConfigVersionMS {
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-time.After(time.Second):
+				if r.installer.ConfirmConfiguration == nil {
+					return errors.New("Hysteria agent connected but configuration confirmation is unavailable")
 				}
-				continue
+				if err := r.installer.ConfirmConfiguration(ctx, config); err != nil {
+					return fmt.Errorf("Hysteria agent connected but configuration was not confirmed: %w", err)
+				}
+				if err := r.installer.store.SetHysteria2ConfigResult(nodeID, config.ConfigVersionMS, util.UUID{}); err != nil {
+					return err
+				}
 			}
 			r.ok(StepTypeWaitAgent, "Agent подключился, heartbeat получен.")
 			return nil
@@ -347,9 +350,6 @@ func (r *runner) waitAgent(ctx context.Context, installationID util.UUID, nodeID
 		}
 	}
 	err := errors.New("агент не подключился обратно к LazGate вовремя")
-	if connected {
-		err = errors.New("Agent connected but did not confirm the requested configuration version in time")
-	}
 	r.fail(StepTypeWaitAgent, err)
 	return r.SafeError(err)
 }
@@ -521,9 +521,9 @@ func (r *runner) installHysteria(ctx context.Context, conn *ssh.Client) error {
 	r.ok(StepTypeInstallDetect, "Проверенный бинарник Hysteria2 установлен.")
 	return nil
 }
-func (r *runner) writeConfig(ctx context.Context, conn *ssh.Client, obfsPassword string, statsSecret string) (string, error) {
+func (r *runner) writeConfig(ctx context.Context, conn *ssh.Client, obfsPassword, statsSecret string, prepareSharedHTTPS func() error) (string, error) {
 	r.start(StepTypeWriteConfig)
-	value, err := r.writeConfiguration(ctx, conn, obfsPassword, statsSecret)
+	value, err := r.writeConfiguration(ctx, conn, obfsPassword, statsSecret, prepareSharedHTTPS)
 	if err != nil {
 		r.fail(StepTypeWriteConfig, err)
 		return "", r.SafeError(err)

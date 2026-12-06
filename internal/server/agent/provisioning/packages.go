@@ -24,6 +24,9 @@ command -v dpkg-query >/dev/null
 case "$ID" in debian|ubuntu) ;; *) echo 'Unsupported package platform' >&2; exit 1;; esac
 `
 
+// The host update journal uses sqlite3 and shlex.join (Python 3.8+).
+const VerifyPythonRuntime = `python3 -c 'import sys,sqlite3; sys.exit(0 if sys.version_info >= (3,8) else "Python 3.8 or newer is required")'`
+
 type Platform struct {
 	OS           string    `json:"os"`
 	Release      string    `json:"release"`
@@ -120,6 +123,11 @@ func PreparePackages(ctx context.Context, run RunCommand, dependencies []Depende
 	}
 	for _, dep := range dependencies {
 		for _, cmd := range dep.Commands {
+			if cmd == "python3" {
+				if out, err := run(withActionName(ctx, "Verify Python runtime"), VerifyPythonRuntime); err != nil {
+					return fmt.Errorf("verify Python runtime: %s: %w", out, err)
+				}
+			}
 			if out, err := run(withActionName(ctx, "Verify dependency"), "command -v "+ShellQuote(cmd)); err != nil {
 				return fmt.Errorf("verify %s: %s: %w", cmd, out, err)
 			}
@@ -139,6 +147,9 @@ func WithAcceptedPackagePlan(ctx context.Context, plan PackagePlan) context.Cont
 // Bootstrap installs only the tools needed to establish persistent management
 // access and durable provenance. The full protocol dependencies are installed after the upgrade phase.
 func PrepareBootstrapAccess(ctx context.Context, run RunCommand) error {
+	if err := recheckUFWPolicy(ctx, run); err != nil {
+		return err
+	}
 	dependencies := []Dependency{{"sudo", []string{"sudo", "visudo"}}, {"passwd", []string{"useradd"}}, {"coreutils", []string{"install", "base64"}}, {"util-linux", []string{"flock"}}, {"python3", []string{"python3"}}}
 	// The bootstrap boundary precedes persistent SSH access and may lack flock.
 	// It remains synchronous, journalled and restricted to access prerequisites.

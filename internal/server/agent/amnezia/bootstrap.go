@@ -13,7 +13,7 @@ import (
 )
 
 func (i *Installer) StartInstall(ctx context.Context, journal operations.OperationJournal, op operations.Operation, input AWGRequest, serverURL, target, downloads string, publish func(context.Context, model.Event) model.Event) {
-	state, err := i.initialAWGState(input, serverURL, target, downloads)
+	state, err := i.initialAWGState(ctx, input, serverURL, target, downloads)
 	state.EventPrincipal = op.Initiator
 	if err == nil {
 		user := input.BootstrapUser

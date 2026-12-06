@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"laz/internal/common/util"
 )
 
 type FactStatus string
@@ -27,6 +29,7 @@ type ServerSnapshot struct {
 	Host       string       `json:"host"`
 	Port       int          `json:"port"`
 	User       string       `json:"user"`
+	NodeID     util.UUID    `json:"node_id,omitzero"`
 	ObservedAt time.Time    `json:"observed_at"`
 	Facts      []ServerFact `json:"facts"`
 }

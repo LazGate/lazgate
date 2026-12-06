@@ -157,3 +157,38 @@ func TestStaticDomainCheckedBeforeRemoteWork(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallationReportsUFWWithoutClaimingConnectivity(t *testing.T) {
+	for _, tt := range []struct {
+		name, output, detail string
+		wantError            bool
+	}{
+		{name: "absent", output: "UFW: absent\n", detail: "UFW отсутствует"},
+		{name: "inactive", output: "UFW: inactive\n", detail: "UFW выключен"},
+		{name: "active", output: "UFW: active\n", detail: "UFW активен. Доступность VPN через firewall не проверялась."},
+		{name: "unknown", output: "UFW: unknown\n", detail: "Не удалось определить состояние UFW", wantError: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := Installation{IPv6: provisioning.IPv6Off, Commands: []Command{{ID: "ufw", Script: "ufw-test"}}}
+			report := CheckInstallation(context.Background(), p, func(_ context.Context, script string) (string, error) {
+				switch script {
+				case provisioning.InspectPlatform:
+					return "ubuntu\n24.04\nx86_64\n6.8.0", nil
+				case "ufw-test":
+					return tt.output, nil
+				default:
+					return "", nil
+				}
+			})
+			for _, check := range report.Checks {
+				if check.ID == "ufw" {
+					if check.Detail != tt.detail || (check.Status == "error") != tt.wantError {
+						t.Fatalf("unexpected UFW check %+v", check)
+					}
+					return
+				}
+			}
+			t.Fatalf("UFW check did not run: %+v", report.Checks)
+		})
+	}
+}

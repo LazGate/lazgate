@@ -21,6 +21,8 @@ import (
 
 const maxStatsBytes = 32 << 20
 
+var errAccountingUnavailable = errors.New("MASQUE accounting API unavailable")
+
 type Options struct {
 	StatsURL    string
 	ServiceName string
@@ -105,6 +107,30 @@ func (c *Client) Kick(ctx context.Context, id util.UUID) error {
 	return nil
 }
 
+// CollectStats waits for MASQUE readiness within the telemetry collection deadline.
+func (c *Client) CollectStats(ctx context.Context) (Snapshot, error) {
+	retry := time.NewTicker(250 * time.Millisecond)
+	defer retry.Stop()
+	for ctx.Err() == nil {
+		ready, err := c.probeReadiness(ctx, readinessPath)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		if ready {
+			snapshot, err := c.Stats(ctx)
+			if !errors.Is(err, errAccountingUnavailable) {
+				return snapshot, err
+			}
+			// The separate accounting listener can still be coming up.
+		}
+		select {
+		case <-ctx.Done():
+		case <-retry.C:
+		}
+	}
+	return Snapshot{}, fmt.Errorf("waiting for MASQUE accounting readiness: %w", ctx.Err())
+}
+
 // Stats reads one complete bounded snapshot. Never use clear/reset endpoints.
 func (c *Client) Stats(ctx context.Context) (Snapshot, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.options.StatsURL, "/")+"/stats", nil)
@@ -113,7 +139,7 @@ func (c *Client) Stats(ctx context.Context) (Snapshot, error) {
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return Snapshot{}, errors.New("MASQUE accounting API unavailable")
+		return Snapshot{}, errAccountingUnavailable
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {

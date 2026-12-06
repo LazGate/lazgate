@@ -149,7 +149,26 @@ echo RUNNING
 // A cancellation waits for the single active ACME request; it never kills the
 // client in the middle of a CA transaction or releases ownership prematurely.
 func AwaitCertificateCancellation(ctx context.Context, run RunCommand, id util.UUID) error {
-	out, err := run(CancellationContext(ctx), "set -eu\nfor unit in /etc/systemd/system/lazgate-certificate-"+id.String()+"-*.service; do\n test -f \"$unit\" || continue\n name=${unit##*/}\n if systemctl is-active --quiet \"$name\" || test \"$(systemctl show -p ActiveState --value \"$name\")\" = activating; then echo RUNNING; exit 0; fi\n systemctl disable \"$name\" >/dev/null\ndone\necho STOPPED")
+	out, err := run(DetachedControlContext(CancellationContext(ctx)), `set -eu
+for unit in /etc/systemd/system/lazgate-certificate-`+id.String()+`-*.service; do
+ test -f "$unit" || continue
+ name=${unit##*/}
+ code=0
+ status=$(systemctl show -p LoadState -p ActiveState -p Job "$name") || code=$?
+ load=$(printf '%s\n' "$status" | sed -n 's/^LoadState=//p')
+ active=$(printf '%s\n' "$status" | sed -n 's/^ActiveState=//p')
+ job=$(printf '%s\n' "$status" | sed -n 's/^Job=//p')
+ if test "$load" = not-found; then continue; fi
+ test "$code" = 0 && test -n "$job" || { echo 'Cannot confirm certificate executor stopped' >&2; exit 1; }
+ case "$active" in
+ inactive|failed) case "$job" in 0|0\ *) ;; *) echo RUNNING; exit 0;; esac;;
+ active|activating|deactivating|reloading) echo RUNNING; exit 0;;
+ *) echo 'Unknown certificate executor state' >&2; exit 1;;
+ esac
+ systemctl disable "$name" >/dev/null
+done
+echo STOPPED`)
+
 	if err != nil {
 		return err
 	}

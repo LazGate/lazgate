@@ -28,8 +28,11 @@ func ReadNodes(ctx context.Context, st NodeStore, journal operations.OperationJo
 			return nil, err
 		}
 		for _, op := range ops {
-			if op.FinishedAtMS == 0 {
+			if op.FinishedAtMS == 0 || op.Kind == "release.vps" || op.Kind == "release.lazgate" {
 				active[op.NodeID] = op
+				for _, id := range op.RelatedNodeIDs {
+					active[id] = op
+				}
 			}
 		}
 	}

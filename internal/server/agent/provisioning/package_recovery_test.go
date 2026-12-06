@@ -9,7 +9,7 @@ import (
 )
 
 func TestInterruptedPackagesRecovery(t *testing.T) {
-	for _, scenario := range []string{"healthy", "configure", "dependencies", "removal", "unknown-dkms", "corrupt", "busy"} {
+	for _, scenario := range []string{"healthy", "configure", "dependencies", "removal", "unknown-dkms", "corrupt", "busy", "upgrade-worker", "shutdown-waiter"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := t.TempDir()
 			bin := filepath.Join(dir, "bin")
@@ -29,6 +29,14 @@ func TestInterruptedPackagesRecovery(t *testing.T) {
 			write("proc/123/comm", "idle\n")
 			if scenario == "busy" {
 				write("proc/123/comm", "apt\n")
+			}
+			if scenario == "upgrade-worker" || scenario == "shutdown-waiter" {
+				write("proc/123/comm", "unattended-upgr\n")
+				cmdline := "/usr/bin/python3\x00/usr/bin/unattended-upgrade\x00"
+				if scenario == "shutdown-waiter" {
+					cmdline = "/usr/bin/python3\x00/usr/share/unattended-upgrades/unattended-upgrade-shutdown\x00--wait-for-signal\x00"
+				}
+				write("proc/123/cmdline", cmdline)
 			}
 			write("bin/sleep", "#!/bin/sh\nexit 0\n")
 			write("bin/dpkg", `#!/bin/sh
@@ -55,7 +63,7 @@ else touch "$FIXTURE/repaired"; fi
 			c.Dir = dir
 			c.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin", "SCENARIO="+scenario, "FIXTURE="+dir)
 			out, err := c.CombinedOutput()
-			shouldFail := scenario == "removal" || scenario == "unknown-dkms" || scenario == "corrupt" || scenario == "busy"
+			shouldFail := scenario == "removal" || scenario == "unknown-dkms" || scenario == "corrupt" || scenario == "busy" || scenario == "upgrade-worker"
 			if (err != nil) != shouldFail {
 				t.Fatalf("err=%v output=%s", err, out)
 			}
@@ -64,7 +72,7 @@ else touch "$FIXTURE/repaired"; fi
 			if scenario == "healthy" && strings.Contains(string(dpkg), "--configure") {
 				t.Fatal("healthy database reconfigured")
 			}
-			if (scenario == "unknown-dkms" || scenario == "corrupt" || scenario == "busy") && strings.Contains(string(dpkg), "--configure") {
+			if (scenario == "unknown-dkms" || scenario == "corrupt" || scenario == "busy" || scenario == "upgrade-worker") && strings.Contains(string(dpkg), "--configure") {
 				t.Fatal("unsafe configure")
 			}
 			if scenario == "removal" && strings.Contains(string(apt), "--no-remove") {

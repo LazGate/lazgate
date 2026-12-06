@@ -34,6 +34,7 @@ func (i *Installer) HandleBootstrap(ctx context.Context, m queue.Message) (opera
 		return operations.Result{Status: queue.StatusFailed}, err
 	}
 	job.Access.Trust = i.store
+	ctx = provisioning.WithBootstrapAccess(ctx, job.Access)
 	state, err = i.bootstrapHysteriaState(ctx, Hysteria2Command{Request: Hysteria2Request{SSHHost: job.Access.Host, SSHPort: job.Access.Port, BootstrapUser: job.Access.User, BootstrapPassword: job.Access.Password}}, state)
 	if err != nil {
 		return operations.Result{Status: queue.StatusFailed, PublicReason: diagnostics.Text(err.Error(), job.Access.Password, state.PrivateKey)}, nil

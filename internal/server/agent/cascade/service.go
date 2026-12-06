@@ -51,6 +51,7 @@ func (s *Service) stateStore() (persistence, error) {
 	return v, nil
 }
 func (s *Service) run(ctx context.Context, id util.UUID, script string) (string, error) {
+	provisioning.SetStageTarget(ctx, id)
 	if s.Execute != nil {
 		return s.Execute(ctx, id, script)
 	}

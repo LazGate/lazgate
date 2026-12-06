@@ -3,6 +3,7 @@ package amnezia
 import (
 	"context"
 	"errors"
+	"fmt"
 	awgconfig "laz/internal/common/protocol/amnezia/config"
 	"net/netip"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"laz/internal/common/util"
 	amneziasettings "laz/internal/server/agent/amnezia/settings"
 	workqueue "laz/internal/server/agent/operations"
+	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/agent/provisioning/uninstall"
 )
 
 type SettingsStore interface {
@@ -51,13 +54,38 @@ func (s SettingsOperation) PrepareNetwork(p *workqueue.SettingsUpdate, enabled b
 	return "", nil
 }
 func (s SettingsOperation) Apply(ctx context.Context, requestID util.UUID, p workqueue.SettingsUpdate, rollback bool) (string, error) {
+	return provisioning.ApplyRecoverableVPNSettings(ctx, s.Store, uninstall.Amnezia, p.NodeID, p.RecoveryID(), rollback, p.DeferRecoveryCommit || len(p.Related) > 0, func(ctx context.Context) (string, error) {
+		return s.apply(ctx, requestID, p, rollback, false)
+	})
+}
+
+func (s SettingsOperation) SettingsRecovery(ctx context.Context, p workqueue.SettingsUpdate, action string) (string, error) {
+	return provisioning.RunVPNSettingsRecovery(ctx, s.Store, uninstall.Amnezia, p.NodeID, p.RecoveryID(), action)
+}
+
+// ConfirmInstalled requests a new correlated ACK from the current agent stream.
+func (s SettingsOperation) ConfirmInstalled(ctx context.Context, nodeID, operationID util.UUID) error {
+	c, err := s.Store.GetAmneziaWGNodeConfig(nodeID)
+	if err != nil {
+		return err
+	}
+	reason, err := s.apply(ctx, util.New(), workqueue.SettingsUpdate{NodeID: nodeID, OperationID: operationID, Amnezia: &c}, false, true)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		return fmt.Errorf("%s", reason)
+	}
+	return nil
+}
+
+func (s SettingsOperation) apply(ctx context.Context, requestID util.UUID, p workqueue.SettingsUpdate, rollback, confirm bool) (reason string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	var response *commonproto.AgentMessage
-	var err error
-	c := p.Amnezia
+	c, previous := p.Amnezia, p.PreviousAmnezia
 	if rollback {
-		c = p.PreviousAmnezia
+		c, previous = previous, c
 	}
 	command, e := amneziasettings.EditServerConfig(*c)
 	if e != nil {
@@ -77,12 +105,23 @@ func (s SettingsOperation) Apply(ctx context.Context, requestID util.UUID, p wor
 			command.ServerConfig.ReplacedIpv4Address = netip.PrefixFrom(address, network.Bits()).String()
 		}
 	}
+	if err := s.applyUFW(ctx, *c, previous, p.Network != nil); err != nil {
+		return "", err
+	}
 	response, err = s.Hub.Request(ctx, p.NodeID, requestID, &amneziaproto.ServerMessage{Type: "edit_server_config", RequestId: protocol.ToProtoUUID(requestID), EditServerConfig: command})
 
 	if err != nil {
 		return "", err
 	}
-	return workqueue.ValidateSettingsResponse(response, requestID, p)
+	reason, err = workqueue.ValidateSettingsResponse(response, requestID, p)
+	if err == nil && reason == "" && confirm {
+		result := response.GetServerConfigApplyResult()
+		expected := uint64(max(c.ConfigVersionMS, 1))
+		if result.GetDesiredRevision() != expected || result.GetAppliedRevision() != expected {
+			return "", errors.New("agent acknowledged a different configuration revision")
+		}
+	}
+	return reason, err
 }
 func (s SettingsOperation) Publish(p workqueue.SettingsUpdate) (string, error) {
 	current, err := s.Store.GetAmneziaWGNodeConfig(p.NodeID)

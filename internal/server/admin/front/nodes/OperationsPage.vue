@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AddressChangeDialog from './AddressChangeDialog.vue';
 import { uiText } from '@shared/uiText';
 import { formatDateTime } from '@shared/datetime';
 import { computed, inject, onUnmounted, ref, watch } from 'vue';
@@ -16,9 +17,21 @@ import PageHeader from '../PageHeader.vue';
 const session = inject(adminContext)!;
 const route = useRoute(), router = useRouter();
 const cleanupConfirmation = ref(false);
+const reinstallConfirmation = ref<{ id: string; kind: string }>();
 const { t, locale } = useI18n();
 const operation = ref<Operation>(), rows = ref<Operation[]>([]), error = ref(''), loaded = ref(false);
 const retrying = ref(false);
+const selectedAttempt = ref('');
+const visibleOperation = computed(() => {
+ const op = operation.value; if (!op) return undefined;
+ const attempt = selectedAttempt.value || op.attempt_id;
+ if (!attempt) return op;
+ const first = op.attempts?.[0]?.id === attempt;
+ const steps = op.steps?.filter(s => s.attempt_id === attempt || first && !s.attempt_id);
+ const historical = attempt !== op.attempt_id;
+ return {...op, actions: op.actions?.filter(a => a.attempt_id === attempt || first && !a.attempt_id), steps,
+   ...(historical ? {state: steps?.at(-1)?.state === 'applied' ? 'done' : 'failed', current_step: steps?.at(-1)?.type || op.attempts?.find(a => a.id === attempt)?.step || op.current_step} : {})};
+});
 const loading = ref(false);
 let request: AbortController | undefined;
 let reloadPending = false;
@@ -44,7 +57,7 @@ async function load() {
   finally { if (request === current) { request = undefined; loading.value = false; if (reloadPending) { reloadPending = false; void load() } } }
 }
 watch(() => route.fullPath, () => {
-  cleanupConfirmation.value = false; request?.abort(); request = undefined; loaded.value = false; operation.value = undefined; rows.value = []; error.value = ''; void load();
+  selectedAttempt.value = ''; cleanupConfirmation.value = false; reinstallConfirmation.value = undefined; request?.abort(); request = undefined; loaded.value = false; operation.value = undefined; rows.value = []; error.value = ''; void load();
 }, { immediate: true });
 watch(session.operationsRevision, load);
 async function retryRollback() {
@@ -56,11 +69,17 @@ async function retryRollback() {
   } catch (cause) { error.value = publicError(cause, t) }
   finally { retrying.value = false }
 }
-async function controlInstallation(action: 'retry-install' | 'cancel-install') {
+async function controlInstallation(action: 'continue' | 'cancel-install') {
  if (!operation.value || retrying.value) return;
  retrying.value=true;
- try { await session.json('/nodes/operations/'+encodeURIComponent(operation.value.id)+'/'+action,{method:'POST'}); await load() }
+ try { await session.json('/nodes/operations/'+encodeURIComponent(operation.value.id)+'/'+action,{method:'POST', body: action === 'continue' ? {attempt_id: operation.value.attempt_id || null} : undefined}); await load() }
  catch(cause){ error.value=publicError(cause,t) } finally { retrying.value=false }
+}
+async function reinstallOperation() {
+ const target = reinstallConfirmation.value;
+ if (!target || route.params.operationId !== target.id) return;
+ const result = await session.json<{operation_id: string}>('/nodes/operations/'+encodeURIComponent(target.id)+'/reinstall', {method:'POST'});
+ await router.push('/nodes/operations/'+encodeURIComponent(result.operation_id));
 }
 async function cleanupInstallation() {
  if (!operation.value) return;
@@ -68,6 +87,7 @@ async function cleanupInstallation() {
  await router.push('/nodes/operations/'+encodeURIComponent(result.operation_id));
 }
 onUnmounted(() => { reloadPending = false; const current = request; request = undefined; current?.abort() });
+const editingAddresses = ref(false);
 </script>
 
 <template>
@@ -75,17 +95,27 @@ onUnmounted(() => { reloadPending = false; const current = request; request = un
   <ElAlert v-if="error" :title="error" type="error" :closable="false" />
   <ElSkeleton v-else-if="!loaded" :rows="5" animated />
   <section v-else-if="operation">
-    <OperationProgress :operation="operation" />
+    <OperationProgress v-if="visibleOperation" :operation="visibleOperation" />
     <ElAlert v-if="operation.cleanup_operation_id" :closable="false" type="info" :title="uiText('Cleanup was requested. This installation cannot be resumed; start a new installation after cleanup.')" />
     <RouterLink v-if="operation.cleanup_operation_id" :to="`/nodes/operations/${encodeURIComponent(operation.cleanup_operation_id)}`"><ElButton>{{ uiText('View cleanup operation') }}</ElButton></RouterLink>
-    <template v-if="operation.kind.endsWith('.install') && session.can('nodes:write')">
-      <ElButton v-if="!operation.cleanup_operation_id && ['failed','expired','cancelled'].includes(operation.state)" :loading="retrying" @click="controlInstallation('retry-install')">{{ uiText('Retry installation step') }}</ElButton>
-      <ElButton v-if="['failed','expired','cancelled'].includes(operation.state)" :disabled="retrying" @click="cleanupConfirmation = true">{{ uiText('Clean VPS') }}</ElButton>
+    <template v-if="session.can('nodes:write') && (!operation.kind.startsWith('release.') || session.can('settings:write'))">
+      <ElButton v-if="operation.continuation?.available" :loading="retrying" @click="controlInstallation('continue')">Продолжить</ElButton>
+      <p v-if="operation.continuation?.available">Продолжение начнётся с остановившегося этапа. Изменения настроек завершённых этапов не применятся повторно.</p>
+      <ElAlert v-else-if="['failed','expired','cancelled'].includes(operation.state) && operation.continuation?.reason" :title="operation.continuation.reason" type="info" :closable="false" />
+    </template>
+    <ElButton v-if="operation.reinstallation?.available && session.can('nodes:write')" @click="reinstallConfirmation = { id: operation.id, kind: operation.kind }">Очистить и установить заново</ElButton>
+    <RouterLink v-if="operation.input_settings_url && session.can('nodes:write')" :to="operation.input_settings_url"><ElButton>Настройки операции</ElButton></RouterLink>
+    <ElButton v-if="operation.kind.includes('.addresses.') && ['settings.check','settings.network','settings.dns'].includes(operation.current_step) && operation.continuation?.available && session.can('nodes:write')" @click="editingAddresses=true">Настройки операции</ElButton>
+    <AddressChangeDialog v-if="editingAddresses" :node-id="operation.node_id" :continuation="operation.id" @close="editingAddresses=false"/>
+    <RouterLink v-if="!operation.kind.includes('.addresses.') && operation.current_step.startsWith('settings.') && operation.continuation?.available && session.can('nodes:write')" :to="{path: `/nodes/${encodeURIComponent(operation.node_id)}/settings`, query: {continuation: operation.id}}"><ElButton>Настройки операции</ElButton></RouterLink>
+    <details v-if="operation.attempts?.length"><summary>Попытки операции</summary><p v-for="attempt in operation.attempts" :key="attempt.id"><ElButton @click="selectedAttempt = attempt.id">{{ attempt.number }} · {{ date(attempt.started_at_ms) }} · {{ attempt.step }}</ElButton></p></details>
+    <template v-if="(operation.kind.endsWith('.install') || operation.kind.endsWith('.reinstall')) && session.can('nodes:write')">
+      <ElButton v-if="operation.kind !== 'cascade.reinstall' && !operation.cleanup_operation_id && ['failed','expired','cancelled'].includes(operation.state)" :disabled="retrying" @click="cleanupConfirmation = true">{{ uiText('Clean VPS') }}</ElButton>
       <ElButton v-if="['running','waiting'].includes(operation.state)" :disabled="operation.cancel_requested" :loading="retrying" @click="controlInstallation('cancel-install')">{{ uiText('Cancel installation') }}</ElButton>
       <ElAlert v-if="operation.cancel_requested && ['running','waiting'].includes(operation.state)" :closable="false" type="info" :title="uiText('Cancellation requested. Waiting for the current action to finish safely.')" />
     </template>
     <RouterLink v-if="operation.state === 'done' && operation.kind !== 'vpn.cleanup' && !/\.uninstall$/.test(operation.kind)" :to="operation.kind==='cascade.update' ? (operation.cascade_id?`/cascades/${operation.cascade_id}`:'/cascades') : `/nodes/${encodeURIComponent(operation.node_id)}`"><ElButton>{{ uiText(operation.kind==='cascade.update'?"Cascades":"Go to server") }}</ElButton></RouterLink>
-    <RouterLink v-if="(operation.state === 'restored' || ['failed', 'expired'].includes(operation.state) && ['settings.check','settings.cascade_prepare'].includes(operation.current_step) || ['failed','expired'].includes(operation.state) && (operation.kind.includes('.addresses.') || operation.kind==='cascade.update')) && session.can('nodes:write')" :to="operation.kind==='cascade.update' ? {path:operation.cascade_id?`/cascades/${operation.cascade_id}/edit`:'/cascades/new',query:{retry:operation.id,node_id:operation.node_id}} : operation.kind.includes('.addresses.') ? {path:`/nodes/${encodeURIComponent(operation.node_id)}`,query:{addresses:operation.id}} : { path: `/nodes/${encodeURIComponent(operation.node_id)}/settings`, query: { retry: operation.id } }"><ElButton type="primary">{{ uiText("Fix and retry") }}</ElButton></RouterLink>
+    <RouterLink v-if="(!operation.kind.includes('.addresses.') || !operation.continuation?.available) && (operation.state === 'restored' || ['failed', 'expired'].includes(operation.state) && ['settings.check','settings.cascade_prepare'].includes(operation.current_step) || ['failed','expired'].includes(operation.state) && (operation.kind.includes('.addresses.') || operation.kind==='cascade.update')) && session.can('nodes:write')" :to="operation.kind==='cascade.update' ? {path:operation.cascade_id?`/cascades/${operation.cascade_id}/edit`:'/cascades/new',query:{retry:operation.id,node_id:operation.node_id}} : operation.kind.includes('.addresses.') ? {path:`/nodes/${encodeURIComponent(operation.node_id)}`,query:{addresses:operation.id}} : { path: `/nodes/${encodeURIComponent(operation.node_id)}/settings`, query: { retry: operation.id } }"><ElButton type="primary">{{ uiText("Fix and retry") }}</ElButton></RouterLink>
     <ElButton v-if="operation.state === 'restore_failed' && session.can('nodes:write')" :loading="retrying" @click="retryRollback">{{ uiText(['cascade.cleanup','settings.cascade_cleanup'].includes(operation.current_step) ? "Retry finalization" : "Retry restore") }}</ElButton>
   </section>
   <AppTable v-else :data="rows" row-key="id" scrollbar-always-on>
@@ -94,5 +124,6 @@ onUnmounted(() => { reloadPending = false; const current = request; request = un
     <ElTableColumn :label="uiText('Status')" min-width="135"><template #default="{ row }">{{ state(row.state) }}</template></ElTableColumn>
     <ElTableColumn :label="uiText('Start time')" min-width="160"><template #default="{ row }">{{ date(row.started_at_ms) }}</template></ElTableColumn>
   </AppTable>
+  <ConfirmDialog v-if="reinstallConfirmation" title="Очистить и установить заново?" :message="reinstallConfirmation.kind.startsWith('cascade.') ? 'Каскад будет очищен и настроен заново с сохранением карточек и связей. Прежнюю операцию продолжить будет нельзя.' : 'Очистка сохранит управляющий SSH-доступ, карточку и связи. Затем установка начнётся сначала с новой идентичностью агента. Прежнюю операцию продолжить будет нельзя.'" confirm="Очистить и установить заново" :action="reinstallOperation" @close="reinstallConfirmation = undefined" />
   <ConfirmDialog v-if="cleanupConfirmation" :title="uiText('Clean VPN installation from VPS?')" :message="uiText('Remove resources left by this installation using its saved SSH access. The operation history and any node registration will be kept.')" :confirm="uiText('Clean VPS')" :action="cleanupInstallation" @close="cleanupConfirmation = false" />
 </template>

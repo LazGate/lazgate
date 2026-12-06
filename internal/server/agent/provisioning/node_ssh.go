@@ -2,9 +2,10 @@ package provisioning
 
 import (
 	"context"
-	"encoding/base64"
+	"golang.org/x/crypto/ssh"
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
+	"strings"
 )
 
 type NodeSSHStore interface {
@@ -23,5 +24,30 @@ func RunNodeScript(ctx context.Context, st NodeSSHStore, id util.UUID, script st
 		return "", err
 	}
 	defer c.Close()
-	return RunSSH(ctx, c, "printf '%s' '"+base64.StdEncoding.EncodeToString([]byte(script))+"' | base64 -d | sudo -n sh -s")
+	return RunPrivilegedSSH(ctx, c, script)
+}
+
+// RunSSH transports this wrapper on stdin. Its nested privileged shell must
+// also receive the payload on stdin, never through an exec argument.
+func nodeScriptInput(script string) string {
+	delimiter := "LAZGATE_NODE_SCRIPT"
+	for strings.Contains("\n"+script+"\n", "\n"+delimiter+"\n") {
+		delimiter += "_"
+	}
+	return "sudo -n sh -s <<'" + delimiter + "'\n" + script + "\n" + delimiter + "\n"
+}
+
+// RunPrivilegedSSH supports both initial root access and the retained management
+// account used by a reinstallation. The command still travels on stdin.
+func RunPrivilegedSSH(ctx context.Context, conn *ssh.Client, script string) (string, error) {
+	if script == ReadFirewallSSHConnection {
+		return RunSSH(ObservationContext(ctx), conn, script)
+	}
+	// Mutating RunSSH sessions already become root before acquiring FD 7.
+	// A second sudo would close that descriptor while its parent held the
+	// lock, causing versioned host procedures to wait on their own caller.
+	if conn.User() != "root" && (ctx.Value(observationOnlyKey{}) == true || ctx.Value(hostLockBypassKey{}) == true) {
+		script = nodeScriptInput(script)
+	}
+	return RunSSH(ctx, conn, script)
 }

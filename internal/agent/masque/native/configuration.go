@@ -19,6 +19,8 @@ import (
 	masqueconfig "laz/internal/common/protocol/masque/config"
 )
 
+const readinessPath = "/readyz"
+
 func (c *Client) run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	if name == "sudo" {
 		args = append([]string{"-n"}, args...)
@@ -120,20 +122,15 @@ func (c *Client) ApplyConfiguration(ctx context.Context, raw []byte, domain stri
 func (c *Client) healthy(ctx context.Context, requireIP bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	path := "/readyz"
+	path := readinessPath
 	if requireIP {
 		path = "/readyz/connect-ip"
 	}
 	stable := 0
 	for ctx.Err() == nil {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+c.options.Integration.HealthAddress+path, nil)
+		ready, err := c.probeReadiness(ctx, path)
 		if err != nil {
 			return err
-		}
-		response, err := c.http.Do(req)
-		ready := err == nil && response.StatusCode == http.StatusOK
-		if response != nil {
-			response.Body.Close()
 		}
 		if ready {
 			stable++
@@ -149,4 +146,17 @@ func (c *Client) healthy(ctx context.Context, requireIP bool) error {
 		}
 	}
 	return agentcommon.ConfigPhaseError(commonpb.ServerConfigFailure_VERIFY, fmt.Errorf("MASQUE readiness check failed: %w", ctx.Err()))
+}
+
+func (c *Client) probeReadiness(ctx context.Context, path string) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+c.options.Integration.HealthAddress+path, nil)
+	if err != nil {
+		return false, err
+	}
+	response, err := c.http.Do(req)
+	if err != nil {
+		return false, nil
+	}
+	defer response.Body.Close()
+	return response.StatusCode == http.StatusOK, nil
 }

@@ -127,3 +127,88 @@ func TestCascadeWaitAndFailedRollbackKeepRouteUnpublished(t *testing.T) {
 		t.Fatal("cleanup must retry, not restore a revoked credential", result, err)
 	}
 }
+
+type reinstallCascadeProbe struct {
+	cascadeRuntimeProbe
+	removeShared bool
+}
+
+func (r *reinstallCascadeProbe) PrepareReinstallation(ctx context.Context, p *CascadeUpdate) error {
+	p.RemoveLink = false
+	return r.Prepare(ctx, p)
+}
+func (r *reinstallCascadeProbe) ApplyTunnel(ctx context.Context, p CascadeUpdate) error {
+	if p.Detach {
+		r.removeShared = p.RemoveLink
+		return r.run(CascadeReinstallTunnel)
+	}
+	return r.cascadeRuntimeProbe.ApplyTunnel(ctx, p)
+}
+func (r *reinstallCascadeProbe) ApplyRouting(ctx context.Context, p CascadeUpdate) error {
+	if p.Detach {
+		return r.run(CascadeReinstallRouting)
+	}
+	return r.cascadeRuntimeProbe.ApplyRouting(ctx, p)
+}
+func TestCascadeReinstallationResumesCleanupWithoutRemovingSharedTunnel(t *testing.T) {
+	runtime := &reinstallCascadeProbe{}
+	runtime.fail = CascadeReinstallTunnel
+	h := CascadeReinstallationHandler{Runtime: runtime}
+	p := CascadeUpdate{OperationID: util.New(), NodeID: util.New(), DeadlineMS: time.Now().Add(time.Hour).UnixMilli()}
+	r, err := h.Handle(context.Background(), p.Message(CascadeReinstallPrepare))
+	if err != nil || len(r.Next) != 1 {
+		t.Fatal(r, err)
+	}
+	r, err = h.Handle(context.Background(), r.Next[0])
+	if err != nil || len(r.Next) != 1 {
+		t.Fatal(r, err)
+	}
+	cleanup := r.Next[0]
+	r, err = h.Handle(context.Background(), cleanup)
+	if err != nil || r.Status != queue.StatusFailed {
+		t.Fatal(r, err)
+	}
+	retry, err := PrepareContinuation("cascade.reinstall", cleanup, util.New(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.fail = ""
+	r, err = h.Handle(context.Background(), retry)
+	if err != nil || len(r.Next) != 1 || r.Next[0].Type != CascadeCredentials || runtime.removeShared {
+		t.Fatal(r, err)
+	}
+	want := []string{CascadePrepare, CascadeReinstallRouting, CascadeReinstallTunnel, CascadeReinstallTunnel}
+	if !reflect.DeepEqual(runtime.calls, want) {
+		t.Fatal(runtime.calls)
+	}
+}
+
+type cancellingCascade struct {
+	cascadeRuntimeProbe
+	running bool
+	err     error
+}
+
+func (r *cancellingCascade) CancelStages(context.Context, CascadeUpdate) (bool, error) {
+	return r.running, r.err
+}
+func TestCascadeCancellationRetainsReservationUntilRemoteStop(t *testing.T) {
+	p := CascadeUpdate{OperationID: util.New(), NodeID: util.New(), DeadlineMS: time.Now().Add(time.Hour).UnixMilli()}
+	runtime := &cancellingCascade{running: true}
+	h := CascadeHandler{Runtime: runtime}
+	result, err := h.HandleCancellation(context.Background(), p.Message(CascadeTunnel))
+	if err != nil || result.OperationState == "cancelled" || result.RetryAt.IsZero() || !result.KeepOperationLock {
+		t.Fatal(result, err)
+	}
+	runtime.running = false
+	runtime.err = errors.New("SSH lost")
+	result, err = h.HandleCancellation(context.Background(), p.Message(CascadeTunnel))
+	if err == nil || result.OperationState == "cancelled" || !result.KeepOperationLock {
+		t.Fatal(result, err)
+	}
+	runtime.err = nil
+	result, err = h.HandleCancellation(context.Background(), p.Message(CascadeTunnel))
+	if err != nil || result.OperationState != "cancelled" {
+		t.Fatal(result, err)
+	}
+}

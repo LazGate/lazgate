@@ -65,7 +65,7 @@ func TestValidation(t *testing.T) {
 }
 
 func integration() Integration {
-	return Integration{Domain: "vpn.example.com", AuthorizationURL: "http://127.0.0.1:28263/authorize", AccountingAddress: "127.0.0.1:9091", HealthAddress: "127.0.0.1:9090", CertificatePath: "/etc/masque/certs/server.crt", PrivateKeyPath: "/etc/masque/certs/server.key", ClientCAPath: "/etc/masque/certs/client-ca.pem"}
+	return Integration{Domain: "vpn.example.com", AuthorizationURL: "http://127.0.0.1:28266/authorize", AccountingAddress: "127.0.0.1:9091", HealthAddress: "127.0.0.1:9090", CertificatePath: "/etc/masque/certs/server.crt", PrivateKeyPath: "/etc/masque/certs/server.key", ClientCAPath: "/etc/masque/certs/client-ca.pem"}
 }
 
 func TestNativeRendering(t *testing.T) {

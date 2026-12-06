@@ -110,6 +110,13 @@ func (s *Store) Complete(ctx context.Context, msg transportstore.Message, result
 	if status != string(transportstore.StatusPending) && status != string(transportstore.StatusInFlight) || !deadline.After(time.Now()) {
 		return nil
 	}
+	current, err := s.operationMessageCurrent(ctx, tx, msg)
+	if err != nil {
+		return err
+	}
+	if !current {
+		return nil
+	}
 	for _, next := range result.Next {
 		if err := s.enqueueOutboxTx(ctx, tx, next); err != nil {
 			return err

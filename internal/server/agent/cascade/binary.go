@@ -10,7 +10,11 @@ func installBinaryScript(base string) string {
 	if strings.TrimSpace(base) == "" {
 		return "test -x /usr/local/bin/lazgate-cascade-utils\n"
 	}
-	return `case "$(uname -m)" in
+	return `(
+test ! -L /usr/local/bin/lazgate-cascade-utils
+# Existing binaries belong to whole-host release updates, not routing edits.
+if test -x /usr/local/bin/lazgate-cascade-utils; then exit 0; fi
+case "$(uname -m)" in
  x86_64) cascade_arch=amd64 ;;
  aarch64|arm64) cascade_arch=arm64 ;;
  *) echo 'Unsupported cascade architecture' >&2; exit 1 ;;
@@ -23,9 +27,15 @@ curl --connect-timeout 15 --max-time 180 -fsSL "$cascade_base/$cascade_asset" -o
 curl --connect-timeout 15 --max-time 60 -fsSL "$cascade_base/checksums.txt" -o "$cascade_tmp/checksums.txt"
 awk -v asset="$cascade_asset" '$2 == asset {print; count++} END {if(count != 1) exit 1}' "$cascade_tmp/checksums.txt" > "$cascade_tmp/verify.txt"
 (cd "$cascade_tmp" && sha256sum -c verify.txt)
+curl --connect-timeout 15 --max-time 60 -fsSL "$cascade_base/release.json" -o "$cascade_tmp/release.json"
+(cd "$cascade_tmp" && grep ' release.json$' checksums.txt | sha256sum -c -)
+install -d -m 700 /var/lib/lazgate/release-baselines
+test ! -L /var/lib/lazgate/release-baselines/cascade.json
+install -m 600 "$cascade_tmp/release.json" /var/lib/lazgate/release-baselines/cascade.json
 install -m 755 "$cascade_tmp/$cascade_asset" /usr/local/bin/.lazgate-cascade-utils-new
 mv -f /usr/local/bin/.lazgate-cascade-utils-new /usr/local/bin/lazgate-cascade-utils
 rm -rf "$cascade_tmp"
 trap - EXIT
+)
 `
 }

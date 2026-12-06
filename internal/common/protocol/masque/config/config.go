@@ -11,6 +11,9 @@ import (
 	"laz/internal/common/util"
 )
 
+const DefaultAuthorizationAddress = "127.0.0.1:28266"
+const DefaultAuthorizationURL = "http://" + DefaultAuthorizationAddress + "/authorize"
+
 type AuthMode string
 
 const (

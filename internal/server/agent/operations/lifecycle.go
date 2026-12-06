@@ -57,6 +57,11 @@ type Lifecycle struct {
 // Guard is the single execution policy for queued server mutations. It never
 // manufactures an agent cursor or response; canonical state is applied on resume.
 func (l *Lifecycle) Guard(ctx context.Context, msg queue.Message) (*Result, error) {
+	// A release observation must never be converted into a synthetic success by
+	// maintenance policy. Release admission and the host executor own its checks.
+	if strings.HasPrefix(msg.Type, "release.") {
+		return nil, nil
+	}
 	var payload struct {
 		NodeID util.UUID `json:"node_id"`
 		Node   util.UUID `json:"NodeID"`
@@ -72,13 +77,16 @@ func (l *Lifecycle) Guard(ctx context.Context, msg queue.Message) (*Result, erro
 	}
 	node, err := l.Store.GetNode(payload.NodeID)
 	// Installation reserves an identity before registering the new node.
-	if errors.Is(err, storageerrors.ErrNotFound) && (strings.HasPrefix(msg.Type, "masque.install.") || strings.HasPrefix(msg.Type, "awg.install.") || strings.HasPrefix(msg.Type, "hysteria.install.")) {
+	if errors.Is(err, storageerrors.ErrNotFound) && (strings.HasPrefix(msg.Type, "reinstall.") || strings.HasPrefix(msg.Type, "masque.install.") || strings.HasPrefix(msg.Type, "awg.install.") || strings.HasPrefix(msg.Type, "hysteria.install.")) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	if node.Status == model.StatusMaintenance {
+		if strings.HasPrefix(msg.Type, "reinstall.") {
+			return &Result{Status: queue.StatusFailed, KeepOperationLock: true, PublicReason: "Верните сервер из обслуживания перед переустановкой"}, nil
+		}
 		// Cascade steps orchestrate canonical state and other active participants;
 		// their frozen delivery plan suppresses SSH to maintained participants.
 		if strings.HasPrefix(msg.Type, "cascade.") {

@@ -151,7 +151,7 @@ func (s *SQLStore) GetMasqueNodeConfig(id util.UUID) (model.MasqueNodeConfig, er
 	c.OutgoingIPv6 = ipv6 != 0
 	c.CreatedAt = parseTS(created)
 	c.UpdatedAt = parseTS(updated)
-	return c, err
+	return c, convertErr(err)
 }
 
 func (s *SecureStore) CreateMasqueNodeConfig(c model.MasqueNodeConfig) (model.MasqueNodeConfig, error) {

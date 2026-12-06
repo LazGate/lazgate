@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, inject } from 'vue';
+import { adminContext } from '../context';
 import { uiText, uiLanguage } from '@shared/uiText';
 import { formatDateTime } from '@shared/datetime';
 import { elapsedTime, type OperationAction } from './operationProgress';
 
-const props = defineProps<{ action: OperationAction; current: boolean }>();
+const props = defineProps<{ action: OperationAction; current: boolean; operationId?: string }>();
+const session = inject(adminContext, undefined);
+const downloadURL = computed(() => session && props.operationId ? `${session.prefix}/api/v1/nodes/operations/${props.operationId}/actions/${props.action.id}/output` : undefined);
 const ssh = computed(() => !props.action.kind || props.action.kind === 'ssh');
 const status = computed(() => {
   switch (props.action.state) {
@@ -46,6 +49,8 @@ const preview = computed(() => {
     </div>
     <pre v-if="action.output" class="action-output">{{ action.output }}</pre>
     <span v-if="action.truncated" class="muted">{{ uiText('Output truncated') }}</span>
+    <a v-if="action.full_output && downloadURL" :href="downloadURL" download>{{ uiText('Download full output') }}</a>
+    <span v-if="action.full_output && action.state === 'running'" class="muted">{{ uiText('While running, downloads contain output received so far.') }}</span>
     <details v-if="expandedCommand" class="action-command">
       <summary>{{ uiText('Full command') }}</summary>
       <pre class="action-output">{{ action.command }}</pre>

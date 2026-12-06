@@ -27,6 +27,18 @@ func (c *Client) NetworkInventory(ctx context.Context, script string) (string, e
 	return c.runSSH(ctx, script)
 }
 
+func (c *Client) FirewallCommand(ctx context.Context, script string) (string, error) {
+	if c.options.Execute != nil {
+		return c.options.Execute(ctx, script)
+	}
+	conn, err := agentprovisioning.DialSSH(ctx, c.options.SSH)
+	if err != nil {
+		return "", &ConnectionError{err}
+	}
+	defer conn.Close()
+	return agentprovisioning.RunPrivilegedSSH(ctx, conn, script)
+}
+
 func (c *Client) runSSH(ctx context.Context, script string) (string, error) {
 	if c.options.Execute != nil {
 		return c.options.Execute(ctx, script)

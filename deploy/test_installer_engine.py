@@ -27,9 +27,11 @@ class EngineTest(unittest.TestCase):
                     (root / 'Caddyfile').write_text(config)
                     (root / 'caddy-sites/hysteria.caddy').write_text('http://vpn.example.test {\n respond ok\n}\n')
                 (state / 'plan').write_text(f'shared_caddy={int(shared)}\ndomain=panel.example.test\nversion=v1.2.3\nbase=https://github.com/ro-gri/lazgate/releases/download/v1.2.3\nartifact=laz-linux-arm64\n')
-                for name in ('laz-linux-arm64', 'caddy'):
+                for name in ('laz-linux-arm64', 'caddy', 'lazgate-updater-linux-arm64'):
                     (state / 'downloads' / name).write_text('verified binary')
                 source = ENGINE.read_text()
+                bridge = (ENGINE.parent / 'update-service.sh').read_text()
+                source = source.replace('LAZGATE_UPDATE_ASSETS="$tmp" bash "$(dirname "$0")/update-service.sh"', '(\nexport LAZGATE_UPDATE_ASSETS="$tmp"\n' + bridge + '\n)')
                 # Privileged lifecycle boundaries have separate root-container tests.
                 source = source.replace('source "$(dirname "$0")/host-lock.sh"', ':')
                 source = source.replace('/bin/sh "$(dirname "$0")/caddy-uninstall.sh" prepare "$(dirname "$0")/caddy-uninstall.sh"', ':')
@@ -82,6 +84,8 @@ install() {
                 phase('services')
                 self.assertTrue((root / 'caddy-sites/lazgate.caddy').exists())
                 self.assertIn('ReadWritePaths=', (units / 'lazgate.service').read_text())
+                self.assertTrue((root / 'bin/lazgate-updater').exists())
+                self.assertIn('Group=root', (units / 'lazgate-updater.service').read_text())
 
 if __name__ == '__main__':
     unittest.main()

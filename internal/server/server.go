@@ -22,6 +22,8 @@ import (
 	agentnetwork "laz/internal/server/agent/network"
 	workqueue "laz/internal/server/agent/operations"
 	"laz/internal/server/agent/preflight"
+	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/agent/updates"
 	clientselfservice "laz/internal/server/client"
 	auditsvc "laz/internal/server/common/audit"
 	"laz/internal/server/common/connections"
@@ -36,6 +38,7 @@ import (
 )
 
 type Server struct {
+	updates             *updates.Service
 	lifecycle           *workqueue.Lifecycle
 	settingsCheck       *preflight.Service
 	availability        *availability.Service
@@ -60,6 +63,7 @@ type Server struct {
 	masqueAgent         *agentmasque.Hub
 	amneziaAgent        *agentamnezia.Hub
 	worker              *workqueue.Worker
+	firewallTransit     *workqueue.FirewallTransitMonitor
 	adminAuth           *adminauthsvc.Authenticator
 	publicBaseURL       string
 	agentGRPCTarget     string
@@ -127,6 +131,7 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 		})
 	}
 	nodeInstall := agenthysteria.NewInstaller(st)
+	nodeInstall.ConfirmConfiguration = (agenthysteria.SettingsOperation{Store: st, Hub: hysteriaAgent}).ConfirmConfiguration
 	awgInstall := agentamnezia.NewInstaller(st)
 	masqueInstall := agentmasque.NewInstaller(st)
 	masqueInstall.ConfirmConfiguration = (agentmasque.SettingsOperation{Store: st, Hub: masqueAgent}).ConfirmInstalled
@@ -142,8 +147,19 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 	if !ok {
 		return nil, errors.New("operation resource reservation is required")
 	}
-	cascadeService.ReserveNodes = resources.ReserveOperationNodes
+	cascadeService.ReserveNodes = func(ctx context.Context, id util.UUID, nodes []util.UUID) error {
+		if err := resources.ReserveOperationNodes(ctx, id, nodes); err != nil {
+			return err
+		}
+		if worker.Markers != nil {
+			return worker.Markers.ClaimReservedParticipants(ctx)
+		}
+		return nil
+	}
 	cascadeHandler := workqueue.CascadeHandler{Runtime: cascadeService}
+	for _, step := range workqueue.CascadeReinstallSteps {
+		worker.Register(step, workqueue.CascadeReinstallationHandler{Runtime: cascadeService})
+	}
 	for _, step := range workqueue.CascadeSteps {
 		worker.Register(step, cascadeHandler)
 	}
@@ -176,12 +192,32 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 	worker.Register("awg.install.bootstrap", workqueue.BootstrapHandlerFunc(awgInstall.HandleBootstrap))
 	worker.Register("masque.install.bootstrap", workqueue.BootstrapHandlerFunc(masqueInstall.HandleBootstrap))
 	worker.Register(workqueue.InstallSystem, workqueue.InstallSystemHandler{Trust: st})
+	releaseService := &updates.Service{Store: st, Source: updates.Source{Base: cfg.AgentDownloadBase}, ServerVersion: cfg.SystemInfo.Version, ConfirmMasque: masqueInstall.ConfirmConfiguration, ConfirmHysteria: (agenthysteria.SettingsOperation{Store: st, Hub: hysteriaAgent}).ConfirmInstalled, ConfirmAmnezia: (agentamnezia.SettingsOperation{Store: st, Hub: amneziaAgent}).ConfirmInstalled}
+	releaseJournal, _ := completer.(provisioning.ActionRecorder)
+	for _, step := range []string{workqueue.ReleaseNotStarted, workqueue.ReleaseResume, workqueue.ReleaseLaunch, workqueue.ReleaseObserve, workqueue.ReleaseConfirm, workqueue.ReleaseAck} {
+		worker.Register(step, workqueue.ReleaseUpdateHandler{Service: releaseService, Journal: releaseJournal})
+	}
+	markerJournal, ok := completer.(workqueue.MarkerJournal)
+	if !ok {
+		return nil, errors.New("operation marker journal is required")
+	}
+	worker.Markers = &workqueue.RemoteMarkers{Journal: markerJournal, Store: st}
+	worker.Register(workqueue.FinishOperationMarker, worker.Markers)
 	worker.Reconcile = agentSettingsHandler.Reconcile
 	worker.Problems = problemStore
 	hysteriaInstallHandler := agenthysteria.HysteriaInstallHandler{Installer: nodeInstall}
+	firewallTransit := &workqueue.FirewallTransitMonitor{Journal: operations, Nodes: func() []model.Node { return st.ListNodes() },
+		GetNode: func(id util.UUID) (model.Node, error) { return st.GetNode(id) }, Logger: slog.Default(),
+		Checks: map[model.NodeType]workqueue.FirewallTransitCheck{
+			model.NodeTypeNativeAmneziaWG: (agentamnezia.SettingsOperation{Store: st, Hub: amneziaAgent}).ReconcileUFWTransit,
+			model.NodeTypeNativeMasque:    (agentmasque.SettingsOperation{Store: st, Hub: masqueAgent}).ReconcileUFWTransit,
+		}}
+	worker.Register(workqueue.FirewallTransitReconcile, firewallTransit)
 	updateSettings := workqueue.NewSettingsUpdateHandler(agenthysteria.SettingsOperation{Store: st, Hub: hysteriaAgent}, agentamnezia.SettingsOperation{Store: st, Hub: amneziaAgent}, agentmasque.SettingsOperation{Store: st, Hub: masqueAgent, Certificate: masqueInstall.EnsureCertificate})
 	updateSettings.PrepareRelated = cascadeService.PrepareSettings
 	updateSettings.RelatedStep = cascadeService.RelatedSettings
+	updateSettings.RelatedRecovery = cascadeService.RelatedSettingsRecovery
+	updateSettings.GroupRecovery = cascadeService.SettingsGroup
 	agentnetwork.Bind(&updateSettings, ddns.New(st), map[model.NodeType]agentcommon.RuntimeRequester{model.NodeTypeNativeHy2: hysteriaAgent, model.NodeTypeNativeAmneziaWG: amneziaAgent, model.NodeTypeNativeMasque: masqueAgent})
 	settingsCheck := &preflight.Service{Store: st, PrepareNetwork: updateSettings.Prepare, Inspect: func(ctx context.Context, id util.UUID, kind model.NodeType) error {
 		requester := map[model.NodeType]agentcommon.RuntimeRequester{model.NodeTypeNativeHy2: hysteriaAgent, model.NodeTypeNativeAmneziaWG: amneziaAgent, model.NodeTypeNativeMasque: masqueAgent}[kind]
@@ -237,7 +273,15 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 	hysteriaUninstallHandler := agenthysteria.HysteriaUninstallHandler{Uninstaller: nodeInstall}
 	worker.Register(agenthysteria.TypeHysteriaUninstallCleanup, hysteriaUninstallHandler)
 	worker.Register(agenthysteria.StepTypeUninstallAdopt, hysteriaUninstallHandler)
+	worker.RegisterReinstallation(workqueue.ReinstallationHandler{Store: st, Cascade: cascadeService, CascadePlans: cascadeService.ReinstallationPlans, Cleanup: func(ctx context.Context, target workqueue.InstallationCleanupTarget) error {
+		state, err := agenthysteria.PrepareInstallationCleanup(target)
+		if err != nil {
+			return err
+		}
+		return nodeInstall.ExecuteHysteriaUninstallStep(ctx, agenthysteria.StepTypeUninstallCleanup, state)
+	}})
 	server := &Server{
+		updates:           releaseService,
 		settingsCheck:     settingsCheck,
 		problems:          problemStore,
 		tasks:             deps.Tasks,
@@ -258,6 +302,7 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 		masqueAgent:       masqueAgent,
 		amneziaAgent:      amneziaAgent,
 		worker:            worker,
+		firewallTransit:   firewallTransit,
 		publicBaseURL:     strings.TrimRight(cfg.PublicBaseURL, "/"),
 		agentGRPCTarget:   strings.TrimSpace(cfg.AgentGRPCTarget),
 		agentDownloadBase: strings.TrimRight(strings.TrimSpace(cfg.AgentDownloadBase), "/"),
@@ -286,6 +331,10 @@ func (s *Server) RunWorkers(ctx context.Context) <-chan struct{} {
 		if s.availability != nil {
 			wg.Add(1)
 			go func() { defer wg.Done(); s.availability.Run(ctx) }()
+		}
+		if s.firewallTransit != nil {
+			wg.Add(1)
+			go func() { defer wg.Done(); s.firewallTransit.Run(ctx) }()
 		}
 		if s.worker != nil {
 			s.worker.Run(ctx)

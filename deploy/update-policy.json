@@ -1,0 +1,6 @@
+{
+  "minimum_source": "v0.1.2",
+  "minimum_agent": "v0.1.2",
+  "minimum_server": "v0.1.2",
+  "component_order": ["lazgate", "hysteria-agent", "hysteria-cascade", "amnezia-agent", "masque-agent", "cascade"]
+}
