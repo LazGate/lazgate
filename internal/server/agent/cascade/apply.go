@@ -3,10 +3,13 @@ package cascade
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
 
 	"gopkg.in/yaml.v3"
 	domain "laz/internal/common/protocol/cascade"
 	hyconfig "laz/internal/common/protocol/hysteria/config"
+	"laz/internal/common/util"
 	awgNative "laz/internal/server/agent/amnezia/native"
 	awgSettings "laz/internal/server/agent/amnezia/settings"
 	hySettings "laz/internal/server/agent/hysteria/settings"
@@ -53,7 +56,9 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 		if err != nil {
 			return err
 		}
-		_, err = s.runOperation(ctx, p, script)
+		// Detach removes the service override after stopping a marked MASQUE
+		// instance. The operation backup decides whether it should run again.
+		_, err = s.runOperation(ctx, p, script+resumeSources(p))
 		return err
 	}
 
@@ -65,6 +70,7 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 		b = *p.ExitAmnezia
 	}
 	var sources []domain.LinuxSource
+	var sourceIDs []util.UUID
 	for _, id := range v.Sources {
 		if p.Detach && id == p.NodeID {
 			continue
@@ -95,12 +101,21 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 			src.Interface = "masque0"
 			src.LocalUser = "masque"
 		}
-		if err := s.prepareTunnelTransit(ctx, p, id, src.Name, b.OutgoingIPv6); err != nil {
+		sources = append(sources, src)
+		sourceIDs = append(sourceIDs, id)
+	}
+	masque := slices.ContainsFunc(sources, func(src domain.LinuxSource) bool { return src.Name == "masque" })
+	if len(sources) > 0 {
+		if _, err := s.runOperation(ctx, p, "set -eu\n"+transportPreflight(masque, "")+awgTransportCheck); err != nil {
 			return err
 		}
-		sources = append(sources, src)
 	}
-	script := "set -eu\numask 077\n" + cascadeLock + installBinaryScript(s.DownloadBase) + writeFile("/etc/systemd/system/lazgate-cascade-routing.service", routingUnit)
+	for i, src := range sources {
+		if err := s.prepareTunnelTransit(ctx, p, sourceIDs[i], src.Name, b.OutgoingIPv6); err != nil {
+			return err
+		}
+	}
+	script := "set -eu\numask 077\n" + cascadeLock + installBinaryScript(s.DownloadBase) + transportPreflight(masque, " --lock-fd 9") + awgTransportCheck + "masque_restart=0\n" + writeFile("/etc/systemd/system/lazgate-cascade-routing.service", routingUnit)
 	script += writeFile("/etc/systemd/system/lazgate-cascade-utils.service", geoIPUnit)
 	for _, spec := range domain.Participants {
 		found := false
@@ -117,6 +132,9 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 			script += "ln -sfn " + provisioning.ShellQuote(spec.Target) + " " + provisioning.ShellQuote(domain.Directory+"/"+spec.Link) + "\n"
 		}
 		if !found {
+			if spec.Name == "masque" {
+				script += stopMasqueForTransportChange("")
+			}
 			script += "rm -f " + provisioning.ShellQuote(domain.Directory+"/"+spec.Link) + "\n"
 			service := "awg-quick@awg0"
 			if spec.Name == "masque" {
@@ -126,11 +144,12 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 		}
 	}
 	for _, src := range sources {
-		service := "awg-quick@awg0"
 		if src.Name == "masque" {
-			service = "laz-masque"
+			script += stopMasqueForTransportChange(domain.MasqueTransportUnit)
+			script += writeFile(domain.MasqueCascadeDropIn, domain.MasqueTransportUnit)
+		} else {
+			script += writeFile("/etc/systemd/system/awg-quick@awg0.service.d/60-lazgate-cascade.conf", domain.SourceDependency)
 		}
-		script += writeFile("/etc/systemd/system/"+service+".service.d/60-lazgate-cascade.conf", sourceDependency)
 	}
 	if p.Detach {
 		n, _ := s.Store.GetNode(p.NodeID)
@@ -145,6 +164,9 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 	script += "systemctl enable lazgate-cascade-utils.service\nsystemctl restart --no-block lazgate-cascade-utils.service\n"
 	if !p.Reapply {
 		script += resumeSources(p)
+	}
+	if p.Reapply {
+		script += "if test \"$masque_restart\" = 1; then flock -u 7; systemctl start laz-masque; fi\n"
 	}
 	_, err = s.runOperation(ctx, p, script)
 	return err
@@ -229,6 +251,19 @@ func (s *Service) ApplyTunnel(ctx context.Context, p operations.CascadeUpdate) e
 		if err != nil {
 			return err
 		}
+		masque := slices.Contains(p.ActiveServices, "laz-masque")
+		if p.ActiveServices == nil {
+			for _, id := range v.Sources {
+				n, e := s.Store.GetNode(id)
+				if e != nil {
+					return e
+				}
+				masque = masque || (n.Type == model.NodeTypeNativeMasque && n.Status != model.StatusMaintenance && n.Status != model.StatusDeleted)
+			}
+		}
+		if _, err = s.runOperation(ctx, p, "set -eu\n"+transportPreflight(masque, "")); err != nil {
+			return err
+		}
 		if err := s.checkTunnelEgress(ctx, p, b.EndpointHost, b.EndpointPort); err != nil {
 			return err
 		}
@@ -248,7 +283,7 @@ func (s *Service) ApplyTunnel(ctx context.Context, p operations.CascadeUpdate) e
 				return err
 			}
 		}
-		_, err = s.runOperation(ctx, p, "set -eu\numask 077\n"+cascadeLock+writeFile("/etc/amnezia/amneziawg/lz-awg-out.conf", conf)+syncTunnelScript)
+		_, err = s.runOperation(ctx, p, "set -eu\numask 077\n"+cascadeLock+writeFile("/etc/amnezia/amneziawg/lz-awg-out.conf", conf)+syncTunnelScript+awgTransportCheck)
 		return err
 	}
 	c, err := s.Store.GetHysteria2NodeConfig(p.Plan.Link.ExitNodeID)
@@ -278,6 +313,35 @@ func (s *Service) ApplyTunnel(ctx context.Context, p operations.CascadeUpdate) e
 	_, err = s.runOperation(ctx, p, script)
 	return err
 }
+
+func transportPreflight(masque bool, lock string) string {
+	script := `if test -x /usr/local/bin/lazgate-cascade-utils; then
+ /usr/local/bin/lazgate-cascade-utils` + lock + ` check-transport || { echo 'Cascade transport check failed; update the cascade utility or resolve the reported policy conflict' >&2; exit 1; }
+fi
+`
+	if masque {
+		script += domain.MasqueTransportCheck + " || { echo 'MASQUE transport marking preflight failed; update the MASQUE server or inspect SO_MARK permissions' >&2; exit 1; }\n"
+	}
+	return script
+}
+
+func stopMasqueForTransportChange(target string) string {
+	check := "test -f " + domain.MasqueCascadeDropIn
+	if target != "" {
+		check = "! printf '%s' " + provisioning.ShellQuote(target) + " | cmp -s - " + domain.MasqueCascadeDropIn
+	}
+	known := "printf '%s' " + provisioning.ShellQuote(domain.SourceDependency) + " | cmp -s - " + domain.MasqueCascadeDropIn
+	marked := "printf '%s' " + provisioning.ShellQuote(domain.MasqueTransportUnit) + " | cmp -s - " + domain.MasqueCascadeDropIn
+	return "if test -L " + domain.MasqueCascadeDropIn + "; then echo 'Unsafe MASQUE cascade override' >&2; exit 1; fi\n" +
+		"if " + check + "; then\n" +
+		" if test -f " + domain.MasqueCascadeDropIn + " && ! { " + known + " || " + marked + "; }; then echo 'Unrecognized MASQUE cascade override' >&2; exit 1; fi\n" +
+		" if systemctl is-active --quiet laz-masque; then systemctl stop laz-masque; masque_restart=1; fi\nfi\n"
+}
+
+var awgTransportCheck = fmt.Sprintf(`actual=$(awg show lz-awg-out fwmark) || { echo 'Cannot read Amnezia FwMark on lz-awg-out' >&2; exit 1; }
+echo 'lz-awg-out expected FwMark %#x, actual' "$actual"
+test "$actual" = '%#x' || { echo 'Amnezia transport FwMark mismatch' >&2; exit 1; }
+`, domain.TransportMark, domain.TransportMark)
 
 // syncconf preserves the device and its routing rules while replacing peers.
 const syncTunnelScript = `systemctl enable awg-quick@lz-awg-out
@@ -326,6 +390,8 @@ func (s *Service) VerifyRouting(ctx context.Context, p operations.CascadeUpdate)
 		}
 		if active {
 			script += "test -s /etc/lazgate-cascade/conf.json\nip -4 rule show | grep -q 'lookup 51823'\niptables -w 10 -t mangle -C PREROUTING -j LZC_IN\n"
+			script += "/usr/local/bin/lazgate-cascade-utils verify-transport\n"
+			script += "masque_before=" + provisioning.ShellQuote(backupDir(p)+"/active-laz-masque") + "\n" + verifyMasqueTransport
 		} else {
 			script += "if iptables -w 10 -t mangle -C PREROUTING -j LZC_IN 2>/dev/null; then exit 1; fi\n"
 		}
@@ -337,3 +403,24 @@ func (s *Service) VerifyRouting(ctx context.Context, p operations.CascadeUpdate)
 	_, err = s.runOperation(ctx, p, script)
 	return err
 }
+
+var verifyMasqueTransport = `if test -L /etc/lazgate-cascade/masque0.conf &&
+   { test -f "$masque_before" || systemctl is-active --quiet laz-masque; }; then
+ effective=$(systemctl show -p ExecStart --value laz-masque)
+ case "$effective" in *' --transport-socket-mark ` + fmt.Sprint(domain.TransportMark) + ` '*) ;; *) echo 'MASQUE transport socket mark not configured in systemd' >&2; exit 1 ;; esac
+ for attempt in $(seq 1 20); do
+  if curl -fsS --max-time 1 --output /dev/null http://127.0.0.1:9090/readyz 2>/dev/null; then break; fi
+  if test "$attempt" = 20; then echo 'MASQUE transport listeners did not become ready; inspect SO_MARK startup diagnostics' >&2; exit 1; fi
+  sleep 1
+ done
+ systemctl is-active --quiet laz-masque
+ pid=$(systemctl show -p MainPID --value laz-masque)
+ if ! tr '\000' '\n' < "/proc/$pid/cmdline" | awk -v mark=` + fmt.Sprint(domain.TransportMark) + ` '
+   $0 == "--transport-socket-mark" && getline > 0 && $0 == mark { found=1 }
+   END { exit !found }'; then
+  echo 'Running MASQUE process lacks the required transport socket mark option' >&2
+  exit 1
+ fi
+ journalctl --no-pager -o cat -u laz-masque "_PID=$pid" --grep 'transport SO_MARK verified' || true
+fi
+`

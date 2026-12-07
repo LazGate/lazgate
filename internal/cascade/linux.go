@@ -4,15 +4,18 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"path/filepath"
 	"regexp"
 	"strings"
 
 	"laz/internal/common/firewall"
+	contract "laz/internal/common/protocol/cascade"
 )
 
 const (
 	OutgoingInterface = "lz-awg-out"
 	RoutingTable      = 51823
+	RoutingMarkValue  = 0x20000000
 	RoutingMark       = "0x20000000/0x20000000"
 )
 
@@ -26,7 +29,7 @@ var linuxUser = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 // The caller must serialize application, retain the previous script and restore
 // it on failure. Country data is validated before any live rule changes.
 func LinuxRoutingScript(sources []LinuxSource, countries CountryPrefixes, ipv6 bool) (string, error) {
-	return routingScript(sources, countries, ipv6, sources)
+	return routingScript(sources, countries, ipv6, sources, filepath.Join(Directory, contract.TransportOwnerFile), false)
 }
 
 func validateRouting(sources []LinuxSource, countries CountryPrefixes) error {
@@ -75,7 +78,7 @@ func validateRouting(sources []LinuxSource, countries CountryPrefixes) error {
 	return nil
 }
 
-func routingScript(sources []LinuxSource, countries CountryPrefixes, ipv6 bool, guards []LinuxSource) (string, error) {
+func routingScript(sources []LinuxSource, countries CountryPrefixes, ipv6 bool, guards []LinuxSource, owner string, verifyRoute bool) (string, error) {
 	if err := validateRouting(sources, countries); err != nil {
 		return "", err
 	}
@@ -83,7 +86,16 @@ func routingScript(sources []LinuxSource, countries CountryPrefixes, ipv6 bool, 
 	b.WriteString("#!/bin/sh\nset -eu\ncommand -v ipset >/dev/null\ncommand -v iptables >/dev/null\ncommand -v ip6tables >/dev/null\n")
 	// A failed apply leaves the guard in place until restoration succeeds. Never
 	// remove it in a shell exit trap: that would expose partially changed rules.
-	b.WriteString(guardScript(guards))
+	if len(sources) > 0 {
+		dir := strings.ReplaceAll(filepath.Dir(owner), "'", "'\\''")
+		fmt.Fprintf(&b, "test -d '%s' || install -d -m 700 '%s'\n", dir, dir)
+		b.WriteString(transportRulesScript(owner))
+		b.WriteString("transport_check\n")
+	}
+	b.WriteString(guardScript(guards, true))
+	if len(sources) > 0 {
+		b.WriteString("transport_install\n")
+	}
 	if len(sources) > 0 {
 		// Validate the installed hooks behind the guard, including on boot and
 		// recovery. Do not remove participants or route their packets directly
@@ -95,7 +107,7 @@ func routingScript(sources []LinuxSource, countries CountryPrefixes, ipv6 bool, 
 	}
 	// Unreachable fallback survives link loss, unlike a device route.
 	for _, family := range []int{4, 6} {
-		fmt.Fprintf(&b, "ip -%d route replace unreachable default metric 32760 table %d\nip -%d rule show | grep -q 'fwmark 0x20000000/0x20000000 lookup %d' || ip -%d rule add priority 10123 fwmark %s lookup %d\n", family, RoutingTable, family, RoutingTable, family, RoutingMark, RoutingTable)
+		fmt.Fprintf(&b, "ip -%d route replace unreachable default metric 32760 table %d\nip -%d rule show | grep -Eq '^10123:[[:space:]]+from all fwmark %s lookup %d$' || ip -%d rule add priority 10123 fwmark %s lookup %d\n", family, RoutingTable, family, RoutingMark, RoutingTable, family, RoutingMark, RoutingTable)
 		if len(sources) > 0 && (family == 4 || ipv6) {
 			fmt.Fprintf(&b, "ip -%d route replace default dev %s metric 10 table %d\n", family, OutgoingInterface, RoutingTable)
 		} else {
@@ -143,7 +155,8 @@ func routingScript(sources []LinuxSource, countries CountryPrefixes, ipv6 bool, 
 		if family == 6 {
 			bin = "ip6tables"
 		}
-		fmt.Fprintf(&b, "%s-restore --wait 10 --noflush <<'LZC_RULES'\n*mangle\n:LZC_IN - [0:0]\n:LZC_OUT - [0:0]\n:LZC_TUNNEL - [0:0]\n-F LZC_IN\n-F LZC_OUT\n-F LZC_TUNNEL\n-A LZC_TUNNEL -j MARK --set-xmark %s\n-A LZC_TUNNEL -j ACCEPT\n-A LZC_IN -m addrtype --dst-type LOCAL -j RETURN\n-A LZC_OUT -m addrtype --dst-type LOCAL -j RETURN\n-A LZC_OUT -m conntrack --ctdir REPLY -j RETURN\n", bin, RoutingMark)
+		fmt.Fprintf(&b, "%s-restore --wait 10 --noflush <<'LZC_RULES'\n*mangle\n:LZC_IN - [0:0]\n:LZC_OUT - [0:0]\n:LZC_TUNNEL - [0:0]\n-F LZC_IN\n-F LZC_OUT\n-F LZC_TUNNEL\n-A LZC_TUNNEL -j MARK --set-xmark %s\n-A LZC_TUNNEL -j ACCEPT\n-A LZC_IN -m addrtype --dst-type LOCAL -j RETURN\n-A LZC_OUT -m addrtype --dst-type LOCAL -j RETURN\n", bin, RoutingMark)
+		b.WriteString(transportReturn("LZC_OUT"))
 		b.WriteString(":LZC_S0 - [0:0]\n:LZC_S1 - [0:0]\n-F LZC_S0\n-F LZC_S1\n")
 		for i, src := range sources {
 			chain := fmt.Sprintf("LZC_S%d", i)
@@ -185,16 +198,29 @@ func routingScript(sources []LinuxSource, countries CountryPrefixes, ipv6 bool, 
 		}
 	}
 	b.WriteString(" lzc_[46]_[01]_[0-9]*) ipset destroy \"$name\" ;;\n esac\ndone\n")
-	for _, bin := range []string{"iptables", "ip6tables"} {
-		fmt.Fprintf(&b, "%s -w 10 -F LZC_GUARD_IN\n%s -w 10 -F LZC_GUARD_OUT\n", bin, bin)
+	if len(sources) == 0 {
+		b.WriteString(transportRulesScript(owner))
+		b.WriteString("transport_remove\n")
 	}
+	if verifyRoute && len(sources) > 0 {
+		b.WriteString(verifyTransportRouteScript())
+	}
+	b.WriteString(guardScript(nil, len(sources) > 0))
 	return b.String(), nil
 }
 
-func guardScript(sources []LinuxSource) string {
+func transportReturn(chain string) string {
+	return fmt.Sprintf("-A %s -m mark --mark %s -j RETURN\n", chain, contract.TransportMarkMatch)
+}
+
+func guardScript(sources []LinuxSource, protectTransport bool) string {
 	var b strings.Builder
 	for _, bin := range []string{"iptables", "ip6tables"} {
-		fmt.Fprintf(&b, "%s-restore --wait 10 --noflush <<'LZC_GUARDS'\n*filter\n:LZC_GUARD_IN - [0:0]\n:LZC_GUARD_OUT - [0:0]\n-F LZC_GUARD_IN\n-F LZC_GUARD_OUT\n-A LZC_GUARD_OUT -m addrtype --dst-type LOCAL -j RETURN\n-A LZC_GUARD_OUT -m conntrack --ctdir REPLY -j RETURN\n", bin)
+		fmt.Fprintf(&b, "%s-restore --wait 10 --noflush <<'LZC_GUARDS'\n*filter\n:LZC_GUARD_IN - [0:0]\n:LZC_GUARD_OUT - [0:0]\n-F LZC_GUARD_IN\n-F LZC_GUARD_OUT\n-A LZC_GUARD_OUT -m addrtype --dst-type LOCAL -j RETURN\n", bin)
+		if protectTransport {
+			fmt.Fprintf(&b, "-A LZC_GUARD_OUT -m mark --mark %s -o %s -j DROP\n", contract.TransportMarkMatch, OutgoingInterface)
+			b.WriteString(transportReturn("LZC_GUARD_OUT"))
+		}
 		for _, src := range sources {
 			if src.Interface != "" {
 				fmt.Fprintf(&b, "-A LZC_GUARD_IN -i %s -j DROP\n", src.Interface)

@@ -3,9 +3,11 @@ package amneziasettings
 import (
 	"bytes"
 	"errors"
+	"fmt"
 
 	"gopkg.in/ini.v1"
 
+	contract "laz/internal/common/protocol/cascade"
 	"laz/internal/server/common/model"
 	"laz/internal/server/subscriptions"
 )
@@ -33,6 +35,7 @@ func CascadeClient(config model.AmneziaWGNodeConfig, material model.AmneziaWGCon
 	if _, err = iface.NewKey("Table", "off"); err != nil {
 		return "", err
 	}
+	iface.Key("FwMark").SetValue(fmt.Sprintf("%#x", contract.TransportMark))
 	peer, err := f.GetSection("Peer")
 	if err != nil {
 		return "", err

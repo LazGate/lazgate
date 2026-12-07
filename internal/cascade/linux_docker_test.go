@@ -84,6 +84,79 @@ if ip -6 route get 2001:db8::1 mark 0x20000000; then echo 'IPv6 fail-open' >&2; 
 	}
 }
 
+func TestTransportPolicyDocker(t *testing.T) {
+	image := os.Getenv("LAZGATE_CASCADE_DOCKER_IMAGE")
+	if image == "" {
+		t.Skip("set LAZGATE_CASCADE_DOCKER_IMAGE to a local image with iproute2, iptables and ipset")
+	}
+	awg := LinuxSource{Name: "amnezia", Interface: "awg0", Policy: Policy{Default: Tunnel}}
+	masque := LinuxSource{Name: "masque", Interface: "masque0", LocalUser: "masque", Policy: Policy{Default: Tunnel}}
+	owner := filepath.Join(Directory, ".transport-rules")
+	var script strings.Builder
+	script.WriteString(`set -eu
+useradd -M masque
+ip link add lz-awg-out type dummy
+ip link set lz-awg-out up
+ip link add wan type dummy
+ip link set wan up
+ip -4 address add 192.0.2.1/24 dev wan
+ip -6 address add 2001:db8::1/64 dev wan nodad
+ip -4 rule add priority 12000 to 203.0.113.4 lookup main
+iptables -t filter -A OUTPUT -m conntrack --ctstate ESTABLISHED -j ACCEPT
+`)
+	for _, sources := range [][]LinuxSource{{awg}, {masque}, {awg, masque}, {awg}} {
+		routing, err := routingScript(sources, nil, false, sources, owner, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		script.WriteString(routing)
+		script.WriteString(`for family in 4 6; do
+ test "$(ip -"$family" rule show | grep -c '^10119:')" -eq 1
+ test "$(ip -"$family" rule show | grep -c '^10120:')" -eq 1
+done
+for mark in 0x40000000 0x60000000 0x60000008; do
+ ip -4 route get 192.0.2.2 mark "$mark" | grep -q 'dev wan'
+ ip -6 route get 2001:db8::2 mark "$mark" | grep -q 'dev wan'
+ # There is a device route in table 51823, but a missing WAN route
+ # must terminate lookup before a transport packet can reach that table.
+ if ip -4 route get 203.0.113.2 mark "$mark"; then exit 90; fi
+ if ip -6 route get 2001:db8:1::2 mark "$mark"; then exit 91; fi
+done
+ip -4 route get 192.0.2.2 mark 0x20000000 | grep -q 'dev lz-awg-out'
+if ip -6 route get 2001:db8::2 mark 0x20000000; then exit 92; fi
+for bin in iptables ip6tables; do
+ $bin -t mangle -C LZC_OUT -m mark --mark 0x40000000/0x40000000 -j RETURN
+ $bin -C LZC_GUARD_OUT -m mark --mark 0x40000000/0x40000000 -o lz-awg-out -j DROP
+done
+`)
+	}
+	script.WriteString(transportRulesScript(owner))
+	script.WriteString(`ip -6 rule add priority 10122 to 2001:db8::2 lookup main
+if (transport_check); then exit 93; fi
+transport_remove
+transport_remove
+ip -6 rule show | grep '^10122:' | grep -q 'lookup main'
+ip -4 rule show | grep '^12000:' | grep -q 'lookup main'
+iptables -C OUTPUT -m conntrack --ctstate ESTABLISHED -j ACCEPT
+ip -4 rule add priority 10119 fwmark 0x40000000/0x40000000 lookup main
+if (transport_check); then exit 94; fi
+transport_remove
+ip -4 rule show | grep -q '^10119:'
+ip -4 rule del priority 10119
+ip -4 rule add priority 10119 fwmark 0x40000000/0x40000000 lookup main protocol 242
+if (transport_check); then exit 95; fi
+transport_remove
+ip -4 rule show | grep -q '^10119:'
+`)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--network", "none", "--cap-add", "NET_ADMIN", "--entrypoint", "sh", "-i", image, "-s")
+	cmd.Stdin = strings.NewReader(script.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("transport policy: %v\n%s", err, out)
+	}
+}
+
 func TestLinuxCascadeTrafficDocker(t *testing.T) {
 	image := os.Getenv("LAZGATE_CASCADE_DOCKER_IMAGE")
 	if image == "" {
@@ -153,16 +226,19 @@ ip addr add 10.200.0.2/32 dev lz-awg-out
 ip link set lz-awg-out up
 ip -n exit addr add 10.200.0.1/24 dev wgexit
 ip -n exit link set wgexit up
-awg set lz-awg-out private-key /tmp/a.key peer "$bpub" allowed-ips 0.0.0.0/0 endpoint 192.0.2.2:51820 persistent-keepalive 1
+awg set lz-awg-out fwmark 0x40000000 private-key /tmp/a.key peer "$bpub" allowed-ips 0.0.0.0/0 endpoint 192.0.2.2:51820 persistent-keepalive 1
 ip netns exec exit awg set wgexit private-key /tmp/b.key listen-port 51820 peer "$apub" allowed-ips 10.200.0.2/32
 openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/key.pem -out /tmp/cert.pem -subj /CN=localhost -days 1 >/dev/null 2>&1
 ip netns exec exit openssl s_server -accept 28443 -cert /tmp/cert.pem -key /tmp/key.pem -www >/tmp/target.log 2>&1 &
 sleep 1
 `
-	verify := `ip netns exec client curl -ksSf --max-time 5 https://198.51.100.10:28443/ >/dev/null
+	verify := `iptables -t mangle -A OUTPUT -p udp --dport 51820 -m mark --mark 0x40000000/0x40000000
+test "$(awg show lz-awg-out fwmark)" = 0x40000000
+ip netns exec client curl -ksSf --max-time 5 https://198.51.100.10:28443/ >/dev/null
 su -s /bin/sh masque -c 'curl -ksSf --max-time 5 https://198.51.100.10:28443/ >/dev/null'
 awg show lz-awg-out transfer | awk '{if ($2 > 0 && $3 > 0) ok=1} END {exit !ok}'
 awg show awg0 transfer | awk '{if ($2 > 0 && $3 > 0) ok=1} END {exit !ok}'
+iptables -t mangle -nvxL OUTPUT | awk '/dpt:51820/ {print; if ($1 > 0) ok=1} END {exit !ok}' || { echo 'No marked IPv4 Amnezia transport observed'; exit 1; }
 ip link del lz-awg-out
 if su -s /bin/sh masque -c 'curl -ksSf --max-time 2 https://198.51.100.10:28443/ >/dev/null'; then echo 'MASQUE failed open'; exit 1; fi
 if ip netns exec client curl -ksSf --max-time 2 https://198.51.100.10:28443/ >/dev/null; then echo 'Amnezia failed open'; exit 1; fi
@@ -186,13 +262,23 @@ cat > /tmp/masque.toml <<EOF
 cert_path = "/tmp/cert.pem"
 key_path = "/tmp/key.pem"
 [[listeners]]
-listen_addr = "127.0.0.1:24445"
+listen_addr = "10.77.1.1:24445"
 transport = "http2"
 [listeners.auth]
 enabled = true
 mode = "basic"
 [[listeners.auth.users]]
 id = "b4309c47-55a8-5f4a-900f-821896e447a1"
+username = "test"
+password_hash = "$hash"
+[[listeners]]
+listen_addr = "10.77.1.1:24445"
+transport = "http3"
+[listeners.auth]
+enabled = true
+mode = "basic"
+[[listeners.auth.users]]
+id = "12774860-e9c5-412e-9de6-dbebf5e86497"
 username = "test"
 password_hash = "$hash"
 [tcp_proxy]
@@ -206,20 +292,28 @@ enabled = false
 EOF
 chgrp masque /tmp/masque.toml /tmp/key.pem
 chmod 640 /tmp/masque.toml /tmp/key.pem
-su -s /bin/sh masque -c '/test-masque -c /tmp/masque.toml --status-socket /tmp/masque-run/status.sock' >/tmp/masque.log 2>&1 &
-sleep 1
+for proto in tcp udp; do
+ iptables -t raw -A PREROUTING -i clientwire -p "$proto" --dport 24445 -j CT --notrack
+ iptables -t raw -A OUTPUT -o clientwire -p "$proto" --sport 24445 -j CT --notrack
+ iptables -t mangle -A OUTPUT -o clientwire -p "$proto" --sport 24445 -m mark --mark 0x40000000/0x40000000
+done
 `
+		launch := "/test-masque --transport-socket-mark 1073741824 -c /tmp/masque.toml --status-socket /tmp/masque-run/status.sock"
 		if masqueProbe != "" {
 			web = strings.Replace(web, "[ip_proxy]\nenabled = false", cascadeConnectIPConfig, 1)
-			web = strings.Replace(web, "su -s /bin/sh masque -c '/test-masque -c /tmp/masque.toml --status-socket /tmp/masque-run/status.sock' >/tmp/masque.log 2>&1 &",
-				"systemd-run --quiet --unit=fixture-masque --property=User=masque --property=AmbientCapabilities=CAP_NET_ADMIN /test-masque -c /tmp/masque.toml --status-socket /tmp/masque-run/status.sock", 1)
+			web = strings.Replace(web, "[udp_proxy]\nenabled = false", "[udp_proxy]\nenabled = true\nallow_targets = [\"198.51.100.10/32\", \"192.0.2.2/32\"]\ndeny_targets = []", 1)
+			web += "systemd-run --quiet --unit=fixture-masque --property=User=masque --property=AmbientCapabilities=CAP_NET_ADMIN " + launch + "\n"
 			web += cascadeConnectIPSetup
 			verify = strings.Replace(verify, "ip link del lz-awg-out", cascadeConnectIPVerify, 1)
+		} else {
+			web += "install -m 755 /test-masque /tmp/marked-masque\nsetcap cap_net_raw+ep /tmp/marked-masque\n"
+			web += "su -s /bin/sh masque -c '" + strings.Replace(launch, "/test-masque", "/tmp/marked-masque", 1) + "' >/tmp/masque.log 2>&1 &\nsleep 1\n"
 		}
 		setup += web
-		probe := "curl -ksSf --max-time 5 --proxy-insecure --proxy-http2 -x https://127.0.0.1:24445 --proxy-user test:test-pass https://198.51.100.10:28443/ >/dev/null"
+		probe := "ip netns exec client curl -ksSf --max-time 5 --proxy-insecure --proxy-http2 -x https://10.77.1.1:24445 --proxy-user test:test-pass https://198.51.100.10:28443/ >/dev/null"
 		direct := strings.Replace(probe, "198.51.100.10", "192.0.2.2", 1)
-		verify = strings.Replace(verify, "ip link del lz-awg-out", probe+" || { cat /tmp/masque.log; exit 1; }\nip link del lz-awg-out\nif "+probe+"; then echo 'MASQUE CONNECT failed open'; exit 1; fi\n"+direct, 1)
+		verify = strings.Replace(verify, "ip link del lz-awg-out", probe+" || { cat /tmp/masque.log 2>/dev/null || journalctl -u fixture-masque --no-pager; exit 1; }\n"+
+			"iptables -t mangle -nvxL OUTPUT | awk '/spt:24445/ && $1 > 0 {ok=1} END {exit !ok}'\nip link del lz-awg-out\nif "+probe+"; then echo 'MASQUE CONNECT failed open'; exit 1; fi\n"+direct, 1)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -257,6 +351,10 @@ sleep 1
 		})
 		args = []string{"exec", "-i", id, "/bin/sh", "-s"}
 		setup = `set -eu
+for i in $(seq 1 50); do
+ test ! -S /run/systemd/private || break
+ sleep 0.1
+done
 state=$(systemctl is-system-running --wait || :)
 case "$state" in running|degraded) ;; *) echo "Fixture systemd is $state" >&2; exit 1 ;; esac
 apt-get update -qq
@@ -266,6 +364,8 @@ umask 077
 ufw default deny incoming
 ufw default deny routed
 ufw allow in on clientwire from 10.77.1.2 to 10.77.1.1 port 51821 proto udp
+ufw allow in on clientwire from 10.77.1.2 to 10.77.1.1 port 24445 proto tcp
+ufw allow in on clientwire from 10.77.1.2 to 10.77.1.1 port 24445 proto udp
 ufw route allow in on awg0 out on lz-awg-out from 10.8.1.0/24 to 198.51.100.10 port 28443 proto tcp
 ufw route allow in on awg0 out on wan from 10.8.1.0/24 to 192.0.2.2 port 28443 proto tcp
 ufw route allow in on masque0 out on lz-awg-out from 10.89.0.0/24 to 198.51.100.10 port 28444 proto udp
@@ -315,20 +415,27 @@ while True:
 ' >/tmp/fixture-ip-peers &
 iptables -t nat -A POSTROUTING -s 10.89.0.0/24 -o wan -j MASQUERADE
 sleep 1
+probe_connect_udp() {
+ printf 'test-pass\n' | ip netns exec client timeout 12 /test-masque-probe fixture:24445 --transport http3 --resolve 10.77.1.1 --insecure --username test --password-stdin --skip-tcp --udp-target "$1:28444" --udp-mode echo
+}
 probe_connect_ip() {
- printf 'test-pass\n' | timeout 12 /test-masque-probe fixture:24445 --transport http2 --resolve 127.0.0.1 --insecure --username test --password-stdin --skip-tcp --skip-udp --connect-ip --ip-target "$1:28444" --ip-mode echo
+ printf 'test-pass\n' | ip netns exec client timeout 12 /test-masque-probe fixture:24445 --transport http2 --resolve 10.77.1.1 --insecure --username test --password-stdin --skip-tcp --skip-udp --connect-ip --ip-target "$1:28444" --ip-mode echo
 }
 `
 
-const cascadeConnectIPVerify = `probe_connect_ip 198.51.100.10
+const cascadeConnectIPVerify = `probe_connect_udp 198.51.100.10
+iptables -t mangle -nvxL OUTPUT | awk '/udp spt:24445/ && $1 > 0 {ok=1} END {exit !ok}'
+probe_connect_ip 198.51.100.10
 grep -Fxq 10.200.0.2 /tmp/fixture-ip-peers
 ufw reload
 probe_connect_ip 198.51.100.10
 ip link del lz-awg-out
 ufw reload
 before=$(wc -l </tmp/fixture-ip-peers)
+if probe_connect_udp 198.51.100.10; then echo 'CONNECT-UDP failed open'; exit 1; fi
 if probe_connect_ip 198.51.100.10; then echo 'CONNECT-IP failed open'; exit 1; fi
 test "$before" -eq "$(wc -l </tmp/fixture-ip-peers)"
 probe_connect_ip 192.0.2.2
+probe_connect_udp 192.0.2.2
 grep -Fxq 192.0.2.1 /tmp/fixture-ip-peers
 `

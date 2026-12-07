@@ -5,6 +5,192 @@ export LAZGATE_PROCEDURE_PATH
 exec python3 - 'caddy' "$@" 3<&0 <<'LAZGATE_UNINSTALL_PYTHON'
 UFW_CHANGE_SOURCE = __import__('base64').b64decode('IiIiQ2hhbmdlIG9uZSBwbGFubmVkIFVGVyBydWxlIHdpdGhvdXQgcmVwbGFjaW5nIGZvcmVpZ24gcnVsZXMgb3IgcmVsb2FkaW5nLiIiIgppbXBvcnQgZmNudGwKaW1wb3J0IGhhc2hsaWIKaW1wb3J0IG9zCmltcG9ydCBydW5weQppbXBvcnQgc3RhdAppbXBvcnQgc2hsZXgKaW1wb3J0IHN1YnByb2Nlc3MKaW1wb3J0IHN5cwoKaW1wb3J0IHVmdy5iYWNrZW5kX2lwdGFibGVzCmltcG9ydCB1ZncuY29tbW9uCmltcG9ydCB1ZncudXRpbAoKCmRlZiBhc3NlcnRfc2NvcGVkX2RlbHRhKGJlZm9yZSwgYWZ0ZXIsIGV4cGVjdGVkLCBydWxlLCByZW1vdmUpOgogICAgIyBVRlcgcmVnZW5lcmF0ZXMgdGhlIGVudGlyZSBmaWxlIGZyb20gaXRzIENMSSB0dXBsZXMuIEV2ZW4gYW4KICAgICMgYXBwYXJlbnRseSBoYXJtbGVzcyBDTEkgYXBwZW5kIGNhbiBkaXNjYXJkIGhhbmQtd3JpdHRlbiBydWxlcy4KICAgIG9sZCA9IFtsaW5lIGZvciBsaW5lIGluIGJlZm9yZS5zcGxpdGxpbmVzKCkgaWYgbGluZS5zdHJpcCgpXQogICAgbmV3ID0gW2xpbmUgZm9yIGxpbmUgaW4gYWZ0ZXIuc3BsaXRsaW5lcygpIGlmIGxpbmUuc3RyaXAoKV0KICAgIGxhcmdlciwgc21hbGxlciA9IChvbGQsIG5ldykgaWYgcmVtb3ZlIGVsc2UgKG5ldywgb2xkKQogICAgbWFya2VyID0gJyBjb21tZW50PScgKyBydWxlLmNvbW1lbnQKICAgIGxvY2F0aW9ucyA9IFtpIGZvciBpLCBsaW5lIGluIGVudW1lcmF0ZShsYXJnZXIpCiAgICAgICAgICAgICAgICAgaWYgbGluZS5zdGFydHN3aXRoKCcjIyMgdHVwbGUgIyMjICcpIGFuZCBsaW5lLmVuZHN3aXRoKG1hcmtlcildCiAgICBpZiBsZW4obG9jYXRpb25zKSA9PSAxOgogICAgICAgIGluZGV4ID0gbG9jYXRpb25zWzBdCiAgICAgICAgaWYgKGluZGV4ICsgMSA8IGxlbihsYXJnZXIpIGFuZCBzaGxleC5zcGxpdChsYXJnZXJbaW5kZXggKyAxXSkgPT0gZXhwZWN0ZWQKICAgICAgICAgICAgICAgIGFuZCBsYXJnZXJbOmluZGV4XSArIGxhcmdlcltpbmRleCArIDI6XSA9PSBzbWFsbGVyKToKICAgICAgICAgICAgcmV0dXJuCiAgICByYWlzZSBSdW50aW1lRXJyb3IoJ1VGVyB3b3VsZCByZXdyaXRlIHVucmVsYXRlZCBwZXJzaXN0ZW50IGZpcmV3YWxsIGNvbmZpZ3VyYXRpb24nKQoKCmRlZiByZWFkX3J1bGVfZmlsZShwYXRoKToKICAgIHdpdGggb3MuZmRvcGVuKG9zLm9wZW4ocGF0aCwgb3MuT19SRE9OTFkgfCBvcy5PX05PRk9MTE9XKSwgJ3JiJykgYXMgcnVsZXM6CiAgICAgICAgaW5mbyA9IG9zLmZzdGF0KHJ1bGVzLmZpbGVubygpKQogICAgICAgIGlmIG5vdCBzdGF0LlNfSVNSRUcoaW5mby5zdF9tb2RlKSBvciBpbmZvLnN0X3VpZCAhPSAwIG9yIGluZm8uc3RfbW9kZSAmIDBvMDIyOgogICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ3Vuc2FmZSBVRlcgcnVsZXMgZmlsZScpCiAgICAgICAgcmV0dXJuIHJ1bGVzLnJlYWQoKQoKCmRlZiBjaGFuZ2UoKToKICAgIG9wZXJhdGlvbiwgZmFtaWx5LCBleHBlY3RlZF9kaWdlc3QsICphcmdzID0gc3lzLmFyZ3ZbMTpdCiAgICBpZiBvcGVyYXRpb24gbm90IGluICgnYXBwZW5kJywgJ3ZlcmlmeScsICd2ZXJpZnktYWJzZW50JywgJ3JlbW92ZScpIG9yIGZhbWlseSBub3QgaW4gKCc0JywgJzYnKSBvciBub3QgYXJnczoKICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ2ludmFsaWQgVUZXIHJ1bGUgY2hhbmdlIHJlcXVlc3QnKQogICAgaWYgb3MuZ2V0ZXVpZCgpICE9IDA6CiAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdVRlcgcnVsZSBjaGFuZ2UgcmVxdWlyZXMgcm9vdCcpCgogICAgIyBNYXRjaCB0aGUgVUZXIENMSSdzIFBPU0lYIHJlY29yZCBsb2NrLiBmbG9jaygyKSB3b3VsZCBub3Qgc2VyaWFsaXplCiAgICAjIHdpdGggVUZXLiBBY3F1aXJlIGJlZm9yZSB0aGUgQ0xJIGNvbnN0cnVjdHMgaXRzIGJhY2tlbmQgYW5kIHJlYWRzIGZpbGVzLgogICAgd2l0aCBvcy5mZG9wZW4ob3Mub3BlbignL3J1bi91ZncubG9jaycsIG9zLk9fQ1JFQVQgfCBvcy5PX1JEV1IgfCBvcy5PX05PRk9MTE9XLCAwbzYwMCksICdyKycpIGFzIGxvY2s6CiAgICAgICAgaW5mbyA9IG9zLmZzdGF0KGxvY2suZmlsZW5vKCkpCiAgICAgICAgaWYgbm90IHN0YXQuU19JU1JFRyhpbmZvLnN0X21vZGUpIG9yIGluZm8uc3RfdWlkICE9IDAgb3IgaW5mby5zdF9tb2RlICYgMG8wMjI6CiAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcigndW5zYWZlIFVGVyBsb2NrJykKICAgICAgICBmY250bC5sb2NrZihsb2NrLCBmY250bC5MT0NLX0VYKQogICAgICAgIHBhdGggPSAnL2V0Yy91ZncvdXNlcjYucnVsZXMnIGlmIGZhbWlseSA9PSAnNicgZWxzZSAnL2V0Yy91ZncvdXNlci5ydWxlcycKICAgICAgICBkaWdlc3QgPSBoYXNobGliLnNoYTI1NihyZWFkX3J1bGVfZmlsZShwYXRoKSkuaGV4ZGlnZXN0KCkKICAgICAgICBpZiBkaWdlc3QgIT0gZXhwZWN0ZWRfZGlnZXN0OgogICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ1VGVyBwZXJtYW5lbnQgcnVsZXMgY2hhbmdlZCBzaW5jZSBwbGFubmluZycpCgogICAgICAgIGRlZiBpbmhlcml0ZWRfbG9jayhsb2NrZmlsZSwgZHJ5cnVuKToKICAgICAgICAgICAgaWYgbG9ja2ZpbGUgIT0gJy9ydW4vdWZ3LmxvY2snIG9yIGRyeXJ1bjoKICAgICAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcigndW5leHBlY3RlZCBVRlcgbG9jayBwYXJhbWV0ZXJzJykKICAgICAgICAgICAgcmV0dXJuIGxvY2sKCiAgICAgICAgIyBUaGUgQ0xJIHJ1bnMgaW4gdGhpcyBwcm9jZXNzLCB1bmRlciB0aGUgbG9jayBhbHJlYWR5IGFjcXVpcmVkLgogICAgICAgIHVmdy51dGlsLmNyZWF0ZV9sb2NrID0gaW5oZXJpdGVkX2xvY2sKICAgICAgICB1ZncudXRpbC5yZWxlYXNlX2xvY2sgPSBsYW1iZGEgX2xvY2s6IE5vbmUKICAgICAgICBiYWNrZW5kID0gdWZ3LmJhY2tlbmRfaXB0YWJsZXMuVUZXQmFja2VuZElwdGFibGVzCiAgICAgICAgc2V0X3J1bGUgPSBiYWNrZW5kLnNldF9ydWxlCiAgICAgICAgZXhlY3V0ZWQgPSBGYWxzZQoKICAgICAgICBkZWYgZ3VhcmRlZF9zZXRfcnVsZShzZWxmLCBydWxlLCBhbGxvd19yZWxvYWQ9VHJ1ZSk6CiAgICAgICAgICAgIG5vbmxvY2FsIGV4ZWN1dGVkCiAgICAgICAgICAgIGlmIGV4ZWN1dGVkIG9yIHNlbGYuZmlsZXNbJ3J1bGVzNicgaWYgcnVsZS52NiBlbHNlICdydWxlcyddICE9IHBhdGg6CiAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ3VuZXhwZWN0ZWQgVUZXIHJ1bGVzIGZpbGUgb3IgcmVwZWF0ZWQgb3BlcmF0aW9uJykKICAgICAgICAgICAgZXhlY3V0ZWQgPSBUcnVlCiAgICAgICAgICAgIHJlbW92ZSA9IG9wZXJhdGlvbiA9PSAncmVtb3ZlJwogICAgICAgICAgICBlbmFibGVkID0gc2VsZi5pc19lbmFibGVkKCkKICAgICAgICAgICAgbW9kZSA9IG9zLmVudmlyb24uZ2V0KCdMQVpHQVRFX0VYUEVDVEVEX1VGV19NT0RFJywgJycpCiAgICAgICAgICAgIGlmIG1vZGUgYW5kIG1vZGUgIT0gKCdhY3RpdmUnIGlmIGVuYWJsZWQgZWxzZSAnaW5hY3RpdmUnKToKICAgICAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcignVUZXIG1vZGUgY2hhbmdlZCBzaW5jZSBwbGFubmluZycpCiAgICAgICAgICAgIGlmIGJvb2wocnVsZS52NikgIT0gKGZhbWlseSA9PSAnNicpOgogICAgICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdVRlcgc3RhdGUgb3IgSVAgZmFtaWx5IGNoYW5nZWQnKQogICAgICAgICAgICBpZiBib29sKHJ1bGUucmVtb3ZlKSAhPSByZW1vdmUgb3IgcnVsZS5wb3NpdGlvbiAhPSAwIG9yIHJ1bGUuYWN0aW9uICE9ICdhbGxvdyc6CiAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ3JlcXVlc3QgaXMgbm90IGEgc2NvcGVkIFVGVyBhbGxvdyBjaGFuZ2UnKQogICAgICAgICAgICBpZiBub3QgcnVsZS5nZXRfY29tbWVudCgpLnN0YXJ0c3dpdGgoJ2xhemdhdGUtJyk6CiAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ21pc3NpbmcgVUZXIHJlc291cmNlIG1hcmtlcicpCiAgICAgICAgICAgIHJ1bGUubm9ybWFsaXplKCkKICAgICAgICAgICAgZGVmIG1hdGNoZXMoKToKICAgICAgICAgICAgICAgIGZvdW5kID0gW10KICAgICAgICAgICAgICAgIGZvciBleGlzdGluZyBpbiBzZWxmLnJ1bGVzNiBpZiBydWxlLnY2IGVsc2Ugc2VsZi5ydWxlczoKICAgICAgICAgICAgICAgICAgICBleGlzdGluZy5ub3JtYWxpemUoKQogICAgICAgICAgICAgICAgICAgIG1hdGNoID0gdWZ3LmNvbW1vbi5VRldSdWxlLm1hdGNoKGV4aXN0aW5nLCBydWxlKQogICAgICAgICAgICAgICAgICAgIGlmIG1hdGNoIDw9IDA6CiAgICAgICAgICAgICAgICAgICAgICAgIGZvdW5kLmFwcGVuZChtYXRjaCkKICAgICAgICAgICAgICAgIHJldHVybiBmb3VuZAoKICAgICAgICAgICAgZXhpc3RpbmcgPSBtYXRjaGVzKCkKICAgICAgICAgICAgaWYgZXhpc3Rpbmcgbm90IGluIChbXSwgWzBdKToKICAgICAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcignVUZXIHJ1bGUgaGFzIGV4dGVybmFsIG9yIHVuY2VydGFpbiBvd25lcnNoaXAnKQoKICAgICAgICAgICAgZXhlY3V0YWJsZSA9IHNlbGYuaXA2dGFibGVzIGlmIHJ1bGUudjYgZWxzZSBzZWxmLmlwdGFibGVzCiAgICAgICAgICAgIHByZWZpeCA9ICd1Znc2JyBpZiBydWxlLnY2IGVsc2UgJ3VmdycKICAgICAgICAgICAgc3VmZml4ID0gJ2ZvcndhcmQnIGlmIHJ1bGUuZm9yd2FyZCBlbHNlICdvdXRwdXQnIGlmIHJ1bGUuZGlyZWN0aW9uID09ICdvdXQnIGVsc2UgJ2lucHV0JwogICAgICAgICAgICBjaGFpbiA9IHByZWZpeCArICctdXNlci0nICsgc3VmZml4CiAgICAgICAgICAgICMgVGhlIHN0b2NrIGFwcGVuZCBjb2RlIHJlbW92ZXMgdW5xdWFsaWZpZWQgUkVUVVJOcyBmcm9tIHRoZQogICAgICAgICAgICAjIHRhcmdldCBjaGFpbi4gUHJlc2VydmUgc3VjaCBydWxlcyBieSByZWZ1c2luZyB0aGlzIGxheW91dC4KICAgICAgICAgICAgaWYgZW5hYmxlZDoKICAgICAgICAgICAgICAgIGNoYWluX3J1bGVzID0gc3VicHJvY2Vzcy5jaGVja19vdXRwdXQoW2V4ZWN1dGFibGUsICctdycsICc1JywgJy1TJywgY2hhaW5dLCB0ZXh0PVRydWUpCiAgICAgICAgICAgICAgICBpZiAnLUEgJyArIGNoYWluICsgJyAtaiBSRVRVUk4nIGluIGNoYWluX3J1bGVzLnNwbGl0bGluZXMoKToKICAgICAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ1VGVyB1c2VyIGNoYWluIGNvbnRhaW5zIGFuIGV4dGVybmFsIFJFVFVSTicpCiAgICAgICAgICAgIGVsc2U6CiAgICAgICAgICAgICAgICBydWxlcyA9IHN1YnByb2Nlc3MuY2hlY2tfb3V0cHV0KFtleGVjdXRhYmxlLCAnLXcnLCAnNScsICctUyddLCB0ZXh0PVRydWUpLnNwbGl0bGluZXMoKQogICAgICAgICAgICAgICAgaWYgJy1OICcgKyBjaGFpbiBpbiBydWxlczoKICAgICAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ1VGVyByZXBvcnRzIGRpc2FibGVkIGJ1dCBpdHMgbGl2ZSB1c2VyIGNoYWluIHJlbWFpbnMnKQoKICAgICAgICAgICAgcmVuZGVyZWQgPSBzZWxmLl9nZXRfcnVsZXNfZnJvbV9mb3JtYXR0ZWQoCiAgICAgICAgICAgICAgICAnLUEgJyArIGNoYWluICsgJyAnICsgcnVsZS5mb3JtYXRfcnVsZSgpICsgJ1xuJywgcHJlZml4LCBzdWZmaXgpCiAgICAgICAgICAgIGlmIGxlbihyZW5kZXJlZCkgIT0gMToKICAgICAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcignVUZXIHJ1bGUgZXhwYW5kcyBpbnRvIG11bHRpcGxlIHJ1bGVzJykKICAgICAgICAgICAgZXhwZWN0ZWQgPSBzaGxleC5zcGxpdChyZW5kZXJlZFswXSkKICAgICAgICAgICAgaWYgZXhwZWN0ZWRbOjJdICE9IFsnLUEnLCBjaGFpbl06CiAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ3VuZXhwZWN0ZWQgVUZXIHJ1bGUgdGFyZ2V0JykKICAgICAgICAgICAgY2hlY2sgPSBbZXhlY3V0YWJsZSwgJy13JywgJzUnLCAnLUMnLCBjaGFpbiwgKmV4cGVjdGVkWzI6XV0KICAgICAgICAgICAgZGVmIGxpdmUoKToKICAgICAgICAgICAgICAgIHJjID0gc3VicHJvY2Vzcy5ydW4oY2hlY2ssIHN0ZG91dD1zdWJwcm9jZXNzLkRFVk5VTEwsIHN0ZGVycj1zdWJwcm9jZXNzLkRFVk5VTEwpLnJldHVybmNvZGUKICAgICAgICAgICAgICAgIGlmIHJjIG5vdCBpbiAoMCwgMSk6CiAgICAgICAgICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdjYW5ub3QgdmVyaWZ5IGxpdmUgVUZXIHJ1bGUnKQogICAgICAgICAgICAgICAgcmV0dXJuIHJjID09IDAKCiAgICAgICAgICAgIGlmIGVuYWJsZWQgYW5kIGxpdmUoKSAhPSBib29sKGV4aXN0aW5nKToKICAgICAgICAgICAgICAgICMgVGhlIGxpZmVjeWNsZSBzYXZlZCBvd25lcnNoaXAgaW50ZW50IGJlZm9yZSBlbnRlcmluZyBoZXJlLgogICAgICAgICAgICAgICAgIyBSZWNvdmVyIHRoZSB3cml0ZS1maWxlL2tlcm5lbCBib3VuZGFyeSB1c2luZyBvbmx5IHRoYXQgZXhhY3QKICAgICAgICAgICAgICAgICMgbWFya2VkIHJ1bGU7IG5ldmVyIHJlbG9hZCBhIHNuYXBzaG90IG92ZXIgbGF0ZXIgY2hhbmdlcy4KICAgICAgICAgICAgICAgIGlmIG9wZXJhdGlvbiA9PSAnYXBwZW5kJyBhbmQgZXhpc3RpbmcgPT0gWzBdIGFuZCBub3Qgc2VsZi5fbmVlZF9yZWxvYWQocnVsZS52Nik6CiAgICAgICAgICAgICAgICAgICAgc3VicHJvY2Vzcy5jaGVja19jYWxsKFtleGVjdXRhYmxlLCAnLXcnLCAnNScsICpleHBlY3RlZF0pCiAgICAgICAgICAgICAgICAgICAgaWYgbm90IGxpdmUoKToKICAgICAgICAgICAgICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdVRlcgcGVuZGluZyBydWxlIHdhcyBub3QgcmVzdG9yZWQgaW4gdGhlIGtlcm5lbCcpCiAgICAgICAgICAgICAgICAgICAgcmV0dXJuICdVRlcgcGVuZGluZyBsaXZlIGFwcGVuZCByZWNvdmVyZWQnCiAgICAgICAgICAgICAgICAjIFdpdGggbm8gcGVyc2lzdGVudCB0dXBsZSwgVUZXJ3MgbGl2ZSBydWxlIGNhcnJpZXMgbm8gdW5pcXVlCiAgICAgICAgICAgICAgICAjIG93bmVyc2hpcCBtYXJrZXIuIEFuIGVxdWl2YWxlbnQgcnVsZSBtYXkgbm93IGJlIGZvcmVpZ247CiAgICAgICAgICAgICAgICAjIHJldGFpbiBpdCBhbmQgdGhlIHBlbmRpbmcgaW50ZW50IGluc3RlYWQgb2YgZ3Vlc3NpbmcuCiAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ1VGVyBwZXJtYW5lbnQgYW5kIGxpdmUgcnVsZSBwcmVzZW5jZSBkaWZmZXJzJykKICAgICAgICAgICAgaWYgb3BlcmF0aW9uIGluICgndmVyaWZ5JywgJ3ZlcmlmeS1hYnNlbnQnKToKICAgICAgICAgICAgICAgIGlmIGJvb2woZXhpc3RpbmcpICE9IChvcGVyYXRpb24gPT0gJ3ZlcmlmeScpOgogICAgICAgICAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcignVUZXIHJ1bGUgZG9lcyBub3QgaGF2ZSB0aGUgY29uZmlybWVkIHByZXNlbmNlJykKICAgICAgICAgICAgICAgIHJldHVybiAnVUZXIHJlc291cmNlIHZlcmlmaWVkJwogICAgICAgICAgICBpZiBib29sKGV4aXN0aW5nKSAhPSByZW1vdmU6CiAgICAgICAgICAgICAgICByZXR1cm4gJ1VGVyByZXNvdXJjZSBhbHJlYWR5IGluIHJlcXVlc3RlZCBzdGF0ZScKICAgICAgICAgICAgaWYgZW5hYmxlZCBhbmQgc2VsZi5fbmVlZF9yZWxvYWQocnVsZS52Nik6CiAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ2NoYW5nZSByZXF1aXJlcyByZWxvYWRpbmcgVUZXJykKICAgICAgICAgICAgd3JpdGVfcnVsZXMgPSBzZWxmLl93cml0ZV9ydWxlcwoKICAgICAgICAgICAgZGVmIHdyaXRlX2FuZF92YWxpZGF0ZSh2Nik6CiAgICAgICAgICAgICAgICBpZiBib29sKHY2KSAhPSAoZmFtaWx5ID09ICc2Jyk6CiAgICAgICAgICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdVRlcgY2hhbmdlZCB0aGUgdGFyZ2V0IHJ1bGVzIGZpbGUnKQogICAgICAgICAgICAgICAgYmVmb3JlID0gcmVhZF9ydWxlX2ZpbGUocGF0aCkKICAgICAgICAgICAgICAgIGlmIGhhc2hsaWIuc2hhMjU2KGJlZm9yZSkuaGV4ZGlnZXN0KCkgIT0gZXhwZWN0ZWRfZGlnZXN0OgogICAgICAgICAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcignVUZXIHBlcm1hbmVudCBydWxlcyBjaGFuZ2VkIGJlZm9yZSB3cml0ZScpCiAgICAgICAgICAgICAgICBwYXJ0cyA9IFtdCiAgICAgICAgICAgICAgICB3cml0ZXIgPSB1ZncudXRpbC53cml0ZV90b19maWxlCiAgICAgICAgICAgICAgICB0cnk6CiAgICAgICAgICAgICAgICAgICAgc2VsZi5kcnlydW4gPSBUcnVlCiAgICAgICAgICAgICAgICAgICAgdWZ3LnV0aWwud3JpdGVfdG9fZmlsZSA9IGxhbWJkYSBfZmQsIHRleHQ6IHBhcnRzLmFwcGVuZCh0ZXh0KQogICAgICAgICAgICAgICAgICAgIHdyaXRlX3J1bGVzKHY2KQogICAgICAgICAgICAgICAgZmluYWxseToKICAgICAgICAgICAgICAgICAgICBzZWxmLmRyeXJ1biA9IEZhbHNlCiAgICAgICAgICAgICAgICAgICAgdWZ3LnV0aWwud3JpdGVfdG9fZmlsZSA9IHdyaXRlcgogICAgICAgICAgICAgICAgYXNzZXJ0X3Njb3BlZF9kZWx0YShiZWZvcmUuZGVjb2RlKCksICcnLmpvaW4ocGFydHMpLCBleHBlY3RlZCwgcnVsZSwgcmVtb3ZlKQogICAgICAgICAgICAgICAgaWYgcmVhZF9ydWxlX2ZpbGUocGF0aCkgIT0gYmVmb3JlOgogICAgICAgICAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcignVUZXIHBlcm1hbmVudCBydWxlcyBjaGFuZ2VkIGR1cmluZyBwcmV2aWV3JykKICAgICAgICAgICAgICAgIHdyaXRlX3J1bGVzKHY2KQogICAgICAgICAgICAgICAgYXNzZXJ0X3Njb3BlZF9kZWx0YShiZWZvcmUuZGVjb2RlKCksIHJlYWRfcnVsZV9maWxlKHBhdGgpLmRlY29kZSgpLCBleHBlY3RlZCwgcnVsZSwgcmVtb3ZlKQoKICAgICAgICAgICAgZGVmIGNoZWNrZWRfd3JpdGUodjY9RmFsc2UpOgogICAgICAgICAgICAgICAgdHJ5OgogICAgICAgICAgICAgICAgICAgIHdyaXRlX2FuZF92YWxpZGF0ZSh2NikKICAgICAgICAgICAgICAgIGV4Y2VwdCBFeGNlcHRpb24gYXMgZXJyb3I6CiAgICAgICAgICAgICAgICAgICAgIyBVRlcgMC4zNi4yIHN3YWxsb3dzIGdlbmVyaWMgX3dyaXRlX3J1bGVzIGVycm9ycyBiZWZvcmUKICAgICAgICAgICAgICAgICAgICAjIHByb2NlZWRpbmcgdG8gdGhlIGxpdmUgcnVsZSBjaGFuZ2UuIFVGV0Vycm9yIHByb3BhZ2F0ZXMuCiAgICAgICAgICAgICAgICAgICAgcmFpc2UgdWZ3LmNvbW1vbi5VRldFcnJvcihzdHIoZXJyb3IpKSBmcm9tIGVycm9yCgogICAgICAgICAgICBzZWxmLl93cml0ZV9ydWxlcyA9IGNoZWNrZWRfd3JpdGUKICAgICAgICAgICAgb3V0cHV0ID0gc2V0X3J1bGUoc2VsZiwgcnVsZSwgYWxsb3dfcmVsb2FkPUZhbHNlKQogICAgICAgICAgICBpZiBlbmFibGVkIGFuZCBsaXZlKCkgPT0gcmVtb3ZlOgogICAgICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdVRlcgY29tbWFuZCBkaWQgbm90IHByb2R1Y2UgdGhlIGV4cGVjdGVkIGxpdmUgcnVsZScpCiAgICAgICAgICAgIHNlbGYucnVsZXMgPSBbXQogICAgICAgICAgICBzZWxmLnJ1bGVzNiA9IFtdCiAgICAgICAgICAgIHNlbGYuX3JlYWRfcnVsZXMoKQogICAgICAgICAgICBpZiBtYXRjaGVzKCkgIT0gKFtdIGlmIHJlbW92ZSBlbHNlIFswXSk6CiAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ1VGVyBjb21tYW5kIGRpZCBub3QgcHJvZHVjZSB0aGUgZXhwZWN0ZWQgcGVybWFuZW50IHJ1bGUnKQogICAgICAgICAgICByZXR1cm4gb3V0cHV0CgogICAgICAgIGJhY2tlbmQuc2V0X3J1bGUgPSBndWFyZGVkX3NldF9ydWxlCiAgICAgICAgb3MuZW52aXJvbi5wb3AoJ1RFU1RTVEFURScsIE5vbmUpCiAgICAgICAgc3lzLmFyZ3YgPSBbJy91c3Ivc2Jpbi91ZncnLCAqYXJnc10KICAgICAgICB0cnk6CiAgICAgICAgICAgIHJ1bnB5LnJ1bl9wYXRoKCcvdXNyL3NiaW4vdWZ3JywgcnVuX25hbWU9J19fbWFpbl9fJykKICAgICAgICBleGNlcHQgU3lzdGVtRXhpdCBhcyBlcnJvcjoKICAgICAgICAgICAgaWYgZXJyb3IuY29kZSBub3QgaW4gKDAsIE5vbmUpOgogICAgICAgICAgICAgICAgcmFpc2UKICAgICAgICAgICAgaWYgbm90IGV4ZWN1dGVkOgogICAgICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdVRlcgZGlkIG5vdCBleGVjdXRlIHRoZSBzZWxlY3RlZCBydWxlIG9wZXJhdGlvbicpIGZyb20gZXJyb3IKCgppZiBfX25hbWVfXyA9PSAnX19tYWluX18nOgogICAgY2hhbmdlKCkK').decode()
 UFW_STOCK_HOOKS_SOURCE = __import__('base64').b64decode('c2V0IC1ldQpzdGF0ZT0kKHN5c3RlbWN0bCBzaG93IGZpcmV3YWxsZC5zZXJ2aWNlIC1wIEFjdGl2ZVN0YXRlIC0tdmFsdWUpCmNhc2UgIiRzdGF0ZSIgaW4KIGluYWN0aXZlfGZhaWxlZCkgOzsKICopIHByaW50ZiAnJXNcbicgJ1VGVyBhcHBlbmQgdW5hdmFpbGFibGU6IGZpcmV3YWxsZCBpcyBhY3RpdmUgb3IgdHJhbnNpdGlvbmluZycgPiYyOyBleGl0IDEgOzsKZXNhYwptYW5hZ2U9JChhd2sgLUY9ICcvXltbOnNwYWNlOl1dKk1BTkFHRV9CVUlMVElOU1tbOnNwYWNlOl1dKj0vIHtnc3ViKC9bWzpzcGFjZTpdXS8sICIiLCAkMik7cHJpbnQgJDJ9JyAvZXRjL2RlZmF1bHQvdWZ3KQpjYXNlICIkbWFuYWdlIiBpbiBubykgOzsgKikKIHByaW50ZiAnJXNcbicgJ1VGVyBpbnRlZ3JhdGlvbiByZXF1aXJlcyBNQU5BR0VfQlVJTFRJTlM9bm8gdG8gcHJlc2VydmUgVlBOIGFuZCBjYXNjYWRlIGhvb2tzJyA+JjIKIGV4aXQgMSA7Owplc2FjCnBhY2thZ2VkPSQoZHBrZy1xdWVyeSAtVyAtZj0nJHtDb25mZmlsZXN9JyB1ZncpCmZvciBmaWxlIGluIGJlZm9yZS5pbml0IGFmdGVyLmluaXQgYmVmb3JlLnJ1bGVzIGFmdGVyLnJ1bGVzIGJlZm9yZTYucnVsZXMgYWZ0ZXI2LnJ1bGVzOyBkbwogcGF0aD0iL2V0Yy91ZncvJGZpbGUiCiBpZiAhIHRlc3QgLWUgIiRwYXRoIiAmJiAhIHRlc3QgLUwgIiRwYXRoIjsgdGhlbgogIGNhc2UgIiRmaWxlIiBpbiAqLmluaXQpIGNvbnRpbnVlIDs7IGVzYWMKIGZpCiBpZiAhIHRlc3QgLUwgIiRwYXRoIjsgdGhlbgogIGlmIGNtcCAtcyAiL3Vzci9zaGFyZS91ZncvaXB0YWJsZXMvJGZpbGUiICIkcGF0aCIgfHwgY21wIC1zICIvdXNyL3NoYXJlL3Vmdy8kZmlsZSIgIiRwYXRoIjsgdGhlbgogICBjb250aW51ZQogIGZpCiBmaQogZXhwZWN0ZWQ9JChwcmludGYgJyVzXG4nICIkcGFja2FnZWQiIHwgYXdrIC12IGZpbGU9IiRwYXRoIiAnJDEgPT0gZmlsZSAmJiBORiA9PSAyIHtwcmludCAkMn0nKQogaWYgdGVzdCAtbiAiJGV4cGVjdGVkIiAmJiAhIHRlc3QgLUwgIiRwYXRoIjsgdGhlbgogIGFjdHVhbD0kKG1kNXN1bSAiJHBhdGgiKQogIGlmIHRlc3QgIiR7YWN0dWFsJSUgKn0iID0gIiRleHBlY3RlZCI7IHRoZW4gY29udGludWU7IGZpCiBmaQogcHJpbnRmICclc1xuJyAiVUZXIGFwcGVuZCB1bmF2YWlsYWJsZTogJHBhdGggZGlmZmVycyBmcm9tIHRoZSBwYWNrYWdlZCBmaWx0ZXIgaG9va3MiID4mMjsgZXhpdCAxCmRvbmUKaWYgISBjb21tYW5kIC12IG5mdCA+L2Rldi9udWxsOyB0aGVuCiBiYWNrZW5kPSQoaXB0YWJsZXMgLS12ZXJzaW9uKQogY2FzZSAiJGJhY2tlbmQiIGluICpuZl90YWJsZXMqKQogIHByaW50ZiAnJXNcbicgJ1VGVyBpbnRlZ3JhdGlvbiByZXF1aXJlcyB0aGUgbmZ0IGNvbW1hbmQgdG8gaW5zcGVjdCBuZXRmaWx0ZXIgaG9va3MnID4mMgogIGV4aXQgMSA7OwogZXNhYwplbHNlCiBuZnRfcnVsZXM9JChuZnQgLWogLXQgbGlzdCBydWxlc2V0KQogcHJpbnRmICclc1xuJyAiJG5mdF9ydWxlcyIgfCBweXRob24zIC1jICcKaW1wb3J0IGpzb24KaW1wb3J0IHN5cwoKcHJpb3JpdGllcyA9IHsKICAgICJmaWx0ZXIiOiB7ImlucHV0IjogMCwgImZvcndhcmQiOiAwLCAib3V0cHV0IjogMH0sCiAgICAibmF0IjogeyJwcmVyb3V0aW5nIjogLTEwMCwgImlucHV0IjogMTAwLCAib3V0cHV0IjogLTEwMCwgInBvc3Ryb3V0aW5nIjogMTAwfSwKICAgICJtYW5nbGUiOiBkaWN0LmZyb21rZXlzKCgicHJlcm91dGluZyIsICJpbnB1dCIsICJmb3J3YXJkIiwgIm91dHB1dCIsICJwb3N0cm91dGluZyIpLCAtMTUwKSwKICAgICJyYXciOiBkaWN0LmZyb21rZXlzKCgicHJlcm91dGluZyIsICJvdXRwdXQiKSwgLTMwMCksCiAgICAic2VjdXJpdHkiOiBkaWN0LmZyb21rZXlzKCgiaW5wdXQiLCAiZm9yd2FyZCIsICJvdXRwdXQiKSwgNTApLAp9CmZvciBpdGVtIGluIGpzb24ubG9hZChzeXMuc3RkaW4pWyJuZnRhYmxlcyJdOgogICAgdGFibGUgPSBpdGVtLmdldCgidGFibGUiKQogICAgaWYgdGFibGUgaXMgbm90IE5vbmU6CiAgICAgICAgaWYgdGFibGUuZ2V0KCJmYW1pbHkiKSBub3QgaW4gKCJpcCIsICJpcDYiKSBvciB0YWJsZS5nZXQoIm5hbWUiKSBub3QgaW4gcHJpb3JpdGllcyBvciB0YWJsZS5nZXQoImZsYWdzIik6CiAgICAgICAgICAgIHN5cy5leGl0KCJVRlcgYXBwZW5kIHVuYXZhaWxhYmxlOiBub25zdGFuZGFyZCBuZnRhYmxlcyB0YWJsZSAiICsgc3RyKHRhYmxlKSkKICAgIGNoYWluID0gaXRlbS5nZXQoImNoYWluIikKICAgIGlmIGNoYWluIGlzIE5vbmUgb3IgImhvb2siIG5vdCBpbiBjaGFpbjoKICAgICAgICBjb250aW51ZQogICAgdGFibGUgPSBjaGFpbi5nZXQoInRhYmxlIikKICAgIGhvb2sgPSBjaGFpblsiaG9vayJdCiAgICBraW5kID0gIm5hdCIgaWYgdGFibGUgPT0gIm5hdCIgZWxzZSAicm91dGUiIGlmIHRhYmxlID09ICJtYW5nbGUiIGFuZCBob29rID09ICJvdXRwdXQiIGVsc2UgImZpbHRlciIKICAgIHByaW9yaXR5ID0gcHJpb3JpdGllcy5nZXQodGFibGUsIHt9KS5nZXQoaG9vaykKICAgICMgaXB0YWJsZXMgY3JlYXRlcyBmaXhlZCBiYXNlIGNoYWlucy4gQWRkaXRpb25hbCBob29rcyBjYW4gcnVuIGV2ZW4KICAgICMgd2hlbiB0aGV5IGFyZSBpbnZpc2libGUgdG8gdGhlIGlwdGFibGVzIGZpbHRlci1jaGFpbiB0cmF2ZXJzYWwuCiAgICBpZiAoY2hhaW4uZ2V0KCJmYW1pbHkiKSBub3QgaW4gKCJpcCIsICJpcDYiKSBvciBwcmlvcml0eSBpcyBOb25lCiAgICAgICAgICAgIG9yIGNoYWluLmdldCgibmFtZSIpICE9IGhvb2sudXBwZXIoKSBvciBjaGFpbi5nZXQoInR5cGUiKSAhPSBraW5kCiAgICAgICAgICAgIG9yIGNoYWluLmdldCgicHJpbyIpICE9IHByaW9yaXR5KToKICAgICAgICBzeXMuZXhpdCgiVUZXIGFwcGVuZCB1bmF2YWlsYWJsZTogbm9uc3RhbmRhcmQgbmZ0YWJsZXMgYmFzZSBjaGFpbiAiICsgc3RyKGNoYWluKSkKJwpmaQo=').decode()
+TRANSPORT_OWNER_FILE = __import__('base64').b64decode('L2V0Yy9sYXpnYXRlLWNhc2NhZGUvLnRyYW5zcG9ydC1ydWxlcw==').decode()
+MASQUE_RELEASE = __import__('base64').b64decode('djAuMi4wK21hc3F1ZS4wLjE1LjA=').decode()
+MASQUE_RELEASE_DOWNLOAD = __import__('base64').b64decode('IyBUaGUgY2FsbGVyIHN1cHBsaWVzIGEgcHJpdmF0ZSBzdGFnaW5nIGRpcmVjdG9yeSBhbmQgdGhlIGltbXV0YWJsZSByZWxlYXNlIHRhZy4KY2FzZSAiJCh1bmFtZSAtbSkiIGluIHg4Nl82NCkgYXJjaD14ODZfNjQ7OyBhYXJjaDY0fGFybTY0KSBhcmNoPWFhcmNoNjQ7OyAqKSBleGl0IDIzOzsgZXNhYwpjZCAiJHRtcCIKbmFtZT1sYXotbWFzcXVlLXNlcnZlci0kbWFzcXVlX3JlbGVhc2UtbGludXgtJGFyY2gKYmFzZT1odHRwczovL2dpdGh1Yi5jb20vcm8tZ3JpL2xhei1tYXNxdWUtc2VydmVyL3JlbGVhc2VzL2Rvd25sb2FkLyRtYXNxdWVfcmVsZWFzZQpjdXJsIC0tcHJvdG8gJz1odHRwcycgLS1wcm90by1yZWRpciAnPWh0dHBzJyAtZnNTTCAtLXJldHJ5IDMgLS1jb25uZWN0LXRpbWVvdXQgMTUgLS1tYXgtdGltZSAzMDAgIiRiYXNlLyRuYW1lLnRhci5neiIgLW8gIiRuYW1lLnRhci5neiIKY3VybCAtLXByb3RvICc9aHR0cHMnIC0tcHJvdG8tcmVkaXIgJz1odHRwcycgLWZzU0wgLS1yZXRyeSAzIC0tY29ubmVjdC10aW1lb3V0IDE1IC0tbWF4LXRpbWUgNjAgIiRiYXNlLyRuYW1lLnRhci5nei5zaGEyNTYiIC1vIGNoZWNrc3VtCmV4cGVjdGVkPSQoYXdrICdOUj09MSB7cHJpbnQgJDF9JyBjaGVja3N1bSkKcHJpbnRmICclcycgIiRleHBlY3RlZCIgfCBncmVwIC1FcSAnXlthLWZBLUYwLTldezY0fSQnCnByaW50ZiAnJXMgICVzXG4nICIkZXhwZWN0ZWQiICIkbmFtZS50YXIuZ3oiIHwgc2hhMjU2c3VtIC1jIC0KdGFyIC14emYgIiRuYW1lLnRhci5neiIgIiRuYW1lL2Jpbi9sYXotbWFzcXVlLXNlcnZlciIgIiRuYW1lL2Jpbi9sYXotbWFzcXVlLXByb2JlIgpmb3IgYmluYXJ5IGluIGxhei1tYXNxdWUtc2VydmVyIGxhei1tYXNxdWUtcHJvYmU7IGRvCiB0ZXN0IC1mICIkbmFtZS9iaW4vJGJpbmFyeSIgJiYgdGVzdCAhIC1MICIkbmFtZS9iaW4vJGJpbmFyeSIgJiYgdGVzdCAteCAiJG5hbWUvYmluLyRiaW5hcnkiCmRvbmUKdGVzdCAiJCgiJG5hbWUvYmluL2xhei1tYXNxdWUtc2VydmVyIiAtLXZlcnNpb24pIiA9ICJsYXotbWFzcXVlLXNlcnZlciAke21hc3F1ZV9yZWxlYXNlI3Z9IgpwcmludGYgJyVzXG4nICIkbmFtZSIgPiBhcmNoaXZlLW5hbWUK').decode()
+CASCADE_SOURCE_DEPENDENCY = __import__('base64').b64decode('W1VuaXRdClJlcXVpcmVzPWxhemdhdGUtY2FzY2FkZS1yb3V0aW5nLnNlcnZpY2UKQWZ0ZXI9bGF6Z2F0ZS1jYXNjYWRlLXJvdXRpbmcuc2VydmljZQo=').decode()
+MASQUE_CASCADE_DROPIN = __import__('base64').b64decode('L2V0Yy9zeXN0ZW1kL3N5c3RlbS9sYXotbWFzcXVlLnNlcnZpY2UuZC82MC1sYXpnYXRlLWNhc2NhZGUuY29uZg==').decode()
+MASQUE_TRANSPORT_UNIT = __import__('base64').b64decode('W1VuaXRdClJlcXVpcmVzPWxhemdhdGUtY2FzY2FkZS1yb3V0aW5nLnNlcnZpY2UKQWZ0ZXI9bGF6Z2F0ZS1jYXNjYWRlLXJvdXRpbmcuc2VydmljZQpbU2VydmljZV0KRXhlY1N0YXJ0UHJlPSsvdXNyL2xvY2FsL2Jpbi9sYXpnYXRlLWNhc2NhZGUtdXRpbHMgdmVyaWZ5LXRyYW5zcG9ydApFeGVjU3RhcnQ9CkV4ZWNTdGFydD0vdXNyL2xvY2FsL2Jpbi9sYXotbWFzcXVlLXNlcnZlciAtLWNvbmZpZyAvZXRjL21hc3F1ZS9tYXNxdWUudG9tbCAtLXRyYW5zcG9ydC1zb2NrZXQtbWFyayAxMDczNzQxODI0Cg==').decode()
+"""Host update steps for the jointly managed cascade and MASQUE transport."""
+import contextlib
+CASCADE_UTILS = '/usr/local/bin/lazgate-cascade-utils'
+CASCADE_SNAPSHOT = '/etc/lazgate-cascade/conf.json'
+MASQUE_BINARIES = ('/usr/local/bin/laz-masque-server', '/usr/local/bin/laz-masque-probe')
+MASQUE_CONF = '/etc/masque/masque.toml'
+MASQUE_UNIT = 'laz-masque.service'
+ROUTING_UNIT = 'lazgate-cascade-routing.service'
+MASQUE_LINK = '/etc/lazgate-cascade/masque0.conf'
+MASQUE_TARGET = '/etc/lazgate-masque-agent/cascade-routing.json'
+
+
+def transport_atomic(path, data, mode):
+    safe(path)
+    fd, pending = tempfile.mkstemp(prefix='.transport-', dir=os.path.dirname(path))
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(pending, path)
+        fd = os.open(os.path.dirname(path), os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        if os.path.exists(pending):
+            os.unlink(pending)
+
+
+def transport_file(path):
+    safe(path, False)
+    info = os.stat(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise RuntimeError('untrusted transport configuration or executable: ' + path)
+    return pathlib.Path(path).read_bytes()
+
+
+def transport_service_active(unit):
+    _, code = run('systemctl', 'is-active', '--quiet', unit, allowed=(0, 3, 4), result=True)
+    return code == 0
+
+
+@contextlib.contextmanager
+def transport_release_host_lock():
+    # The routing unit acquires the same lock when systemd starts it.
+    fcntl.flock(7, fcntl.LOCK_UN)
+    try:
+        yield
+    finally:
+        fcntl.flock(7, fcntl.LOCK_EX)
+
+
+def transport_masque_ready():
+    run('systemctl', 'is-active', '--quiet', MASQUE_UNIT)
+    run('curl', '-fsS', '--max-time', '2', '--retry', '15', '--retry-delay', '1',
+        '--retry-connrefused', '--retry-max-time', '25', '--output', '/dev/null',
+        'http://127.0.0.1:9090/readyz')
+
+
+def transport_start_services(services):
+    with transport_release_host_lock():
+        for unit in services:
+            run('systemctl', 'start', unit)
+        if MASQUE_UNIT in services:
+            transport_masque_ready()
+
+
+def transport_stage_masque(directory):
+    server = MASQUE_BINARIES[0]
+    for binary in MASQUE_BINARIES:
+        transport_file(binary)
+    version = run(server, '--version').strip()
+    release = MASQUE_RELEASE.removeprefix('v')
+    probe = run(MASQUE_BINARIES[1], '--version').strip()
+    if version == 'laz-masque-server ' + release and probe == 'laz-masque-probe ' + release:
+        path = server
+        binaries = ()
+    elif version in ('laz-masque-server 0.1.0+masque.0.15.0', 'laz-masque-server ' + release):
+        staged = directory + '/download'
+        private_directory(staged)
+        run('/bin/sh', '-eu', '-c', 'tmp=$1\nmasque_release=$2\n' + MASQUE_RELEASE_DOWNLOAD,
+            'masque-release', staged, MASQUE_RELEASE)
+        name = pathlib.Path(staged + '/archive-name').read_text().strip()
+        if not re.fullmatch(r'laz-masque-server-v[0-9.+a-z-]+-linux-(x86_64|aarch64)', name):
+            raise RuntimeError('invalid MASQUE archive directory')
+        binaries = tuple(staged + '/' + name + '/bin/' + os.path.basename(binary) for binary in MASQUE_BINARIES)
+        path = binaries[0]
+    else:
+        raise RuntimeError('installed MASQUE server is outside the managed upgrade contract')
+    run(path, '--config', MASQUE_CONF, 'check-config')
+    return binaries
+
+
+
+def cascade_transport_migrate(component):
+    assets = os.environ.get('LAZGATE_UPDATE_ASSETS', '')
+    if not assets.startswith(ROOT + '/updates/') or not assets.endswith('/assets'):
+        raise RuntimeError('transport migration requires the host update executor')
+    safe(assets, False)
+    state = json.loads(transport_file(os.path.dirname(assets) + '/state.json'))
+    if component == 'cascade':
+        if not present(CASCADE_SNAPSHOT):
+            return
+        snapshot = json.loads(transport_file(CASCADE_SNAPSHOT))
+        sources = snapshot.get('sources')
+        if not sources:
+            return
+        units = {'amnezia': 'awg-quick@awg0.service', 'masque': MASQUE_UNIT}
+        previous = state.get('services_before', {})
+        services = [unit for unit in (ROUTING_UNIT, *(units.get(src['name']) for src in sources))
+                    if previous.get(unit) == 'active']
+        try:
+            run(CASCADE_UTILS, 'apply', CASCADE_SNAPSHOT)
+            run(CASCADE_UTILS, 'verify-transport')
+        except Exception as error:
+            try:
+                transport_start_services(services)
+            except Exception as restore:
+                raise RuntimeError('cascade transport migration failed and service restoration failed: ' + str(restore)) from error
+            raise
+        # The release executor restarts the previous dependents.
+        return
+
+    if present(MASQUE_LINK) or present(MASQUE_TARGET) or not present(MASQUE_CONF):
+        return
+    upgrade_standalone_masque(assets, state.get('services_before', {}))
+
+
+def upgrade_standalone_masque(assets, previous_services):
+    directory = assets + '/transport-masque'
+    private_directory(directory)
+    backup_path = directory + '/before.json'
+    old = None
+    if present(backup_path):
+        old = json.loads(transport_file(backup_path))
+        if tuple(row['path'] for row in old['files']) != MASQUE_BINARIES:
+            raise RuntimeError('MASQUE migration resources changed between attempts')
+        services = old['services']
+    else:
+        previous = previous_services.get(MASQUE_UNIT)
+        services = [MASQUE_UNIT] if previous == 'active' or (
+            previous is None and transport_service_active(MASQUE_UNIT)) else []
+
+    try:
+        owner = registry()['components'].get('masque', {})
+        if owner.get('origin') != 'lazgate' or owner.get('phase') != 'installed':
+            raise RuntimeError('cannot confirm ownership of the installed MASQUE server')
+        stage = transport_stage_masque(directory)
+        if not stage:
+            transport_start_services(services)
+            return
+        if old is None:
+            backup = {'services': services, 'files': []}
+            for index, path in enumerate(MASQUE_BINARIES):
+                atomic(directory + '/previous-' + str(index), transport_file(path))
+                backup['files'].append(dict(path=path, mode=stat.S_IMODE(os.stat(path).st_mode)))
+            atomic(backup_path, json.dumps(backup).encode())
+            old = backup
+        if transport_service_active(MASQUE_UNIT):
+            run('systemctl', 'stop', MASQUE_UNIT)
+        for source, destination in zip(stage, MASQUE_BINARIES):
+            transport_atomic(destination, transport_file(source), 0o755)
+        transport_start_services(services)
+    except Exception as error:
+        print('MASQUE migration failed; restoring previous configuration', flush=True)
+        try:
+            if old is not None:
+                if transport_service_active(MASQUE_UNIT):
+                    run('systemctl', 'stop', MASQUE_UNIT)
+                for index, row in enumerate(old['files']):
+                    transport_atomic(row['path'], transport_file(directory + '/previous-' + str(index)), row['mode'])
+            transport_start_services(services)
+        except Exception as restore:
+            raise RuntimeError('MASQUE migration failed and restoration failed: ' + str(restore)) from error
+        print('Previous MASQUE configuration restored', flush=True)
+        raise
+
 """Versioned LazGate host lifecycle procedure; no control-plane credentials."""
 import contextlib
 import base64
@@ -27,7 +213,7 @@ from datetime import datetime, timedelta, timezone
 
 ROOT = '/var/lib/lazgate'
 LOCK = '/run/lazgate-host.lock'
-VERSION = '1.3.17'
+VERSION = '1.3.18'
 CADDY_SITES = '/opt/lazgate/caddy-sites'
 CLEANUP_ROOT = '/var/lib/lazgate-cleanup'
 PROVISIONING_ROOT = '/var/lib/lazgate-provisioning'
@@ -418,6 +604,9 @@ def consumers(component):
                 '/etc/lazgate-amnezia-agent/cascade-routing.json', '/etc/lazgate-masque-agent/cascade-routing.json',
                 '/etc/amnezia/amneziawg/lz-awg-out.conf')):
             return 'remaining cascade participant or tunnel'
+        for dropin in ('/etc/systemd/system/awg-quick@awg0.service.d/60-lazgate-cascade.conf', MASQUE_CASCADE_DROPIN):
+            if present(dropin):
+                return 'remaining cascade service dependency'
         config = '/etc/lazgate-cascade/conf.json'
         if present(config):
             safe(config)
@@ -496,7 +685,7 @@ def clean_cascade_network():
             if re.fullmatch(r'lzc_[46]_[01]_[0-9]+(?:_new)?', name):
                 change('ipset', 'destroy', name)
     if not shutil.which('ip'):
-        if present('/etc/lazgate-cascade/conf.json'):
+        if present('/etc/lazgate-cascade/conf.json') or present(TRANSPORT_OWNER_FILE):
             raise RuntimeError('cannot inspect cascade routes')
         for args in commands:
             run(*args)
@@ -523,6 +712,10 @@ def clean_cascade_network():
             else:
                 raise RuntimeError('foreign route in cascade table; preserved')
 
+    if present(TRANSPORT_OWNER_FILE):
+        safe(TRANSPORT_OWNER_FILE, False)
+        safe(CASCADE_UTILS, False)
+        run(CASCADE_UTILS, 'remove-transport')
     for args in commands:
         run(*args)
 
@@ -628,12 +821,18 @@ def detach_local(component):
     service, agent = PROFILES[component][:2]
     target = '/etc/' + agent + '/cascade-routing.json'
     link = '/etc/lazgate-cascade/' + interface + '.conf'
-    if present(link):
-        if not os.path.islink(link) or os.readlink(link) != target:
-            raise RuntimeError('unrecognized cascade participant link')
-        remove(link, links=True)
+    if present(link) and (not os.path.islink(link) or os.readlink(link) != target):
+        raise RuntimeError('unrecognized cascade participant link')
+    dropin = '/etc/systemd/system/' + service + '.service.d/60-lazgate-cascade.conf'
+    if component == 'masque' and present(dropin):
+        current = transport_file(dropin).decode()
+        if current not in (CASCADE_SOURCE_DEPENDENCY, MASQUE_TRANSPORT_UNIT):
+            raise RuntimeError('unrecognized MASQUE cascade service override')
+        if current == MASQUE_TRANSPORT_UNIT and transport_service_active(MASQUE_UNIT):
+            run('systemctl', 'stop', MASQUE_UNIT)
+    remove(link, links=True)
     remove(target)
-    remove('/etc/systemd/system/' + service + '.service.d/60-lazgate-cascade.conf')
+    remove(dropin)
     others = [p for p in ('/etc/lazgate-cascade/awg0.conf', '/etc/lazgate-cascade/masque0.conf', '/etc/lazgate-amnezia-agent/cascade-routing.json', '/etc/lazgate-masque-agent/cascade-routing.json') if present(p)]
     routing = present('/etc/lazgate-cascade/conf.json')
     tunnel = present('/etc/amnezia/amneziawg/lz-awg-out.conf')
@@ -3039,6 +3238,11 @@ def main():
     elif action == 'adopt':
         with locked():
             adopt(component, sys.argv[3])
+    elif action == 'transport-migrate':
+        if component not in ('cascade', 'masque'):
+            raise RuntimeError('invalid transport migration component')
+        with locked():
+            cascade_transport_migrate(component)
     elif action == 'detach':
         if component != 'cascade' or sys.argv[3] not in ('amnezia', 'masque'):
             raise RuntimeError('invalid cascade participant')

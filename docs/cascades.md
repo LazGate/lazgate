@@ -51,6 +51,10 @@ renewal may also need access to the artifact source and ACME service. Use
 preflight diagnostics to identify the blocked flow. LazGate does not open
 unrelated outbound traffic for proxied destinations.
 
+For a MASQUE cascade, preflight checks that the installed MASQUE server
+supports the transport socket mark before changing routing. The source of
+the current installer version is the [MASQUE release loader](../internal/common/protocol/cascade/masque_release.sh).
+
 For a stopped cascade operation, use the actions in the operation log.
 Shared outgoing tunnels stay in place while another participant still uses them.
 See [operation recovery and cleanup](administration.md#operation-recovery-and-cleanup)

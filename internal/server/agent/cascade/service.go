@@ -478,6 +478,9 @@ func (s *Service) Verify(ctx context.Context, p operations.CascadeUpdate) error 
 		if e != nil {
 			return fmt.Errorf("invalid exit tunnel address: %w", e)
 		}
+		if !p.UpdateRouting {
+			script += "/usr/local/bin/lazgate-cascade-utils verify-transport\n"
+		}
 		script += "curl --interface lz-awg-out --connect-timeout 2 --max-time 2 " + provisioning.ShellQuote("http://"+address.String()+":9") + " >/dev/null 2>&1 || true\n"
 		script += `for i in $(seq 1 20); do
  if awg show lz-awg-out latest-handshakes | awk '{if ($2 > 0) ok=1} END {exit !ok}'; then exit 0; fi

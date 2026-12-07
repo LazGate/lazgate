@@ -4,12 +4,13 @@ import (
 	"fmt"
 	"strings"
 
+	contract "laz/internal/common/protocol/cascade"
 	masqueconfig "laz/internal/common/protocol/masque/config"
 	"laz/internal/server/agent/provisioning"
 )
 
 const (
-	Release     = "v0.1.0+masque.0.15.0"
+	Release     = contract.MasqueServerRelease
 	AgentUser   = "lazgate-masque-agent"
 	ACMEAddress = "127.0.0.1:28265"
 )
@@ -54,19 +55,10 @@ var Dependencies = append(append([]provisioning.Dependency{}, provisioning.Certi
 
 var InstallBinary = `set -eu
 export DEBIAN_FRONTEND=noninteractive
-case "$(uname -m)" in x86_64) arch=x86_64;; aarch64|arm64) arch=aarch64;; *) exit 23;; esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-cd "$tmp"
-name=laz-masque-server-` + Release + `-linux-$arch
-base=https://github.com/ro-gri/laz-masque-server/releases/download/` + Release + `
-curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 300 "$base/$name.tar.gz" -o "$name.tar.gz"
-curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 300 "$base/$name.tar.gz.sha256" -o checksum
-expected=$(awk 'NR==1 {print $1}' checksum)
-printf '%s' "$expected" | grep -Eq '^[a-fA-F0-9]{64}$'
-printf '%s  %s\n' "$expected" "$name.tar.gz" | sha256sum -c -
-tar -xzf "$name.tar.gz" "$name/bin/laz-masque-server" "$name/bin/laz-masque-probe"
-for binary in laz-masque-server laz-masque-probe; do
+masque_release=` + Release + `
+` + contract.DownloadMasqueRelease + `for binary in laz-masque-server laz-masque-probe; do
  test ! -L "/usr/local/bin/$binary"
  if test -e "/usr/local/bin/$binary"; then cmp -s "$name/bin/$binary" "/usr/local/bin/$binary" || { echo 'Existing MASQUE binary differs from this installation' >&2; exit 1; }; fi
 done
@@ -164,5 +156,5 @@ func BootstrapAddress(ip string) string {
 }
 
 func BinaryStage() provisioning.Stage {
-	return provisioning.Stage{ID: "install", Version: 1, Actions: []provisioning.StageAction{{ID: "masque", Run: InstallBinary + "\nsha256sum /usr/local/bin/laz-masque-server /usr/local/bin/laz-masque-probe >binary.sha256.next; mv binary.sha256.next binary.sha256\n", Verify: "test -f binary.sha256\nsha256sum -c binary.sha256\nid masque"}}}
+	return provisioning.Stage{ID: "install", Version: 2, Actions: []provisioning.StageAction{{ID: "masque", Run: InstallBinary + "\nsha256sum /usr/local/bin/laz-masque-server /usr/local/bin/laz-masque-probe >binary.sha256.next; mv binary.sha256.next binary.sha256\n", Verify: "test -f binary.sha256\nsha256sum -c binary.sha256\nid masque"}}}
 }

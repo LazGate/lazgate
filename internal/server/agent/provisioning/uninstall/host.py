@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 ROOT = '/var/lib/lazgate'
 LOCK = '/run/lazgate-host.lock'
-VERSION = '1.3.17'
+VERSION = '1.3.18'
 CADDY_SITES = '/opt/lazgate/caddy-sites'
 CLEANUP_ROOT = '/var/lib/lazgate-cleanup'
 PROVISIONING_ROOT = '/var/lib/lazgate-provisioning'
@@ -411,6 +411,9 @@ def consumers(component):
                 '/etc/lazgate-amnezia-agent/cascade-routing.json', '/etc/lazgate-masque-agent/cascade-routing.json',
                 '/etc/amnezia/amneziawg/lz-awg-out.conf')):
             return 'remaining cascade participant or tunnel'
+        for dropin in ('/etc/systemd/system/awg-quick@awg0.service.d/60-lazgate-cascade.conf', MASQUE_CASCADE_DROPIN):
+            if present(dropin):
+                return 'remaining cascade service dependency'
         config = '/etc/lazgate-cascade/conf.json'
         if present(config):
             safe(config)
@@ -489,7 +492,7 @@ def clean_cascade_network():
             if re.fullmatch(r'lzc_[46]_[01]_[0-9]+(?:_new)?', name):
                 change('ipset', 'destroy', name)
     if not shutil.which('ip'):
-        if present('/etc/lazgate-cascade/conf.json'):
+        if present('/etc/lazgate-cascade/conf.json') or present(TRANSPORT_OWNER_FILE):
             raise RuntimeError('cannot inspect cascade routes')
         for args in commands:
             run(*args)
@@ -516,6 +519,10 @@ def clean_cascade_network():
             else:
                 raise RuntimeError('foreign route in cascade table; preserved')
 
+    if present(TRANSPORT_OWNER_FILE):
+        safe(TRANSPORT_OWNER_FILE, False)
+        safe(CASCADE_UTILS, False)
+        run(CASCADE_UTILS, 'remove-transport')
     for args in commands:
         run(*args)
 
@@ -621,12 +628,18 @@ def detach_local(component):
     service, agent = PROFILES[component][:2]
     target = '/etc/' + agent + '/cascade-routing.json'
     link = '/etc/lazgate-cascade/' + interface + '.conf'
-    if present(link):
-        if not os.path.islink(link) or os.readlink(link) != target:
-            raise RuntimeError('unrecognized cascade participant link')
-        remove(link, links=True)
+    if present(link) and (not os.path.islink(link) or os.readlink(link) != target):
+        raise RuntimeError('unrecognized cascade participant link')
+    dropin = '/etc/systemd/system/' + service + '.service.d/60-lazgate-cascade.conf'
+    if component == 'masque' and present(dropin):
+        current = transport_file(dropin).decode()
+        if current not in (CASCADE_SOURCE_DEPENDENCY, MASQUE_TRANSPORT_UNIT):
+            raise RuntimeError('unrecognized MASQUE cascade service override')
+        if current == MASQUE_TRANSPORT_UNIT and transport_service_active(MASQUE_UNIT):
+            run('systemctl', 'stop', MASQUE_UNIT)
+    remove(link, links=True)
     remove(target)
-    remove('/etc/systemd/system/' + service + '.service.d/60-lazgate-cascade.conf')
+    remove(dropin)
     others = [p for p in ('/etc/lazgate-cascade/awg0.conf', '/etc/lazgate-cascade/masque0.conf', '/etc/lazgate-amnezia-agent/cascade-routing.json', '/etc/lazgate-masque-agent/cascade-routing.json') if present(p)]
     routing = present('/etc/lazgate-cascade/conf.json')
     tunnel = present('/etc/amnezia/amneziawg/lz-awg-out.conf')
@@ -3032,6 +3045,11 @@ def main():
     elif action == 'adopt':
         with locked():
             adopt(component, sys.argv[3])
+    elif action == 'transport-migrate':
+        if component not in ('cascade', 'masque'):
+            raise RuntimeError('invalid transport migration component')
+        with locked():
+            cascade_transport_migrate(component)
     elif action == 'detach':
         if component != 'cascade' or sys.argv[3] not in ('amnezia', 'masque'):
             raise RuntimeError('invalid cascade participant')

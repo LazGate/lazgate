@@ -161,3 +161,48 @@ func TestCollectRejectsInvalidInputWithoutApply(t *testing.T) {
 		}
 	}
 }
+
+func TestTransportRollbackRestoresPreviousPolicyWithSameMark(t *testing.T) {
+	r := Runtime{Directory: t.TempDir()}
+	current := filepath.Join(r.root(), "conf.json")
+	source := LinuxSource{Name: "masque", Interface: "masque0", LocalUser: "masque", Policy: Policy{Default: Tunnel}}
+	putJSON(t, current, Snapshot{Version: SchemaVersion, Sources: []LinuxSource{source}})
+	source.Policy.Default = Direct
+	candidate := filepath.Join(r.root(), "candidate.json")
+	putJSON(t, candidate, Snapshot{Version: SchemaVersion, Sources: []LinuxSource{source}})
+
+	var scripts []string
+	r.Run = func(_ context.Context, script string) error {
+		scripts = append(scripts, script)
+		if len(scripts) == 1 {
+			return errors.New("injected policy rule failure")
+		}
+		return nil
+	}
+	ctx := context.Background()
+	if err := r.Apply(ctx, candidate); err == nil || !strings.Contains(err.Error(), "previous configuration restored") {
+		t.Fatalf("missing rollback result: %v", err)
+	}
+	snapshot, _, err := loadSnapshot(current)
+	if err != nil || len(snapshot.Sources) != 1 || snapshot.Sources[0].Policy.Default != Tunnel {
+		t.Fatalf("previous policy changed: %v, %v", snapshot, err)
+	}
+	if len(scripts) != 2 || !strings.Contains(scripts[0], "-A LZC_S0 -j ACCEPT") ||
+		!strings.Contains(scripts[1], "-A LZC_S0 -j LZC_TUNNEL") {
+		t.Fatal("rollback did not restore the previous policy")
+	}
+	if err = r.Apply(ctx, candidate); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, _, err = loadSnapshot(current)
+	if err != nil || len(snapshot.Sources) != 1 || snapshot.Sources[0].Policy.Default != Direct {
+		t.Fatalf("retry did not publish the candidate: %v, %v", snapshot, err)
+	}
+	for i, script := range scripts {
+		if strings.Contains(script, "--ctdir REPLY") ||
+			!strings.Contains(script, "-A LZC_OUT -m mark --mark 0x40000000/0x40000000 -j RETURN") ||
+			!strings.Contains(script, "-A LZC_GUARD_OUT -m mark --mark 0x40000000/0x40000000 -j RETURN") {
+			t.Fatalf("apply %d used different transport rules", i+1)
+		}
+	}
+}

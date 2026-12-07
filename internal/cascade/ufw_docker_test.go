@@ -83,6 +83,8 @@ import socket
 import sys
 import time
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+if len(sys.argv) > 3:
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, int(sys.argv[3], 0))
 for _ in range(int(sys.argv[2])):
     try:
         s.sendto(sys.argv[1].encode(), ('198.51.100.2', 28443))
@@ -105,6 +107,19 @@ grep '^baseline-awg ' /tmp/cascade-wire.log
 grep '^baseline-masque ' /tmp/cascade-wire.log
 `
 	const concurrent = `set -eu
+# Exercise a real masque-owned socket without a conntrack entry and with both bits.
+marked_transport() {
+ systemd-run --quiet --wait --collect --property=User=masque --property=AmbientCapabilities=CAP_NET_RAW \
+  /usr/bin/python3 /tmp/send-egress.py "$1" 3 0x60000000
+}
+iptables -w 10 -t raw -A OUTPUT -o fw-wan -p udp --dport 28443 -j CT --notrack
+marked_transport transport-before
+grep -q '^transport-before ' /tmp/cascade-wire.log
+# A main-table route back into the tunnel must hit the permanent transport guard.
+ip route add 198.51.100.2/32 dev lz-awg-out
+marked_transport transport-wrong-device
+iptables -w 10 -nvxL LZC_GUARD_OUT | awk '$3 == "DROP" && $1 > 0 { ok=1 } END { exit !ok }'
+ip route del 198.51.100.2/32 dev lz-awg-out
 ip netns exec client python3 /tmp/send-egress.py leak-awg 2500 &
 a=$!
 runuser -u masque -- python3 /tmp/send-egress.py leak-masque 2500 &
@@ -121,9 +136,11 @@ for i in 1 2 3; do
  ufw reload
 done
 python3 /tmp/send-egress.py control 3
+marked_transport transport-after
 wait "$a" "$b"
 grep '^control ' /tmp/cascade-wire.log
-if grep -E '^leak-(awg|masque) ' /tmp/cascade-wire.log; then
+grep '^transport-after ' /tmp/cascade-wire.log
+if grep -E '^(leak-(awg|masque)|transport-wrong-device) ' /tmp/cascade-wire.log; then
  echo 'Cascade traffic escaped to the direct WAN while UFW was reloading' >&2
  exit 1
 fi

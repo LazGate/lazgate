@@ -126,6 +126,7 @@ PrivateKey = $(cat /tmp/a.key)
 Address = 10.200.0.2/32
 MTU = 1400
 Table = off
+FwMark = off
 [Peer]
 PublicKey = $bpub
 AllowedIPs = 0.0.0.0/0
@@ -144,7 +145,7 @@ cmp /tmp/policy.before /tmp/policy.after
 cmp /tmp/routes.before /tmp/routes.after
 `
 	change := `ip netns exec exit awg set wgexit private-key /tmp/c.key listen-port 51821
-sed -i "s/$bpub/$cpub/;s/51820/51821/;s/10.200.0.2/10.200.0.3/;s/1400/1380/" /etc/amnezia/amneziawg/lz-awg-out.conf
+sed -i "s/$bpub/$cpub/;s/51820/51821/;s/10.200.0.2/10.200.0.3/;s/1400/1380/;s/FwMark = off/FwMark = 0x40000000/" /etc/amnezia/amneziawg/lz-awg-out.conf
 `
 	// Public keys may contain '/', so use a delimiter absent from base64.
 	change = strings.Replace(change, `s/$bpub/$cpub/`, `s|$bpub|$cpub|`, 1)
@@ -154,8 +155,95 @@ cp /tmp/old.conf /etc/amnezia/amneziawg/lz-awg-out.conf
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--network", "none", "--privileged", "--entrypoint", "sh", "-i", image, "-s")
-	cmd.Stdin = strings.NewReader(setup + syncTunnelScript + check + change + syncTunnelScript + check + "ip -o addr show dev lz-awg-out | grep -q '10.200.0.3/32'\nip -o link show dev lz-awg-out | grep -q 'mtu 1380'\n" + restore + syncTunnelScript + check)
+	cmd.Stdin = strings.NewReader(setup + syncTunnelScript + check + change + syncTunnelScript + check + "ip -o addr show dev lz-awg-out | grep -q '10.200.0.3/32'\nip -o link show dev lz-awg-out | grep -q 'mtu 1380'\n" + "test \"$(awg show lz-awg-out fwmark)\" = 0x40000000\n" + restore + syncTunnelScript + check + "test \"$(awg show lz-awg-out fwmark)\" = off\n")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("tunnel replacement: %v\n%s", err, out)
+	}
+}
+
+func TestFirstCascadeRollbackRemovesGuardsBeforeTransportMarkerDocker(t *testing.T) {
+	image, binary := os.Getenv("LAZGATE_CASCADE_DOCKER_IMAGE"), os.Getenv("LAZGATE_CASCADE_BINARY")
+	if image == "" || binary == "" {
+		t.Skip("set LAZGATE_CASCADE_DOCKER_IMAGE and LAZGATE_CASCADE_BINARY")
+	}
+
+	job := operations.CascadeUpdate{OperationID: util.New(), UpdateTunnel: true, UpdateRouting: true}
+	const setup = `set -eu
+umask 077
+install -d /tmp/fixture-bin /etc/lazgate-amnezia-agent /etc/amnezia/amneziawg
+install -m 755 /cascade-build /usr/local/bin/lazgate-cascade-utils
+cat >/tmp/fixture-bin/awg <<'SH'
+#!/bin/sh
+test "$*" = 'show lz-awg-out fwmark'
+echo 0x40000000
+SH
+cat >/tmp/fixture-bin/systemctl <<'SH'
+#!/bin/sh
+case "$*" in
+ 'is-active --quiet awg-quick@awg0') exit 0 ;;
+ 'is-active --quiet '*) exit 3 ;;
+ 'start awg-quick@awg0') touch /tmp/source-resumed ;;
+esac
+SH
+chmod 755 /tmp/fixture-bin/awg /tmp/fixture-bin/systemctl
+export PATH=/tmp/fixture-bin:$PATH
+exec 7>/run/lazgate-host.lock
+flock -x 7
+for family in 4 6; do
+ ip -"$family" rule add priority 10119 fwmark 0x8 lookup main
+ ip -"$family" rule add priority 10123 fwmark 0x20000000/0x20000000 lookup 51823
+ ip -"$family" rule show >"/tmp/policy-before-$family"
+done
+for bin in iptables ip6tables; do
+ "$bin" -A OUTPUT -o lo -j ACCEPT
+ "$bin" -S >/tmp/"$bin"-before
+done
+`
+	const failApply = `cat >/etc/lazgate-amnezia-agent/cascade-routing.json <<'JSON'
+{"version":1,"source":{"name":"amnezia","interface":"awg0","policy":{"default":"tunnel"}},"outgoing_ipv6":false}
+JSON
+ln -s /etc/lazgate-amnezia-agent/cascade-routing.json /etc/lazgate-cascade/awg0.conf
+touch /etc/amnezia/amneziawg/lz-awg-out.conf
+if /usr/local/bin/lazgate-cascade-utils --lock-fd 9 update >/tmp/apply.log 2>&1; then
+ echo 'first apply unexpectedly succeeded' >&2
+ exit 1
+fi
+grep -F 'foreign policy rule conflicts' /tmp/apply.log
+grep -F 'traffic remains blocked' /tmp/apply.log
+test ! -e /etc/lazgate-cascade/conf.json
+test ! -e /etc/lazgate-cascade/.transport-rules
+for bin in iptables ip6tables; do
+ "$bin" -C FORWARD -j LZC_GUARD_IN
+ "$bin" -C OUTPUT -j LZC_GUARD_OUT
+ "$bin" -C LZC_GUARD_IN -i awg0 -j DROP
+done
+flock -u 9
+`
+	const verify = `for bin in iptables ip6tables; do
+ "$bin" -S | diff -u /tmp/"$bin"-before -
+done
+for family in 4 6; do
+ ip -"$family" rule show | diff -u "/tmp/policy-before-$family" -
+done
+test -f "$backup/restored"
+test -f /tmp/source-resumed
+test ! -e /etc/lazgate-cascade/.transport-rules
+test ! -e /etc/lazgate-cascade/conf.json
+test ! -L /etc/lazgate-cascade/awg0.conf
+test ! -e /etc/lazgate-amnezia-agent/cascade-routing.json
+test ! -e /etc/amnezia/amneziawg/lz-awg-out.conf
+`
+	const retry = `# Simulate a retry after cleanup completed but the receipt was lost.
+unlink "$backup/restored"
+flock -x 7
+`
+	restore := "(\n" + restoreScript(job, false) + ")\n"
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--network", "none", "--cap-add", "NET_ADMIN",
+		"--entrypoint", "sh", "-i", "-v", binary+":/cascade-build:ro", image, "-s")
+	cmd.Stdin = strings.NewReader(setup + backupScript(job, false) + failApply + restore + verify + retry + restore + verify)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("first cascade rollback: %v\n%s", err, out)
 	}
 }

@@ -8,20 +8,35 @@ import (
 
 	"laz/internal/common/firewall"
 	"laz/internal/common/hostlock"
+	contract "laz/internal/common/protocol/cascade"
 	"laz/internal/common/util"
 )
 
 // ProcedureVersion is the version of the installation/removal contract, not
 // the upstream VPN release. Changing any embedded procedure requires a bump.
-const ProcedureVersion Version = "1.3.17"
+const ProcedureVersion Version = "1.3.18"
 
 //go:embed host.py
 var embeddedHostSource string
 
+//go:embed transport_migration.py
+var transportMigration string
+
+func pythonString(name, value string) string {
+	return fmt.Sprintf("%s = __import__('base64').b64decode('%s').decode()\n", name, base64.StdEncoding.EncodeToString([]byte(value)))
+}
+
+var transportSource = pythonString("TRANSPORT_OWNER_FILE", contract.Directory+"/"+contract.TransportOwnerFile) +
+	pythonString("MASQUE_RELEASE", contract.MasqueServerRelease) +
+	pythonString("MASQUE_RELEASE_DOWNLOAD", contract.DownloadMasqueRelease) +
+	pythonString("CASCADE_SOURCE_DEPENDENCY", contract.SourceDependency) +
+	pythonString("MASQUE_CASCADE_DROPIN", contract.MasqueCascadeDropIn) +
+	pythonString("MASQUE_TRANSPORT_UNIT", contract.MasqueTransportUnit) + transportMigration + "\n"
+
 var hostSource = "UFW_CHANGE_SOURCE = __import__('base64').b64decode('" +
 	base64.StdEncoding.EncodeToString([]byte(firewall.UFWChangePythonSource())) + "').decode()\n" +
 	"UFW_STOCK_HOOKS_SOURCE = __import__('base64').b64decode('" +
-	base64.StdEncoding.EncodeToString([]byte(firewall.CheckStockUFWHooks)) + "').decode()\n" + embeddedHostSource
+	base64.StdEncoding.EncodeToString([]byte(firewall.CheckStockUFWHooks)) + "').decode()\n" + transportSource + embeddedHostSource
 
 // PythonSource exposes the existing lifecycle primitives to the host update executor.
 func PythonSource() string { return hostSource }

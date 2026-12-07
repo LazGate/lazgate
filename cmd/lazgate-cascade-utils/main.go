@@ -24,7 +24,7 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	r := cascade.Runtime{Directory: *root, LockFD: *lock}
+	r := cascade.Runtime{Directory: *root, LockFD: *lock, Output: os.Stderr}
 	args := flag.Args()
 	var path string
 	var err error
@@ -35,10 +35,16 @@ func main() {
 		path, err = r.Collect(ctx)
 	case len(args) == 1 && args[0] == "update":
 		path, err = r.Update(ctx)
+	case len(args) == 1 && args[0] == "check-transport":
+		err = r.CheckTransport(ctx)
+	case len(args) == 1 && args[0] == "verify-transport":
+		err = r.VerifyTransport(ctx)
+	case len(args) == 1 && args[0] == "remove-transport":
+		err = r.RemoveTransport(ctx)
 	case len(args) == 2 && args[0] == "apply":
 		err = r.Apply(ctx, args[1])
 	default:
-		fmt.Fprintln(os.Stderr, "usage: lazgate-cascade-utils [flags] collect|update|refresh|apply <configuration.json>")
+		fmt.Fprintln(os.Stderr, "usage: lazgate-cascade-utils [flags] collect|update|refresh|apply <configuration.json>|check-transport|verify-transport|remove-transport")
 		os.Exit(2)
 	}
 	if err != nil {

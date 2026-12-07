@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 	"laz/internal/common/hostlock"
+	contract "laz/internal/common/protocol/cascade"
 )
 
 type Runtime struct {
@@ -21,6 +23,7 @@ type Runtime struct {
 	// LockFD allows the installer to hold the same lock while replacing input files.
 	LockFD int
 	Run    func(context.Context, string) error
+	Output io.Writer
 	HTTP   *http.Client
 	GeoURL string
 }
@@ -87,6 +90,10 @@ func (r Runtime) Collect(ctx context.Context) (path string, err error) {
 	err = r.locked(ctx, func() error { path, err = r.collect(ctx); return err })
 	return
 }
+func (r Runtime) transportOwner() string {
+	return filepath.Join(r.root(), contract.TransportOwnerFile)
+}
+
 func (r Runtime) Update(ctx context.Context) (path string, err error) {
 	err = r.locked(ctx, func() error {
 		path, err = r.collect(ctx)
@@ -173,7 +180,38 @@ func (r Runtime) run(ctx context.Context, script string) error {
 	if err != nil {
 		return fmt.Errorf("routing commands failed: %w: %s", err, strings.TrimSpace(string(out)))
 	}
+	if r.Output != nil && len(out) > 0 {
+		_, _ = r.Output.Write(out)
+	}
 	return nil
+}
+
+func (r Runtime) CheckTransport(ctx context.Context) error {
+	return r.locked(ctx, func() error {
+		if _, _, err := loadSnapshot(filepath.Join(r.root(), "conf.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return r.run(ctx, "set -eu\n"+transportRulesScript(r.transportOwner())+"transport_check\n")
+	})
+}
+
+func (r Runtime) RemoveTransport(ctx context.Context) error {
+	return r.locked(ctx, func() error {
+		return r.run(ctx, "set -eu\n"+transportRulesScript(r.transportOwner())+"transport_remove\n")
+	})
+}
+
+// VerifyTransport is read-only so a dependent systemd service can run it
+// during startup while its caller holds the host lock.
+func (r Runtime) VerifyTransport(ctx context.Context) error {
+	config, _, err := loadSnapshot(filepath.Join(r.root(), "conf.json"))
+	if err != nil {
+		return err
+	}
+	if len(config.Sources) == 0 {
+		return errors.New("shared cascade transport is not configured; apply the host update")
+	}
+	return r.run(ctx, "set -eu\n"+transportRulesScript(r.transportOwner())+"transport_verify_rules\n"+verifyTransportHooks()+verifyTransportRouteScript())
 }
 
 func (r Runtime) apply(ctx context.Context, path string) error {
@@ -197,9 +235,14 @@ func (r Runtime) apply(ctx context.Context, path string) error {
 			guards = append(guards, src)
 		}
 	}
-	script, err := routingScript(candidate.Sources, nil, candidate.IPv6, guards)
+	script, err := routingScript(candidate.Sources, nil, candidate.IPv6, guards, r.transportOwner(), r.root() == Directory)
 	if err != nil {
 		return err
+	}
+	if r.root() == Directory && len(candidate.Sources) > 0 {
+		if err = r.run(ctx, "set -eu\n"+transportProducersScript(candidate.Sources)); err != nil {
+			return fmt.Errorf("transport preflight failed before changing routing: %w", err)
+		}
 	}
 	err = r.run(ctx, script)
 	if err == nil {
@@ -224,7 +267,10 @@ func (r Runtime) apply(ctx context.Context, path string) error {
 		err = errors.Join(err, removeErr)
 	}
 	if hadPrevious {
-		restore, _ := routingScript(previous.Sources, nil, previous.IPv6, guards)
+		restore, _ := routingScript(previous.Sources, nil, previous.IPv6, guards, r.transportOwner(), r.root() == Directory)
+		if r.root() == Directory && len(previous.Sources) > 0 {
+			restore = "set -eu\n" + transportProducersScript(previous.Sources) + restore
+		}
 		if restoreErr := r.run(recovery, restore); restoreErr == nil {
 			if writeErr := atomicWrite(current, old); writeErr == nil {
 				return fmt.Errorf("apply failed; previous configuration restored: %w", err)
@@ -235,7 +281,7 @@ func (r Runtime) apply(ctx context.Context, path string) error {
 			err = errors.Join(err, fmt.Errorf("rollback failed: %w", restoreErr))
 		}
 	}
-	guardErr := r.run(recovery, "set -eu\n"+guardScript(guards))
+	guardErr := r.run(recovery, "set -eu\n"+guardScript(guards, true))
 	if guardErr != nil {
 		return errors.Join(err, fmt.Errorf("could not enforce traffic guard: %w", guardErr))
 	}
