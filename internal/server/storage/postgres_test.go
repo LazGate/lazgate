@@ -99,6 +99,7 @@ func TestPostgresConnectionDataModel(t *testing.T) {
 	testOnlineSnapshotRetention(t, st)
 	testTelemetryIdentityAndPartialCleanup(t, st)
 	testCertificateFingerprintBinaryStorage(t, st)
+	t.Run("ConcurrentConnectionGroupCreationByName", func(t *testing.T) { testConcurrentConnectionGroupCreationByName(t, st) })
 }
 
 func postgresURLWithSchema(t *testing.T, databaseURL, schema string) string {

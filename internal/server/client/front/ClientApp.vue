@@ -30,25 +30,28 @@ const modal = ref<ClientDialogMode>(), recovery = ref(''), recoveryError = ref(f
 const confirmation = ref<{ title: string; message?: string; confirm: string; action: () => Promise<void> }>();
 const connections = computed(() => session.summary.value?.connections || []);
 const groupID = ref(''), protocol = ref('');
-const groups = computed(() => connectionGroups(session.summary.value));
+const groups = computed(() => connectionGroups(session.summary.value).filter(group => group.connection_ids.length > 0));
 watch(groups, items => { if (!items.some(item => item.id === groupID.value)) groupID.value = items[0]?.id || '' }, { immediate: true, flush: 'sync' });
 const groupConnections = computed(() => {
   const ids = new Set(groups.value.find(item => item.id === groupID.value)?.connection_ids || []);
-  return connections.value.filter(item => ids.has(item.connection.id));
+  return connections.value.filter(item => ids.has(item.connection.id) && item.connection.desired_status === "active");
 });
 const protocols = computed(() => groupProtocols(groupConnections.value));
 watch(protocols, items => { if (!items.includes(protocol.value)) protocol.value = items[0] || '' }, { immediate: true, flush: 'sync' });
-const protocolConnections = computed(() => groupConnections.value.filter(item => matchesProtocol(item, protocol.value)).sort((a, b) => a.connection.name.localeCompare(b.connection.name, locale.value) || a.node.name.localeCompare(b.node.name, locale.value)));
+const protocolConnections = computed(() => groupConnections.value.filter(item => matchesProtocol(item, protocol.value)).sort((a, b) => a.node.name.localeCompare(b.node.name, locale.value)));
 watch(protocolConnections, items => {
-  if (connectionID.value === 'all' && items.length > 1) return;
+  if (connectionID.value === 'all' && items.length > 0) return;
   if (!items.some(item => item.connection.id === connectionID.value)) connectionID.value = items.length > 1 ? 'all' : items[0]?.connection.id || '';
 }, { immediate: true, flush: 'sync' });
 const allConnections = computed(() => connectionID.value === 'all');
 const selected = computed(() => connections.value.find(item => item.connection.id === connectionID.value));
 const representationID = ref('');
 const representations = computed(() => orderedRepresentations(allConnections.value ? combinedRepresentations(protocolConnections.value, session.summary.value?.representations) : session.summary.value?.representations?.[connectionID.value] || []));
-const representation = computed(() => representations.value.find(item => item.id === representationID.value) || representations.value[0]);
-watch(representations, items => { if (!items.some(item => item.id === representationID.value)) representationID.value = items[0]?.id || '' }, { immediate: true });
+const appChoices = computed(() => representations.value.filter(item => item.kind !== 'amnezia_conf'));
+const representation = computed(() => appChoices.value.find(item => item.id === representationID.value) || appChoices.value[0]);
+const formatChoices = computed(() => representation.value?.client === 'amnezia'
+  ? representations.value.filter(item => item.client === 'amnezia') : []);
+watch(appChoices, items => { if (!items.some(item => item.id === representationID.value)) representationID.value = items[0]?.id || '' }, { immediate: true });
 const exportSelection = computed(() => `${groupID.value}:${protocol.value}:${connectionID.value}:${representation.value?.id || ''}:${session.strong.value}`);
 watch(exportSelection, () => { expanded.value = ''; opened.value = new Set() }, { flush: 'sync' });
 watch(expanded, name => { if (name) opened.value.add(name) }, { flush: 'sync' });
@@ -86,10 +89,22 @@ onMounted(start); onUnmounted(() => { recovery.value = ''; session.stop() });
           <div class="client-access-bar"><template v-if="session.strong.value"><span>{{ policy }}</span><div class="inline-actions"><ElButton :icon="Plus" :disabled="!canCreate" @click="modal = 'create'">{{ uiText("Create connection") }}</ElButton><ElButton :icon="Delete" :disabled="!connections.length" @click="modal = 'delete'">{{ uiText("Delete connection") }}</ElButton></div></template><template v-else><span>{{ session.summary.value.pin_enabled ? uiText("Basic access is open. Sign in with your password for full access.") : uiText("Basic access is open. Set a password for full access.") }}</span><ElButton @click="modal = session.summary.value.pin_enabled ? 'login' : 'setup'">{{ session.summary.value.pin_enabled ? uiText("Full access") : uiText("Set password") }}</ElButton></template></div>
           <ElEmpty v-if="!connections.length" :description="uiText('No data')" :image-size="48" />
           <template v-else>
-            <div class="client-selection-row"><span>{{ uiText('Connection group') }}</span><ElRadioGroup v-model="groupID"><ElRadioButton v-for="group in groups" :key="group.id" :value="group.id">{{ group.name }}</ElRadioButton></ElRadioGroup></div>
-            <div class="client-selection-row"><span>{{ uiText('Protocol') }}</span><ElRadioGroup v-model="protocol"><ElRadioButton v-for="value in protocols" :key="value" :value="value">{{ protocolName(value) }}</ElRadioButton></ElRadioGroup></div>
-            <div class="client-selection-row"><span>{{ uiText('Connection') }}</span><ElRadioGroup v-model="connectionID"><ElRadioButton v-if="protocolConnections.length > 1" value="all">{{ uiText('All connections') }}</ElRadioButton><ElRadioButton v-for="item in protocolConnections" :key="item.connection.id" :value="item.connection.id">{{ item.connection.name }} · {{ item.node.name }}</ElRadioButton></ElRadioGroup></div>
-            <div class="client-selection-row"><span>{{ uiText("Application") }}</span><ElRadioGroup v-if="representations.length > 1" v-model="representationID"><ElRadioButton v-for="item in representations" :key="item.id" :value="item.id">{{ uiText(item.name) }}</ElRadioButton></ElRadioGroup><strong v-else>{{ uiText(appName) }}</strong></div>
+            <div class="client-selection-row"><span>{{ uiText('Connection') }}</span><ElRadioGroup v-model="groupID" :aria-label="uiText('Connection')"><ElRadioButton v-for="group in groups" :key="group.id" :value="group.id">{{ group.name }}</ElRadioButton></ElRadioGroup></div>
+            <div class="client-selection-row"><span>{{ uiText('Protocol') }}</span><ElRadioGroup v-model="protocol" :aria-label="uiText('Protocol')"><ElRadioButton v-for="value in protocols" :key="value" :value="value">{{ protocolName(value) }}</ElRadioButton></ElRadioGroup></div>
+            <div class="client-selection-row">
+              <span>{{ uiText('Server') }}</span>
+              <div class="client-server-options">
+                <ElRadioGroup v-model="connectionID" :aria-label="uiText('Server')">
+                  <ElRadioButton v-if="protocolConnections.length" value="all">{{ uiText('All servers') }}</ElRadioButton>
+                  <ElRadioButton v-for="item in protocolConnections" :key="item.connection.id" :value="item.connection.id">{{ item.node.name }}</ElRadioButton>
+                </ElRadioGroup>
+                <ElPopover v-if="protocolConnections.length" trigger="click" :width="300" :popper-style="{ maxWidth: 'calc(100vw - 24px)' }">
+                  <template #reference><ElButton circle :aria-label="uiText('About the all-servers subscription')">?</ElButton></template>
+                  {{ uiText('The subscription includes all servers for the selected connection and protocol. Refreshing the subscription in the app updates the server list and settings automatically.') }}
+                </ElPopover>
+              </div>
+            </div>
+            <div v-if="representation" class="client-selection-row"><span>{{ uiText("Application") }}</span><ElRadioGroup v-if="appChoices.length > 1" v-model="representationID" :aria-label="uiText('Application')"><ElRadioButton v-for="item in appChoices" :key="item.id" :value="item.id">{{ uiText(item.name) }}</ElRadioButton></ElRadioGroup><strong v-else>{{ uiText(appName) }}</strong></div>
             <ElAlert v-if="selected?.connection.pending" :title="uiText('The change has been saved and will be applied soon. This may take some time.')" type="info" :closable="false" show-icon class="form-notice" />
             <ElCollapse v-if="appLinks.length" class="client-app-help"><ElCollapseItem :title="uiText('About {app}', { app: appName })" name="app"><div class="inline-actions client-app-links"><a v-for="link in appLinks" :key="link.url" :href="link.url" target="_blank" rel="noopener noreferrer">{{ uiText(link.name) }}</a></div><AppleRelayHelp v-if="representation?.client === 'apple-relay'" /></ElCollapseItem></ElCollapse>
             <ElAlert v-if="representation?.client === 'karing'" :title="uiText('Karing 1.2.26.2934 or later: routing setup')" type="info" :closable="false" show-icon class="form-notice karing-setup">
@@ -100,7 +115,7 @@ onMounted(start); onUnmounted(() => { recovery.value = ''; session.stop() });
               </ol>
               <p>{{ uiText('Configure DNS in Karing. AmneziaWG connections can access only the addresses and IP versions allowed by the server settings.') }}</p>
             </ElAlert>
-            <ElAlert v-else-if="representation?.notice" :title="uiText(representation.notice)" type="info" :closable="false" show-icon class="form-notice" />
+            <ElAlert v-else-if="representation?.notice && !formatChoices.length" :title="uiText(representation.notice)" type="info" :closable="false" show-icon class="form-notice" />
             <section class="client-subscriptions">
               <h2>{{ representation?.subscription ? uiText('Subscriptions') : uiText('Configurations') }}</h2>
               <ElAlert v-if="representation?.unavailable_reason" :title="uiText(representation.unavailable_reason)" type="error" :closable="false" show-icon />
@@ -110,6 +125,12 @@ onMounted(start); onUnmounted(() => { recovery.value = ''; session.stop() });
                   <template #title><div class="client-profile-title"><strong>{{ profileName(profile) }}</strong><span>{{ profileDescription(profile) }}</span></div></template>
                   <ConfigDetails v-if="opened.has(profile.slug)" :key="`${exportSelection}-${profile.slug}`" :connection-i-d="allConnections ? '' : connectionID" :group-i-d="allConnections ? groupID : undefined" :protocol="protocol" :representation="representation" :profile="profile.slug" />
                 </ElCollapseItem>
+                </template>
+                <template v-else-if="formatChoices.length">
+                  <ElCollapseItem v-for="format in formatChoices" :key="format.id" :name="format.id" :title="format.kind === 'amnezia_vpn' ? '.vpn' : '.conf'">
+                    <p v-if="format.notice">{{ uiText(format.notice) }}</p>
+                    <ConfigDetails v-if="expanded === format.id" :connection-i-d="connectionID" :representation="format" />
+                  </ElCollapseItem>
                 </template>
                 <ElCollapseItem v-else name="configuration" :title="uiText(appName)">
                   <ConfigDetails v-if="opened.has('configuration')" :connection-i-d="allConnections ? '' : connectionID" :group-i-d="allConnections ? groupID : undefined" :protocol="protocol" :representation="representation" />

@@ -229,3 +229,17 @@ func (s *SecureStore) PublishCascade(ctx context.Context, p cascade.Plan) error 
 func (s *SecureStore) RemoveCascade(ctx context.Context, n util.UUID) error {
 	return s.inner.RemoveCascade(ctx, n)
 }
+
+// CascadeExitRegion returns the current exit's region for an ingress node.
+func (s *SQLStore) CascadeExitRegion(nodeID util.UUID) (string, error) {
+	var region string
+	err := s.queryRow(`select n.region from cascades c join cascade_links l on l.id=c.link_id join nodes n on n.id=l.exit_node_id where c.node_id=?`, nodeID).Scan(&region)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return region, err
+}
+
+func (s *SecureStore) CascadeExitRegion(nodeID util.UUID) (string, error) {
+	return s.inner.CascadeExitRegion(nodeID)
+}

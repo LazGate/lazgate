@@ -16,7 +16,7 @@ func TestConnectionGroups(t *testing.T) {
 	user := mustCreateUser(t, st, "groups")
 	other := mustCreateUser(t, st, "other")
 	node := mustCreateNode(t, st, model.NodeTypeNativeHy2, "Main")
-	group := util.New()
+	var group util.UUID
 	create := func(owner util.UUID, name string, g util.UUID) (model.ConnectionBundle, error) {
 		return st.CreateConnectionBundle(model.ConnectionBundle{GroupID: g, Connection: model.Connection{UserID: owner, NodeID: node.ID, Name: name, Protocol: model.ProtocolHysteria2}, Hysteria2Material: &model.Hysteria2ConnectionMaterial{Password: "secret", PasswordHash: "hash"}})
 	}
@@ -24,6 +24,7 @@ func TestConnectionGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	group = first.GroupID
 	if _, err = create(user.ID, "Laptop", group); err != nil {
 		t.Fatal(err)
 	}
@@ -62,5 +63,40 @@ func TestConnectionGroups(t *testing.T) {
 	list, err = st.ConnectionGroups(user.ID)
 	if err != nil || len(list) != 1 || len(list[0].ConnectionIDs) != 1 {
 		t.Fatal("deleted member remains", list, err)
+	}
+}
+
+func TestConcurrentConnectionGroupCreationByName(t *testing.T) {
+	testConcurrentConnectionGroupCreationByName(t, openTargetSQLite(t))
+}
+
+func testConcurrentConnectionGroupCreationByName(t *testing.T, st *SQLStore) {
+	t.Helper()
+	user := mustCreateUser(t, st, "concurrent-groups")
+	nodes := []model.Node{
+		mustCreateNode(t, st, model.NodeTypeNativeHy2, "First"),
+		mustCreateNode(t, st, model.NodeTypeNativeHy2, "Second"),
+	}
+	start := make(chan struct{})
+	results := make(chan error, len(nodes))
+	for _, n := range nodes {
+		go func() {
+			<-start
+			_, err := st.CreateConnectionBundle(model.ConnectionBundle{
+				Connection:        model.Connection{UserID: user.ID, NodeID: n.ID, Name: " Phone ", Protocol: model.ProtocolHysteria2},
+				Hysteria2Material: &model.Hysteria2ConnectionMaterial{Password: "synthetic", PasswordHash: "hash"},
+			})
+			results <- err
+		}()
+	}
+	close(start)
+	for range nodes {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	groups, err := st.ConnectionGroups(user.ID)
+	if err != nil || len(groups) != 1 || groups[0].Name != "Phone" || len(groups[0].ConnectionIDs) != len(nodes) {
+		t.Fatalf("expected one group containing both nodes, got %+v: %v", groups, err)
 	}
 }

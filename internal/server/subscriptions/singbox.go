@@ -2,6 +2,7 @@ package subscriptions
 
 import (
 	"net/netip"
+	"net/url"
 
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
@@ -20,7 +21,12 @@ func (singBoxAdapter) Compatible(enabled bool, obfs string) error {
 	}
 	return CompatibilityError("unsupported Hysteria obfuscation")
 }
-func (singBoxAdapter) ImportURL(string) string          { return "" }
+func (a singBoxAdapter) ImportURL(subscription string) string {
+	return a.NamedImportURL(subscription, "")
+}
+func (singBoxAdapter) NamedImportURL(subscription, name string) string {
+	return (&url.URL{Scheme: "sing-box", Host: "import-remote-profile", RawQuery: url.Values{"url": {subscription}}.Encode(), Fragment: name}).String()
+}
 func (singBoxAdapter) Headers(Export) map[string]string { return map[string]string{} }
 
 type singBoxRule struct {

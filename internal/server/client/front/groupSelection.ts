@@ -3,7 +3,7 @@ import type { ClientConnection, ClientRepresentation, ClientSummary } from './mo
 export const combinedProtocol = 'hysteria2+amneziawg';
 export const protocolName = (value: string) => ({ hysteria2: 'Hysteria2', amneziawg: 'AmneziaWG', masque: 'MASQUE', [combinedProtocol]: 'Hysteria2+AmneziaWG' }[value] || value);
 export function connectionGroups(summary?: ClientSummary) {
-  return summary?.connection_groups ?? (summary?.connections || []).map(item => ({ id: item.connection.id, name: item.connection.name, connection_ids: [item.connection.id] }));
+  return summary?.connection_groups ?? [];
 }
 export function groupProtocols(items: ClientConnection[]) {
   const protocols = [...new Set(items.map(item => item.connection.protocol))];

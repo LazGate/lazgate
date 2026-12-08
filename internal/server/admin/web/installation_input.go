@@ -74,15 +74,19 @@ func validateInstallationInput(kind string, in map[string]any) error {
 	kind = strings.Replace(kind, ".reinstall", ".install", 1)
 	raw, _ := json.Marshal(in)
 	var common struct {
-		Name string                        `json:"node_name"`
-		Host string                        `json:"ssh_host"`
-		Port int                           `json:"ssh_port"`
-		Mode provisioning.OutgoingIPv6Mode `json:"outgoing_ipv6"`
+		Name   string                        `json:"node_name"`
+		Region string                        `json:"region"`
+		Host   string                        `json:"ssh_host"`
+		Port   int                           `json:"ssh_port"`
+		Mode   provisioning.OutgoingIPv6Mode `json:"outgoing_ipv6"`
 	}
 	if err := json.Unmarshal(raw, &common); err != nil {
 		return err
 	}
 	if err := model.ValidateName("node_name", common.Name); err != nil {
+		return err
+	}
+	if _, err := provisioning.NormalizeServerRegion(common.Region); err != nil {
 		return err
 	}
 	if _, err := provisioning.NormalizeServerIP(common.Host); err != nil {

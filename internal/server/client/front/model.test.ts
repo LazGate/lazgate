@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { profiles, orderedRepresentations, validClientPassword, type ClientSummary, type ClientRepresentation } from './model';
 describe('client page', () => {
   it('uses the predefined application order regardless of labels or API order', () => {
-    const ids = ['hy2-uri', 'hiddify-awg', 'apple-relay', 'v2box-config', 'happ-subscription', 'clash-mi-config', 'karing-config', 'amnezia-conf', 'sing-box-config'];
+    const ids = ['hy2-uri', 'hiddify-awg', 'apple-relay', 'v2box-config', 'happ-subscription', 'clash-mi-config', 'karing-config', 'amnezia-vpn', 'sing-box-config'];
     const items = ids.map(id => ({ id, name: 'Translated label' }) as ClientRepresentation);
-    expect(orderedRepresentations(items).map(item => item.id)).toEqual(['clash-mi-config', 'happ-subscription', 'karing-config', 'sing-box-config', 'v2box-config', 'apple-relay', 'amnezia-conf', 'hiddify-awg', 'hy2-uri']);
+    expect(orderedRepresentations(items).map(item => item.id)).toEqual(['clash-mi-config', 'happ-subscription', 'karing-config', 'sing-box-config', 'v2box-config', 'apple-relay', 'amnezia-vpn', 'hiddify-awg', 'hy2-uri']);
     expect(items.map(item => item.id)).toEqual(ids);
   });
   it('keeps All first and includes only active profiles for the selected client', () => {

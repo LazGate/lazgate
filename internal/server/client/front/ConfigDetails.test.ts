@@ -19,7 +19,7 @@ describe('config import link', () => {
     document.body.append(host);
     const app = createApp(() => h(ConfigDetails, {
       connectionID: 'connection-1',
-      representation: { id: 'amnezia-conf', name: 'Amnezia', client: 'amnezia', kind: 'amnezia_conf', routing: false, subscription: false, qr: true, download: true, import_scheme: 'vpn' },
+      representation: { id: 'amnezia-vpn', name: 'Amnezia', client: 'amnezia', kind: 'amnezia_vpn', routing: false, subscription: false, qr: true, download: true, import_scheme: 'vpn' },
     }));
     app.provide(clientContext, { strong: ref(true), response, json: vi.fn().mockResolvedValue({ body: "configuration", import_url: importURL, content_type: "text/plain" }) } as unknown as ClientSession);
     app.use(createAppI18n('ru')).mount(host);
@@ -75,7 +75,6 @@ it.each([
  ['v2box-config', 'v2box', 'xray_json', 'v2box://install-sub?url=https%3A%2F%2Fexample.com'],
   ['hiddify-awg', 'hiddify', 'singbox_json', 'hiddify://import/https://example.com/sub?a=1&b=2'],
   ['hiddify-subscription', 'hiddify', 'hy2_uri', 'hiddify://import/https://example.com/sub?a=1&b=2'],
-  ['v2box-subscription', 'v2box', 'hy2_uri', 'v2box://install-sub?url=https%3A%2F%2Fexample.com'],
 ])('copies the URL but downloads the body for %s', async (id, client, kind, import_url) => {
   const subscription_url = 'https://example.com/sub?a=1&b=2';
   const body = ['singbox_json','xray_json'].includes(kind) ? '{"outbounds":[]}' : kind === 'mihomo_yaml' ? 'proxies: []\n' : kind === 'amnezia_conf' ? '[Interface]\n' : 'hy2://test@example.com';
@@ -85,7 +84,7 @@ it.each([
   vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: createURL, revokeObjectURL: vi.fn() }));
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   const host = document.createElement('div'); document.body.append(host);
-  const app = createApp(() => h(ConfigDetails, { connectionID: 'connection', representation: { id, client, name: client, kind, routing: ['singbox_json','xray_json'].includes(kind), subscription: true, qr: false, download: true } }));
+  const app = createApp(() => h(ConfigDetails, { connectionID: 'connection', representation: { id, client, name: client, kind, routing: ['singbox_json','xray_json'].includes(kind), subscription: true, qr: false, download: true, import_scheme: import_url.split('://')[0] } }));
   app.provide(clientContext, { strong: ref(false), json: vi.fn().mockResolvedValue({ body, subscription_url, import_url, content_type: 'application/json' }) } as unknown as ClientSession);
   app.use(createAppI18n('en')).mount(host);
   try {
@@ -100,5 +99,41 @@ it.each([
     if (kind === 'mihomo_yaml') expect((click.mock.instances[0] as HTMLAnchorElement).download).toBe('vpn.yaml');
     if (kind === 'amnezia_conf') expect((click.mock.instances[0] as HTMLAnchorElement).download).toBe('vpn.conf');
     expect(host.querySelector('.el-alert')).toBeNull();
+  } finally { app.unmount(); host.remove(); click.mockRestore(); vi.unstubAllGlobals() }
+});
+
+it.each([
+  { id: 'amnezia-vpn', kind: 'amnezia_vpn', extension: 'vpn', body: 'vpn://completeKey', scheme: 'vpn' },
+  { id: 'amnezia-native-conf', kind: 'amnezia_conf', extension: 'conf', body: '[Interface]\nMTU = 1376', scheme: undefined },
+])('copies and saves the selected Amnezia $extension format', async ({ id, kind, extension, body, scheme }) => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  const createURL = vi.fn().mockReturnValue('blob:amnezia');
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: createURL, revokeObjectURL: vi.fn() }));
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(() => h(ConfigDetails, {
+    connectionID: 'connection',
+    representation: { id, kind, name: 'AmneziaVPN', client: 'amnezia', import_scheme: scheme, routing: false, subscription: false, qr: Boolean(scheme), download: true },
+  }));
+  const response = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+    total: 2, items: ['data:image/png;base64,AAAA', 'data:image/png;base64,AABB'],
+  }), { headers: { 'Content-Type': 'application/json' } }));
+  app.provide(clientContext, { strong: ref(false), response, json: vi.fn().mockResolvedValue({
+    body, import_url: scheme ? body : undefined, content_type: 'text/plain', subscription_url: 'https://unused.example',
+  }) } as unknown as ClientSession);
+  app.use(createAppI18n('en')).mount(host);
+  try {
+    await vi.waitFor(() => expect(host.querySelectorAll('.client-config-actions button:not([disabled])')).toHaveLength(2));
+    const [copy, download] = host.querySelectorAll<HTMLButtonElement>('.client-config-actions button');
+    copy!.click();
+    expect(writeText).toHaveBeenCalledWith(body);
+    expect(host.querySelector('.client-config-actions a')?.getAttribute('href')).toBe(scheme ? body : undefined);
+    expect(host.querySelectorAll('.client-qr')).toHaveLength(scheme ? 2 : 0);
+    if (scheme) expect(host.textContent).toContain('Scan all 2 QR codes in order.');
+    download!.click();
+    expect((click.mock.instances[0] as HTMLAnchorElement).download).toBe(`vpn.${extension}`);
+    expect(createURL.mock.calls[0]?.[0]).toEqual(new Blob([body], { type: 'text/plain' }));
   } finally { app.unmount(); host.remove(); click.mockRestore(); vi.unstubAllGlobals() }
 });

@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/text/language"
+	"laz/internal/common/country"
 )
 
 type Config struct {
@@ -195,8 +195,7 @@ func Validate(c Config) error {
 		return err
 	}
 	for _, code := range c.BlockedCountries {
-		r, e := language.ParseRegion(strings.ToUpper(code))
-		if e != nil || len(code) != 2 || !r.IsCountry() {
+		if !country.Valid(strings.ToUpper(code)) {
 			return errors.New("Некорректный код страны ACL")
 		}
 	}

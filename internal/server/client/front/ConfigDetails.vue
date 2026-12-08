@@ -13,8 +13,8 @@ const session = inject(clientContext)!; const { t } = useI18n();
 const { error, errorText } = useClientError(t);
 const result = ref<RepresentationExport>(), images = ref<string[]>([]), loading = ref(false), copyFailed = ref(false);
 const urls: string[] = []; const controller = new AbortController();
-const extension = computed(() => props.representation.kind === 'apple_relay' ? 'mobileconfig' : ['masque_json', 'singbox_json', 'xray_json'].includes(props.representation.kind) ? 'json' : props.representation.kind === 'mihomo_yaml' ? 'yaml' : props.representation.kind === 'hy2_uri' ? 'txt' : 'conf');
-const value = computed(() => result.value?.subscription_url || result.value?.body || '');
+const extension = computed(() => props.representation.kind === 'amnezia_vpn' ? 'vpn' : props.representation.kind === 'apple_relay' ? 'mobileconfig' : ['masque_json', 'singbox_json', 'xray_json'].includes(props.representation.kind) ? 'json' : props.representation.kind === 'mihomo_yaml' ? 'yaml' : props.representation.kind === 'hy2_uri' ? 'txt' : 'conf');
+const value = computed(() => (props.representation.subscription ? result.value?.subscription_url : result.value?.body) || '');
 function revokeImages() { urls.splice(0).forEach(url => URL.revokeObjectURL(url)); images.value = [] }
 async function load() {
   loading.value = true; error.value = ''; copyFailed.value = false; result.value = undefined; revokeImages();
@@ -23,8 +23,8 @@ async function load() {
     const body = { ...(props.groupID ? { group_id: props.groupID, protocol: props.protocol } : { connection_id: props.connectionID }), representation: props.representation.id, ...(props.representation.routing ? { profile: props.profile } : {}) };
     const data = await session.json<RepresentationExport>(path, { method: 'POST', body, signal: controller.signal });
     if (controller.signal.aborted) return;
-    if (!data.body?.trim()) throw new ClientUIError('Configuration is empty');
-    const scheme = ({ 'amnezia-conf': 'vpn', 'happ-subscription': 'happ', 'hiddify-subscription': 'hiddify', 'hiddify-awg': 'hiddify', 'v2box-subscription': 'v2box', 'v2box-config': 'v2box', 'clash-mi-config': 'clashmi', 'karing-config': 'karing' } as Record<string, string>)[props.representation.id];
+    if (!(props.groupID ? data.subscription_url : data.body)?.trim()) throw new ClientUIError('Configuration is empty');
+    const scheme = props.representation.import_scheme;
     if (data.import_url && (!scheme || !data.import_url.startsWith(`${scheme}://`))) throw new ClientUIError('Invalid import URL');
     result.value = data;
     if (!props.representation.qr) return;
@@ -39,7 +39,13 @@ async function load() {
       const blob = await response.blob(); if (controller.signal.aborted) return;
       const url = URL.createObjectURL(blob); urls.push(url); images.value = [url];
     }
-  } catch (reason) { if (!controller.signal.aborted) error.value = reason instanceof APIError && reason.status === 400 && reason.detail ? new ClientUIError(reason.detail) : reason }
+  } catch (reason) {
+    if (!controller.signal.aborted) {
+      result.value = undefined;
+      revokeImages();
+      error.value = reason instanceof APIError && reason.status === 400 && reason.detail ? new ClientUIError(reason.detail) : reason;
+    }
+  }
   finally { loading.value = false }
 }
 async function copy() { copyFailed.value = false; try { await navigator.clipboard.writeText(value.value); ElMessage.info(t('Copied')) } catch { copyFailed.value = true } }
@@ -56,18 +62,25 @@ function download() {
 onMounted(load); onUnmounted(() => { controller.abort(); revokeImages(); result.value = undefined });
 </script>
 <template>
-  <ElAlert v-if="error || copyFailed" :title="copyFailed ? t('Could not copy. Select and copy the link manually.') : errorText" type="error" :closable="false" show-icon class="form-error" />
+  <ElAlert v-if="error || copyFailed" :title="copyFailed ? t('Could not copy. Select and copy the text manually.') : errorText" type="error" :closable="false" show-icon class="form-error" />
   <ElSkeleton v-if="loading" :rows="3" />
   <div v-else class="client-config-details">
     <ElAlert v-if="groupID && result?.notice" :title="uiText(result.notice)" type="info" :closable="false" class="form-notice" />
     <div class="client-config-actions">
       <ElButton v-if="result?.import_url" tag="a" :href="result.import_url" :icon="Link">{{ uiText('Open') }}</ElButton>
-      <ElButton :icon="CopyDocument" :disabled="!result" @click="copy">{{ uiText('Copy') }}</ElButton>
-      <ElButton v-if="representation.download" :disabled="!result" :icon="Download" @click="download">{{ uiText('Download') }} .{{ extension }}</ElButton>
+      <ElButton :icon="CopyDocument" :disabled="!value" @click="copy">{{ uiText('Copy') }}</ElButton>
+      <ElButton v-if="representation.download && !groupID" :disabled="!result" :icon="Download" @click="download">{{ uiText('Download') }} .{{ extension }}</ElButton>
       <ElButton v-if="error" @click="load">{{ uiText('Retry') }}</ElButton>
     </div>
     <pre v-if="copyFailed" class="manual-copy" tabindex="0">{{ value }}</pre>
-    <div class="client-qr-series"><img v-for="(image, index) in images" :key="image" :src="image" class="client-qr" :alt="`QR ${index + 1}`" width="348" height="348"></div>
+    <p v-if="images.length > 1">{{ uiText('Scan all {count} QR codes in order.', { count: images.length }) }}</p>
+    <div class="client-qr-series">
+      <figure v-for="(image, index) in images" :key="image">
+        <img :src="image" class="client-qr" :alt="uiText('QR code {part} of {count}', { part: index + 1, count: images.length })" width="348" height="348">
+        <figcaption v-if="images.length > 1">{{ uiText('QR code {part} of {count}', { part: index + 1, count: images.length }) }}</figcaption>
+      </figure>
+    </div>
   </div>
 </template>
-<style scoped>.manual-copy { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }</style>
+<style scoped>figure { margin: 0; max-width: 100%; }
+.manual-copy { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }</style>

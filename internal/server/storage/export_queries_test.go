@@ -35,7 +35,7 @@ func TestExportSQLQueryCounts(t *testing.T) {
 			case model.ProtocolAmneziaWG:
 				_, err = st.CreateAmneziaWGNodeConfig(testAmneziaWGNodeConfig(n.ID))
 				bundle.AmneziaWGMaterial = &model.AmneziaWGConnectionMaterial{ClientPrivateKey: "test", ClientPublicKey: "test", PresharedKey: "test", AssignedIPv4: "10.8.1.2"}
-				choice = "amnezia-conf"
+				choice = "amnezia-native-conf"
 			case model.ProtocolMasque:
 				settings, _ := json.Marshal(masqueconfig.Defaults())
 				_, err = st.CreateMasqueNodeConfig(model.MasqueNodeConfig{NodeID: n.ID, EndpointHost: "vpn.example", SettingsJSON: string(settings)})
@@ -63,10 +63,10 @@ func TestExportSQLQueryCounts(t *testing.T) {
 			}
 			warm := count
 			t.Logf("%s: cold=%d warm=%d SQL statements", choice, cold, warm)
-			expected := 5
+			expected := 6
 			if protocol == model.ProtocolMasque {
-				expected = 7 // Includes the selected Apple routing profile.
-				if cold != 8 {
+				expected = 8 // Includes the selected Apple routing profile.
+				if cold != 9 {
 					t.Fatalf("cold Apple query count=%d", cold)
 				}
 			}
@@ -79,12 +79,12 @@ func TestExportSQLQueryCounts(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Logf("happ-subscription: %d SQL statements", count)
-				for _, id := range []string{"hiddify-subscription", "v2box-subscription", "karing-config", "clash-mi-config", "sing-box-config", "v2box-config"} {
+				for _, id := range []string{"hiddify-subscription", "karing-config", "clash-mi-config", "sing-box-config", "v2box-config"} {
 					profiles := []string{""}
-					expected := 5
+					expected := 6
 					if id == "sing-box-config" || id == "v2box-config" || id == "clash-mi-config" || id == "karing-config" {
 						profiles = []string{"all", "blocked-tg", "blocked-social-ai"}
-						expected = 6
+						expected = 7
 					}
 					for _, profile := range profiles {
 						count = 0
@@ -98,7 +98,7 @@ func TestExportSQLQueryCounts(t *testing.T) {
 					}
 				}
 
-				if count != 6 {
+				if count != 7 {
 					t.Fatal("unexpected subscription query count")
 				}
 			}

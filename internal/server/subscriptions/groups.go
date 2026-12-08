@@ -77,8 +77,8 @@ func GroupRepresentationID(id string) string {
 	return id
 }
 func SupportsGroup(id string) bool {
-	switch GroupRepresentationID(id) {
-	case "happ-subscription", "hiddify-subscription", "v2box-subscription", "clash-mi-config", "karing-config", "sing-box-config":
+	switch id {
+	case "happ-subscription", "hiddify-subscription", "clash-mi-config", "karing-config", "sing-box-config":
 		return true
 	}
 	return false
@@ -95,7 +95,7 @@ func (s *Exporter) BuildGroup(userID, groupID util.UUID, protocol, id, profile s
 	parts := make([]Export, 0, len(members))
 	profiles := map[string]model.ClientProfile{}
 	for _, member := range members {
-		representation := GroupRepresentationID(id)
+		representation := id
 		if representation == "hiddify-subscription" && member.connection.Protocol == model.ProtocolAmneziaWG {
 			representation = "hiddify-awg"
 		}
@@ -106,7 +106,8 @@ func (s *Exporter) BuildGroup(userID, groupID util.UUID, protocol, id, profile s
 		parts = append(parts, part)
 	}
 	out := parts[0]
-	out.ID = GroupRepresentationID(id)
+	out.ID = id
+	out.Download = false
 	out.Name = g.Name
 	if out.ProfileMeta.Title != "" {
 		out.Name += " · " + out.ProfileMeta.Title
@@ -119,7 +120,7 @@ func (s *Exporter) BuildGroup(userID, groupID util.UUID, protocol, id, profile s
 		names[i] = part.Name + " · " + members[i].connection.ID.String()[:8]
 	}
 	switch out.ID {
-	case "happ-subscription", "v2box-subscription":
+	case "happ-subscription":
 		bodies := make([]string, len(parts))
 		for i, part := range parts {
 			bodies[i] = part.Body
@@ -140,7 +141,7 @@ func (s *Exporter) BuildGroup(userID, groupID util.UUID, protocol, id, profile s
 				}
 			}
 		}
-		out.Kind, out.Download = model.ConfigSingBoxJSON, true
+		out.Kind = model.ConfigSingBoxJSON
 		out.Notice = hiddifyAWGRepresentation().Notice
 		err = out.setDocument(map[string]any{"outbounds": outbounds, "endpoints": endpoints}, "application/json")
 	case "clash-mi-config":

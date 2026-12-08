@@ -101,7 +101,7 @@ func TestGroupExports(t *testing.T) {
 			})
 		}
 	}
-	for _, id := range []string{"happ-subscription", "v2box-subscription", "sing-box-config"} {
+	for _, id := range []string{"happ-subscription", "sing-box-config"} {
 		out, err := exporter.BuildGroup(awg.UserID, groupID, "hysteria2", id, "")
 		if err != nil {
 			t.Fatal(err)

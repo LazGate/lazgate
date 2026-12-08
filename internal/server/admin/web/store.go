@@ -25,6 +25,7 @@ type Store interface {
 	UserListPage(model.UserStatus, string, int, int) ([]model.UserListEntry, int, error)
 	UserTrafficTotalsFor(int64, int64, []util.UUID) (map[util.UUID]model.UserTrafficTotals, error)
 	Summary(util.UUID) (model.UserSummary, error)
+	ConnectionGroups(util.UUID) ([]model.ConnectionGroup, error)
 	UserNodeInstanceStates(util.UUID) ([]model.NodeInstance, error)
 	UserNodeRuntimes(util.UUID) ([]model.NodeRuntime, error)
 	UserOnlineConnections(util.UUID) []model.NodeOnlineConnection

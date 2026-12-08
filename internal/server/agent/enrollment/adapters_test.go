@@ -121,7 +121,7 @@ func TestNativeConnectionCreationPersistsBundleAndQueuesRefresh(t *testing.T) {
 				if err != nil || material.ConnectionID != result.Connection.ID || material.AssignedIPv4 != "10.8.1.2" || material.ClientPrivateKey == "" || material.ClientPublicKey == "" || material.PresharedKey == "" {
 					t.Fatalf("unexpected AmneziaWG material: %+v err=%v", material, err)
 				}
-				exported, e := subscriptions.NewExporter(st).Build(result.Connection.UserID, result.Connection.ID, "amnezia-conf", "")
+				exported, e := subscriptions.NewExporter(st).Build(result.Connection.UserID, result.Connection.ID, "amnezia-native-conf", "")
 				if e != nil || !strings.Contains(exported.Body, "Address = 10.8.1.2/32") || !strings.Contains(exported.Body, "Jc = 4") || !strings.Contains(exported.Body, "I5 = <r 55>") {
 					t.Fatal("unexpected Amnezia export", e)
 				}
@@ -187,12 +187,12 @@ func TestNativeConnectionCreationPersistsBundleAndQueuesRefresh(t *testing.T) {
 func TestDefaultConfigName(t *testing.T) {
 	for _, tc := range []struct{ region, connection, server, want string }{
 		{"FI", "Phone", "Reserve", "Phone 🇫🇮 Reserve"},
-		{"NL-Amsterdam", "Mac", "Primary", "Mac 🇳🇱 Primary"},
+		{"NL-Amsterdam", "Mac", "Primary", "Mac Primary"},
 		{"", "Phone", "Reserve", "Phone Reserve"},
 		{"unknown", "Phone", "Reserve", "Phone Reserve"},
 		{" fi ", " Phone ", " Reserve ", "Phone 🇫🇮 Reserve"},
 	} {
-		if got := subscriptions.ConfigName(model.Node{Name: tc.server, Region: tc.region}, tc.connection); got != tc.want {
+		if got := subscriptions.ConfigName(model.Node{Name: tc.server, Region: tc.region}, tc.connection, ""); got != tc.want {
 			t.Errorf("region %q: got %q, want %q", tc.region, got, tc.want)
 		}
 	}

@@ -131,7 +131,7 @@ func (s *Users) Enroll(ctx context.Context, input EnrollmentInput) (EnrollmentRe
 		return EnrollmentResult{}, err
 	}
 	result := EnrollmentResult{User: user, NodeCount: len(nodes)}
-	groupID := util.New()
+	var groupID util.UUID
 	for _, node := range nodes {
 		item := EnrollmentNodeResult{Node: node}
 		created, createErr := s.connectionCreator.CreateEnrollmentConnection(ctx, node, user, strings.TrimSpace(input.ConnectionName), groupID)

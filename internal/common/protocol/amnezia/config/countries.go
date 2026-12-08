@@ -5,15 +5,14 @@ import (
 	"slices"
 	"strings"
 
-	"golang.org/x/text/language"
+	"laz/internal/common/country"
 )
 
 func NormalizeCountries(values []string) ([]string, error) {
 	result := make([]string, 0, len(values))
 	for _, value := range values {
 		code := strings.ToUpper(strings.TrimSpace(value))
-		region, err := language.ParseRegion(code)
-		if len(code) != 2 || err != nil || !region.IsCountry() {
+		if !country.Valid(code) {
 			return nil, fmt.Errorf("invalid country code %q", value)
 		}
 		result = append(result, code)

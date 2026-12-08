@@ -25,7 +25,8 @@ func TestVPNURLPreservesClientConfigurationAndAWG31(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	uri, err := RenderVPNURL("My phone", conf)
+	const name = "Phone 🇩🇪 → 🇳🇱"
+	uri, err := RenderVPNURL(name, conf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +63,7 @@ func TestVPNURLPreservesClientConfigurationAndAWG31(t *testing.T) {
 	if err := json.Unmarshal(raw, &profile); err != nil {
 		t.Fatal(err)
 	}
-	if profile.Description != "My phone" || profile.Host != config.EndpointHost ||
+	if profile.Description != name || profile.Host != config.EndpointHost ||
 		profile.Container != "amnezia-awg2" || len(profile.Containers) != 1 ||
 		profile.DNS1 != "1.1.1.1" || profile.DNS2 != "8.8.8.8" {
 		t.Fatal("unexpected Amnezia profile metadata")

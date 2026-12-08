@@ -3,23 +3,25 @@ package subscriptions
 import (
 	"strings"
 
-	"golang.org/x/text/language"
+	"laz/internal/common/country"
 
 	"laz/internal/server/common/model"
 )
 
-func ConfigName(node model.Node, connectionName string) string {
+func ConfigName(node model.Node, connectionName, exitRegion string) string {
 	parts := []string{}
 	if name := strings.TrimSpace(connectionName); name != "" {
 		parts = append(parts, name)
 	}
-	regionCode := strings.ToUpper(strings.TrimSpace(node.Region))
-	// Older nodes may store a location suffix, for example NL-Amsterdam.
-	if i := strings.IndexAny(regionCode, "-_/ "); i >= 0 {
-		regionCode = regionCode[:i]
+	flags := []string{}
+	for _, region := range []string{node.Region, exitRegion} {
+		code := strings.ToUpper(strings.TrimSpace(region))
+		if country.Valid(code) {
+			flags = append(flags, string([]rune{0x1F1E6 + rune(code[0]-'A'), 0x1F1E6 + rune(code[1]-'A')}))
+		}
 	}
-	if region, err := language.ParseRegion(regionCode); err == nil && region.IsCountry() && len(regionCode) == 2 {
-		parts = append(parts, string([]rune{0x1F1E6 + rune(regionCode[0]-'A'), 0x1F1E6 + rune(regionCode[1]-'A')}))
+	if len(flags) > 0 {
+		parts = append(parts, strings.Join(flags, " → "))
 	}
 	if name := strings.TrimSpace(node.Name); name != "" {
 		parts = append(parts, name)

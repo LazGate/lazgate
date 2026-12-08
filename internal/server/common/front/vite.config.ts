@@ -31,7 +31,7 @@ export default defineConfig({
     },
   },
   server: {
-    fs: { allow: [fileURLToPath(new URL('../..', import.meta.url))] },
+    fs: { allow: [fileURLToPath(new URL('../../..', import.meta.url))] },
     proxy: {
       '/admin/api': 'http://127.0.0.1:18088',
       '/admin/assets': 'http://127.0.0.1:18088',

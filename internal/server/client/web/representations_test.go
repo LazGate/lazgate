@@ -129,7 +129,56 @@ func testPortalSubscriptionBodyDownloadAndQR(t *testing.T, awg bool) {
 			router.ServeHTTP(w, r)
 			return w
 		}
-		ids := []string{"sing-box-config", "hiddify-subscription", "v2box-subscription", "v2box-config", "clash-mi-config", "karing-config"}
+		groupRepresentation := "happ-subscription"
+		protocol := "hysteria2"
+		if awg {
+			groupRepresentation, protocol = "hiddify-subscription", "amneziawg"
+		}
+		groupBody, _ := json.Marshal(map[string]string{"group_id": bundle.GroupID.String(), "protocol": protocol, "representation": groupRepresentation})
+		w := request("POST", prefix+"/representation", string(groupBody), true)
+		var group subscriptions.Export
+		if err := json.Unmarshal(w.Body.Bytes(), &group); w.Code != 200 || err != nil {
+			t.Fatalf("group export: %d %v", w.Code, err)
+		}
+		groupURL, err := url.Parse(group.SubscriptionURL)
+		token, tokenErr := st.ConnectionGroupToken(bundle.GroupID)
+		if err != nil || tokenErr != nil || groupURL.Path != "/export-group/"+token.String() ||
+			groupURL.Query().Get("protocol") != protocol || group.Body != "" || group.Download || group.ImportURL == "" {
+			t.Fatal("expected scoped group subscription without a downloadable snapshot")
+		}
+		if w = request("POST", prefix+"/representation/qr", string(groupBody), true); w.Code != 200 || w.Header().Get("Content-Type") != "image/png" {
+			t.Fatal("group subscription QR failed", w.Code)
+		}
+		if awg {
+			for _, format := range []struct{ id, extension, marker string }{
+				{"amnezia-vpn", "vpn", "vpn://"},
+				{"amnezia-native-conf", "conf", "[Interface]"},
+			} {
+				body, _ := json.Marshal(map[string]string{"connection_id": bundle.Connection.ID.String(), "representation": format.id})
+				w := request("POST", prefix+"/representation", string(body), true)
+				var result subscriptions.Export
+				if err := json.Unmarshal(w.Body.Bytes(), &result); w.Code != 200 || err != nil {
+					t.Fatalf("%s export: %d %v", format.id, w.Code, err)
+				}
+				if !strings.HasPrefix(result.Body, format.marker) || !result.Download || result.SubscriptionURL != "" {
+					t.Fatal("invalid configuration delivery", format.id)
+				}
+				file := request("GET", prefix+"/representations/"+bundle.Connection.ID.String()+"/"+format.id+"/download", "", false)
+				if file.Code != 200 || file.Body.String() != result.Body ||
+					file.Header().Get("Content-Disposition") != `attachment; filename="vpn.`+format.extension+`"` {
+					t.Fatal("incorrect file", format.id, file.Code)
+				}
+				qr := request("POST", prefix+"/representation/qr", string(body), true)
+				if format.extension == "vpn" {
+					if !result.QR || result.ImportURL != result.Body || qr.Code != 200 || qr.Header().Get("Content-Type") != "application/json" {
+						t.Fatal("expected .vpn import and QR series")
+					}
+				} else if result.QR || result.ImportURL != "" || qr.Code != 400 {
+					t.Fatal("unsupported .conf actions offered")
+				}
+			}
+		}
+		ids := []string{"sing-box-config", "hiddify-subscription", "v2box-config", "clash-mi-config", "karing-config"}
 		if awg {
 			ids = []string{"hiddify-awg"}
 		}

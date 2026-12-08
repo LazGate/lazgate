@@ -6,11 +6,13 @@ package cascade
 import (
 	"errors"
 	"fmt"
-	"laz/internal/common/domainname"
+
 	"net/netip"
 	"sort"
 	"strings"
 
+	"laz/internal/common/country"
+	"laz/internal/common/domainname"
 	routing "laz/internal/common/protocol/cascade"
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
@@ -142,7 +144,7 @@ func Normalize(p Policy, source model.NodeType, countries map[string]bool) (Poli
 				}
 			case Country:
 				v = strings.ToUpper(v)
-				if len(v) != 2 || !countries[v] {
+				if !country.Valid(v) || !countries[v] {
 					return Policy{}, fmt.Errorf("invalid country in rule %d", i+1)
 				}
 			case Domain:

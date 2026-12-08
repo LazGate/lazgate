@@ -28,7 +28,7 @@ type workflowQueue struct {
 	sent int
 }
 
-func (q *workflowQueue) Enqueue(context.Context, queue.Message) error {
+func (q *workflowQueue) EnqueueIfAbsent(context.Context, queue.Message) error {
 	q.sent++
 	return nil
 }

@@ -58,6 +58,7 @@ type Export struct {
 // ExportStore deliberately loads only one connection's materials for an export.
 type ExportStore interface {
 	GroupStore
+	CascadeExitRegion(util.UUID) (string, error)
 	GetClientProfile(client, slug string) (model.ClientProfile, error)
 	GetRepresentationSettings(util.UUID) (model.RepresentationSettings, error)
 	GetConnection(util.UUID) (model.Connection, error)
@@ -107,14 +108,17 @@ func Representations(protocol model.Protocol, masqueSettings string) ([]Represen
 		return []Representation{
 			{ID: "happ-subscription", Client: "happ", Name: "Happ", Kind: model.ConfigHy2URI, Routing: true, Subscription: true, QR: true, ImportScheme: "happ"},
 			{ID: "hiddify-subscription", Client: "hiddify", Name: "Hiddify", Kind: model.ConfigHy2URI, Subscription: true, QR: true, Download: true, ImportScheme: "hiddify", Notice: "The subscription keeps your connection settings up to date. Choose routing and DNS settings in the application."},
-			{ID: "sing-box-config", Client: "sing-box", Name: "sing-box", Kind: model.ConfigSingBoxJSON, Routing: true, Subscription: true, QR: true, Download: true, Notice: "For sing-box 1.12.0. Copy the subscription link and add it as a remote profile in the application."},
+			{ID: "sing-box-config", Client: "sing-box", Name: "sing-box", Kind: model.ConfigSingBoxJSON, Routing: true, Subscription: true, QR: true, Download: true, ImportScheme: "sing-box", Notice: "For sing-box 1.12.0. Copy the subscription link and add it as a remote profile in the application."},
 			{ID: "v2box-config", Client: "v2box", Name: "V2Box", Kind: model.ConfigXrayJSON, Routing: true, Subscription: true, QR: true, Download: true, ImportScheme: "v2box", Notice: "On macOS and iOS, use V2Box 10.2.0 or later. Open the subscription in the application to add the connection and selected routing profile."},
-			{ID: "v2box-subscription", Client: "v2box", Name: "V2Box · basic", Kind: model.ConfigHy2URI, Subscription: true, QR: true, Download: true, ImportScheme: "v2box", Notice: "The subscription keeps your connection settings up to date. Choose routing and DNS settings in the application."},
 			clashMiRepresentation(), karingRepresentation(),
 			{ID: "hy2-uri", Client: "hysteria", Name: "Hysteria URI", Kind: model.ConfigHy2URI, QR: true},
 		}, nil
 	case model.ProtocolAmneziaWG:
-		return []Representation{{ID: "amnezia-conf", Client: "amnezia", Name: "AmneziaWG", Kind: model.ConfigAmneziaConf, QR: true, Download: true, ImportScheme: "vpn"}, hiddifyAWGRepresentation(), clashMiRepresentation(), karingRepresentation()}, nil
+		return []Representation{
+			{ID: "amnezia-vpn", Client: "amnezia", Name: "AmneziaVPN", Kind: model.ConfigAmneziaVPN, QR: true, Download: true, ImportScheme: "vpn", Notice: "Import a .vpn file or scan its QR codes in AmneziaVPN."},
+			{ID: "amnezia-native-conf", Client: "amnezia", Name: "AmneziaVPN", Kind: model.ConfigAmneziaConf, Download: true, Notice: "Import a .conf file in AmneziaWG or on a compatible device."},
+			hiddifyAWGRepresentation(), clashMiRepresentation(), karingRepresentation(),
+		}, nil
 	case model.ProtocolMasque:
 		settings, err := masqueconfig.Decode([]byte(masqueSettings))
 		if err != nil {
@@ -200,7 +204,11 @@ func (s *Exporter) build(c model.Connection, node model.Node, representation, pr
 	if profile != "" && !choice.Routing {
 		return Export{}, CompatibilityError("this representation cannot express routing profiles")
 	}
-	result := Export{Representation: choice, ConnectionID: c.ID, Name: ConfigName(node, c.Name), ContentType: "text/plain; charset=utf-8", deferSerialization: grouped}
+	exitRegion, err := s.store.CascadeExitRegion(node.ID)
+	if err != nil {
+		return Export{}, err
+	}
+	result := Export{Representation: choice, ConnectionID: c.ID, Name: ConfigName(node, c.Name, exitRegion), ContentType: "text/plain; charset=utf-8", deferSerialization: grouped}
 	var selectedProfile model.ClientProfile
 	if choice.Routing {
 		if profile == "" {
@@ -278,8 +286,9 @@ func (s *Exporter) build(c model.Connection, node model.Node, representation, pr
 			err = adapter.BuildAmnezia(&result, config, material, selectedProfile)
 		} else {
 			result.Body, err = RenderClientConf(config, material)
-			if err == nil {
-				result.ImportURL, err = RenderVPNURL(result.Name, result.Body)
+			if err == nil && choice.Kind == model.ConfigAmneziaVPN {
+				result.Body, err = RenderVPNURL(result.Name, result.Body)
+				result.ImportURL = result.Body
 			}
 		}
 	case model.ProtocolMasque:
@@ -328,10 +337,6 @@ func (s *Exporter) Catalog(nodeID util.UUID) ([]Representation, error) {
 	}
 	available := make([]Representation, 0, len(choices))
 	for _, choice := range choices {
-		// Keep existing URI subscriptions working, but offer only full JSON in the UI.
-		if choice.ID == "v2box-subscription" {
-			continue
-		}
 		err = nil
 		switch settings.Protocol {
 		case model.ProtocolHysteria2:
@@ -339,12 +344,12 @@ func (s *Exporter) Catalog(nodeID util.UUID) ([]Representation, error) {
 		case model.ProtocolAmneziaWG:
 			err = amneziaCompatibility(choice.Client, settings.Amnezia)
 		}
-		if SupportsGroup(choice.ID) {
+		if SupportsGroup(GroupRepresentationID(choice.ID)) {
 			group := choice
 			group.ID = GroupRepresentationID(choice.ID)
+			group.Download = false
 			if group.Client == "hiddify" {
 				group.Kind = model.ConfigSingBoxJSON
-				group.Download = true
 			}
 			choice.Group = &group
 		}

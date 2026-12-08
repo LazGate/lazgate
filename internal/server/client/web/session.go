@@ -315,10 +315,11 @@ func (a *App) createSessionConnections(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
+		GroupID        util.UUID   `json:"group_id"`
 		ConnectionName string      `json:"connection_name"`
 		NodeIDs        []util.UUID `json:"node_ids"`
 	}
-	if !httpx.Decode(w, r, &input) {
+	if !httpx.DecodeStrict(w, r, &input) {
 		return
 	}
 	for _, id := range input.NodeIDs {
@@ -327,7 +328,7 @@ func (a *App) createSessionConnections(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	result, err := a.clientSelfService.CreateConnections(r.Context(), clientsvc.CreateConnectionInput{UserID: ctx.User.ID, ConnectionName: input.ConnectionName, NodeIDs: input.NodeIDs})
+	result, err := a.clientSelfService.CreateConnections(r.Context(), clientsvc.CreateConnectionInput{UserID: ctx.User.ID, GroupID: input.GroupID, ConnectionName: input.ConnectionName, NodeIDs: input.NodeIDs})
 	if err != nil {
 		writeClientSessionError(w, err)
 		return

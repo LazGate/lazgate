@@ -3,7 +3,6 @@ package subscriptions
 import (
 	"encoding/base64"
 	"laz/internal/common/domainname"
-	"net/url"
 
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
@@ -49,8 +48,7 @@ func (a uriAdapter) ImportURL(subscription string) string {
 		return "happ://add/" + subscription
 	case "hiddify":
 		return "hiddify://import/" + subscription
-	case "v2box":
-		return (&url.URL{Scheme: "v2box", Host: "install-sub", RawQuery: url.Values{"url": {subscription}}.Encode()}).String()
+
 	}
 	return ""
 }

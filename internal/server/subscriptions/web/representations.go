@@ -56,6 +56,10 @@ func (a *App) representation(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 400, subscriptions.ExportErrorMessage(err))
 		return
 	}
+	if !result.Subscription {
+		httpx.Error(w, 400, "subscription is unavailable for this representation")
+		return
+	}
 	if q.Get("client") != result.Client {
 		httpx.Error(w, 400, "client does not match representation")
 		return

@@ -278,6 +278,7 @@ button, input { font-family: inherit; }
 .client-access-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; border-top: 1px solid var(--el-border-color); border-bottom: 1px solid var(--el-border-color); padding: 16px 0; margin-bottom: 24px; color: var(--el-text-color-secondary); }
 .client-selection-row { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 16px; align-items: center; margin-bottom: 16px; }
 .client-selection-row > span { color: var(--el-text-color-secondary); }
+.client-server-options { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
 .client-selection-row .el-radio-group { flex-wrap: wrap; gap: 8px; }
 .client-selection-row .el-radio-button__inner { white-space: normal; overflow-wrap: anywhere; }
 .client-app-help { margin: 24px 0; }

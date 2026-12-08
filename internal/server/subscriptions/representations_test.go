@@ -166,7 +166,7 @@ func TestExistingRepresentations(t *testing.T) {
 		protocol    model.Protocol
 		certificate bool
 		count       int
-	}{{model.ProtocolAmneziaWG, false, 4}, {model.ProtocolMasque, false, 3}, {model.ProtocolMasque, true, 1}} {
+	}{{model.ProtocolAmneziaWG, false, 5}, {model.ProtocolMasque, false, 3}, {model.ProtocolMasque, true, 1}} {
 		t.Run(string(tc.protocol)+map[bool]string{true: "-certificate", false: ""}[tc.certificate], func(t *testing.T) {
 			st, c := exportFixture(t, tc.protocol, tc.certificate)
 			s := NewExporter(st)
@@ -250,7 +250,7 @@ func BenchmarkRepresentationExport(b *testing.B) {
 		protocol       model.Protocol
 		certificate    bool
 		representation string
-	}{{"hy2", model.ProtocolHysteria2, false, "hy2-uri"}, {"happ", model.ProtocolHysteria2, false, "happ-subscription"}, {"amnezia", model.ProtocolAmneziaWG, false, "amnezia-conf"}, {"apple-basic", model.ProtocolMasque, false, "apple-relay"}, {"apple-certificate", model.ProtocolMasque, true, "apple-relay"}} {
+	}{{"hy2", model.ProtocolHysteria2, false, "hy2-uri"}, {"happ", model.ProtocolHysteria2, false, "happ-subscription"}, {"amnezia", model.ProtocolAmneziaWG, false, "amnezia-native-conf"}, {"apple-basic", model.ProtocolMasque, false, "apple-relay"}, {"apple-certificate", model.ProtocolMasque, true, "apple-relay"}} {
 		b.Run(tc.name, func(b *testing.B) {
 			st, c := exportFixture(b, tc.protocol, tc.certificate)
 			s := NewExporter(st)
@@ -287,7 +287,7 @@ func BenchmarkRepresentationParallel(b *testing.B) {
 		representation string
 	}{
 		{"happ", model.ProtocolHysteria2, "happ-subscription"},
-		{"amnezia", model.ProtocolAmneziaWG, "amnezia-conf"},
+		{"amnezia", model.ProtocolAmneziaWG, "amnezia-native-conf"},
 		{"apple-certificate", model.ProtocolMasque, "apple-relay"},
 	} {
 		b.Run(tc.name, func(b *testing.B) {

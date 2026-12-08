@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"golang.org/x/text/language"
+	"laz/internal/common/country"
 	"net"
 	"net/url"
 	"strings"
@@ -77,8 +77,7 @@ func Validate(countries []string, interval int) error {
 	}
 	seen := map[string]bool{}
 	for _, c := range countries {
-		r, e := language.ParseRegion(c)
-		if e != nil || len(c) != 2 || !r.IsCountry() || strings.ToUpper(c) != c || seen[c] {
+		if !country.Valid(c) || seen[c] {
 			return fmt.Errorf("Некорректный или повторяющийся код страны")
 		}
 		seen[c] = true

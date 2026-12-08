@@ -298,7 +298,8 @@ func (s *SQLStore) CreateConnectionBundle(bundle model.ConnectionBundle) (model.
 	if v.ID.IsZero() {
 		v.ID = NewID("con")
 	}
-	if strings.TrimSpace(v.Name) == "" {
+	v.Name = strings.TrimSpace(v.Name)
+	if v.Name == "" {
 		return model.ConnectionBundle{}, errors.New("connection name is required")
 	}
 	if v.DesiredStatus == "" {
@@ -334,24 +335,14 @@ func (s *SQLStore) CreateConnectionBundle(bundle model.ConnectionBundle) (model.
 			return model.ConnectionBundle{}, storageerrors.ErrConflict
 		}
 	}
+	if bundle.GroupID, err = s.resolveConnectionGroup(tx, v, bundle.GroupID); err != nil {
+		return model.ConnectionBundle{}, err
+	}
 	if _, err = tx.Exec(s.rebind(`insert into connections(id, user_id, node_id, name, protocol, desired_status, applied_status, desired_version_ms, applied_version_ms, last_error_id, created_at, updated_at) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), s.sqlArgs(v.ID, v.UserID, v.NodeID, v.Name, v.Protocol, v.DesiredStatus, v.AppliedStatus, v.DesiredVersionMS, v.AppliedVersionMS, v.LastErrorID, ts(t), ts(t))...); err != nil {
 		if isUniqueConstraintError(err) {
 			return model.ConnectionBundle{}, storageerrors.ErrDuplicateConnection
 		}
 		return model.ConnectionBundle{}, err
-	}
-	if bundle.GroupID.IsZero() {
-		bundle.GroupID = v.ID
-	}
-	if _, err = tx.Exec(s.rebind(`insert into connection_groups(id,user_id,name,created_at) values(?,?,?,?) on conflict(id) do nothing`), s.sqlArgs(bundle.GroupID, v.UserID, v.Name, ts(t))...); err != nil {
-		return model.ConnectionBundle{}, err
-	}
-	var owner util.UUID
-	if err = tx.QueryRow(s.rebind(`select user_id from connection_groups where id=?`), s.sqlArgs(bundle.GroupID)...).Scan(&owner); err != nil {
-		return model.ConnectionBundle{}, err
-	}
-	if owner != v.UserID {
-		return model.ConnectionBundle{}, storageerrors.ErrConflict
 	}
 	if _, err = tx.Exec(s.rebind(`insert into connection_group_members(connection_id,group_id) values(?,?)`), s.sqlArgs(v.ID, bundle.GroupID)...); err != nil {
 		return model.ConnectionBundle{}, err

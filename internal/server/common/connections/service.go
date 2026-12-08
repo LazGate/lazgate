@@ -12,11 +12,13 @@ import (
 	workqueue "laz/internal/server/agent/operations"
 	"laz/internal/server/common/actor"
 	"laz/internal/server/common/model"
+	"laz/internal/server/common/storageerrors"
 )
 
 var ErrUnsupportedNodeType = errors.New("unsupported node type")
 
 type Store interface {
+	GetConnectionGroup(id util.UUID) (model.ConnectionGroup, error)
 	GetUser(id util.UUID) (model.User, error)
 	CreateConnectionBundle(model.ConnectionBundle) (model.ConnectionBundle, error)
 	GetConnection(id util.UUID) (model.Connection, error)
@@ -95,7 +97,18 @@ func (s *Service) EnsureSystemConnection(ctx context.Context, input ConnectionIn
 }
 
 func (s *Service) createConnection(ctx context.Context, input ConnectionInput, id util.UUID) (ConnectionResult, error) {
-	if err := model.ValidateName("name", input.Name); err != nil {
+	if !input.GroupID.IsZero() {
+		group, err := s.store.GetConnectionGroup(input.GroupID)
+		if err != nil {
+			return ConnectionResult{}, err
+		}
+		if group.UserID != input.UserID {
+			return ConnectionResult{}, storageerrors.ErrNotFound
+		}
+		input.Name = group.Name
+	}
+	name := strings.TrimSpace(input.Name)
+	if err := model.ValidateName("name", name); err != nil {
 		return ConnectionResult{}, err
 	}
 	if input.Protocol != EnrollmentProtocolForNode(input.Node) {
@@ -107,10 +120,6 @@ func (s *Service) createConnection(ctx context.Context, input ConnectionInput, i
 	}
 	if user.Status != model.UserStatusActive {
 		return ConnectionResult{}, errors.New("user is not active")
-	}
-	name := strings.TrimSpace(input.Name)
-	if name == "" {
-		return ConnectionResult{}, errors.New("connection name is required")
 	}
 	connection := model.Connection{ID: id, UserID: user.ID, NodeID: input.Node.ID, Name: name, Protocol: input.Protocol, DesiredStatus: model.ConnectionStatusActive, AppliedStatus: model.ConnectionStatusAbsent}
 	prepare := s.preparers[input.Node.Type]
@@ -126,10 +135,21 @@ func (s *Service) createConnection(ctx context.Context, input ConnectionInput, i
 	if err != nil {
 		return ConnectionResult{}, err
 	}
-	if err = s.enqueueAuthRefresh(ctx, bundle.Connection); err != nil {
-		return ConnectionResult{}, err
+	if user.System {
+		return ConnectionResult{Connection: bundle.Connection}, s.enqueueAuthRefresh(ctx, bundle.Connection)
 	}
-	return ConnectionResult{Connection: bundle.Connection}, nil
+	return ConnectionResult{Connection: bundle.Connection}, s.EnsureEnrollmentRefresh(ctx, bundle.Connection)
+}
+
+// EnsureEnrollmentRefresh schedules access for a saved enrollment. Its ID is
+// stable for the desired revision, so retries also handle an ambiguous enqueue.
+func (s *Service) EnsureEnrollmentRefresh(ctx context.Context, c model.Connection) error {
+	if c.DesiredStatus != model.ConnectionStatusActive || !c.Pending() {
+		return nil
+	}
+	m := authRefreshMessage(ctx, c)
+	m.ID = c.ID.Derive(fmt.Sprintf("enrollment-refresh:%d", c.DesiredVersionMS))
+	return s.transport.EnqueueIfAbsent(ctx, m)
 }
 
 func (s *Service) SetConnectionStatus(ctx context.Context, connection model.Connection, node model.Node, desired model.ConnectionStatus, _ string) (model.Connection, error) {
@@ -158,8 +178,12 @@ func (s *Service) DeleteConnection(ctx context.Context, connection model.Connect
 }
 
 func (s *Service) enqueueAuthRefresh(ctx context.Context, connection model.Connection) error {
+	return s.transport.Enqueue(ctx, authRefreshMessage(ctx, connection))
+}
+
+func authRefreshMessage(ctx context.Context, c model.Connection) transportstore.Message {
 	principal, _ := actor.FromContext(ctx)
-	return s.transport.Enqueue(ctx, workqueue.NewAuthRefreshMessage(workqueue.AuthRefreshPayload{Initiator: principal.IdentityID, NodeID: connection.NodeID, UserID: connection.UserID, SnapshotVersionMS: connection.DesiredVersionMS}))
+	return workqueue.NewAuthRefreshMessage(workqueue.AuthRefreshPayload{Initiator: principal.IdentityID, NodeID: c.NodeID, UserID: c.UserID, SnapshotVersionMS: c.DesiredVersionMS})
 }
 
 // Keep long-running system operations recoverable after an earlier refresh

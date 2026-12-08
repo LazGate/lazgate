@@ -5,7 +5,7 @@ import (
 	"net/netip"
 	"strings"
 
-	"golang.org/x/text/language"
+	"laz/internal/common/country"
 )
 
 func NormalizeServerIP(value string) (string, error) {
@@ -21,20 +21,10 @@ func NormalizeServerRegion(value string) (string, error) {
 	if code == "" {
 		return "", nil
 	}
-	region, err := language.ParseRegion(code)
-	if err != nil || len(code) != 2 || !region.IsCountry() {
+	if !country.Valid(code) {
 		return "", errors.New("region must be a two-letter country code")
 	}
-	return region.String(), nil
+	return code, nil
 }
 
-// SupportedCountries uses the same CLDR country definitions as validation.
-func SupportedCountries() []string {
-	codes := []string{}
-	for _, region := range language.Supported.Regions() {
-		if region.IsCountry() && len(region.String()) == 2 {
-			codes = append(codes, region.String())
-		}
-	}
-	return codes
-}
+func SupportedCountries() []string { return country.Codes() }

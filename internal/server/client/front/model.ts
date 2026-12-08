@@ -3,7 +3,7 @@ export interface RepresentationExport { body: string; content_type: string; subs
 // Full routing profiles first, domain-only Apple profiles next, then native/app-managed routing.
 const representationOrder = [
   'clash-mi-config', 'happ-subscription', 'karing-config', 'sing-box-config', 'v2box-config',
-  'apple-relay', 'amnezia-conf', 'hiddify-subscription', 'hiddify-awg', 'hy2-uri', 'masque-json', 'v2box-subscription',
+  'apple-relay', 'amnezia-vpn', 'amnezia-native-conf', 'hiddify-subscription', 'hiddify-awg', 'hy2-uri', 'masque-json',
 ];
 export function orderedRepresentations(items: ClientRepresentation[]) {
   const rank = (id: string) => {
@@ -15,7 +15,7 @@ export function orderedRepresentations(items: ClientRepresentation[]) {
 export interface ClientConnection { connection: { id: string; node_id: string; name: string; protocol: string; desired_status: string; applied_status: string; pending: boolean }; node: { id: string; name: string; region?: string } }
 export interface ClientProfile { id: string; group_id?: string; client: string; status: string; slug: string; name: string; description?: string }
 export interface ClientSummary {
-  connection_groups?: { id: string; name: string; connection_ids: string[] }[];
+  connection_groups: { id: string; name: string; connection_ids: string[] }[];
   user: { id: string; username: string; display_name: string };
   representation_errors?: Record<string, string>; representations?: Record<string, ClientRepresentation[]>; connections: ClientConnection[]; profiles: ClientProfile[];
   nodes: { id: string; name: string; status: string }[];

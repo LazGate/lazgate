@@ -114,7 +114,7 @@ func TestPublishUpdatesDynamicExportsAndTracksAppliedRevision(t *testing.T) {
 	if loaded.H1 != c.H1 || loaded.HeaderProtectionKey != c.HeaderProtectionKey || loaded.ListenPort != 51900 {
 		t.Fatal("configuration changed in storage")
 	}
-	exported, err := subscriptions.NewExporter(st).Build(connection.UserID, connection.ID, "amnezia-conf", "")
+	exported, err := subscriptions.NewExporter(st).Build(connection.UserID, connection.ID, "amnezia-native-conf", "")
 	if err != nil {
 		t.Fatal(err)
 	}

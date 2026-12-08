@@ -11,6 +11,15 @@ describe('formatRegion', () => {
     expect(formatRegion('LOCAL', 'ru')).toBe('LOCAL');
     expect(formatRegion(undefined, 'ru')).toBe('—');
   });
+  it('excludes obsolete codes and aliases from flags and choices', () => {
+    const invalid = ['SU', 'DD', 'BU', 'TP', 'ZR', 'UK', 'XK', 'ZZ'];
+    expect(invalid.map(code => formatRegion(code, 'ru'))).toEqual(invalid);
+    expect(regionOptions([...invalid, 'RU', 'DE', 'RU'], 'ru')).toEqual([
+      { value: 'DE', label: '🇩🇪 Германия' }, { value: 'RU', label: '🇷🇺 Россия' },
+    ]);
+    expect(formatRegion('RU', 'en')).toBe('🇷🇺 Russia');
+    expect(formatRegion('AX', 'en')).toBe('🇦🇽 Åland Islands');
+  });
   it('uses the same labels for choices, sorted by country name instead of flag', () => {
     expect(regionOptions(['DE', 'NL', 'AT'], 'ru')).toEqual([
       { value: 'AT', label: '🇦🇹 Австрия' },

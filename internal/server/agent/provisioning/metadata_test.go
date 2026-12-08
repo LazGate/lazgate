@@ -24,19 +24,24 @@ func TestNormalizeServerIP(t *testing.T) {
 }
 
 func TestCountryMetadata(t *testing.T) {
-	for input, want := range map[string]string{"fi": "FI", " NL ": "NL", "": ""} {
+	for input, want := range map[string]string{"fi": "FI", " NL ": "NL", "aq": "AQ", "": ""} {
 		got, err := NormalizeServerRegion(input)
 		if err != nil || got != want {
 			t.Fatalf("NormalizeServerRegion(%q) = %q, %v", input, got, err)
 		}
 	}
-	for _, value := range []string{"auto", "Finland", "FI-Helsinki", "ZZ", "001"} {
+	for _, value := range []string{"auto", "Finland", "FI-Helsinki", "ZZ", "001", "SU", "DD", "BU", "TP", "ZR", "UK", "XK"} {
 		if _, err := NormalizeServerRegion(value); err == nil {
 			t.Fatalf("invalid region accepted: %q", value)
 		}
 	}
 	codes := SupportedCountries()
-	if !slices.Contains(codes, "FI") || !slices.Contains(codes, "NL") || len(codes) < 200 {
-		t.Fatal("country catalog is incomplete")
+	if len(codes) != 249 || len(slices.Compact(slices.Clone(codes))) != len(codes) {
+		t.Fatal("expected 249 unique country and territory codes")
+	}
+	for _, code := range []string{"RU", "DE", "MM", "TL", "CD", "GB", "AQ", "AX"} {
+		if !slices.Contains(codes, code) {
+			t.Fatalf("country catalog is missing %s", code)
+		}
 	}
 }

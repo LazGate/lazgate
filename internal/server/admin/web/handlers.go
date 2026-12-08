@@ -21,6 +21,7 @@ import (
 
 	workqueue "laz/internal/server/agent/operations"
 
+	"laz/internal/server/common/access"
 	auditsvc "laz/internal/server/common/audit"
 	"laz/internal/server/common/connections"
 	"laz/internal/server/common/model"
@@ -1111,11 +1112,11 @@ func (a *App) provisionAccess(w http.ResponseWriter, r *http.Request) {
 		Name     string         `json:"name"`
 		Protocol model.Protocol `json:"protocol"`
 	}
-	if !httpx.Decode(w, r, &input) {
+	if !httpx.DecodeStrict(w, r, &input) {
 		return
 	}
-	if input.UserID.IsZero() || input.NodeID.IsZero() || strings.TrimSpace(input.Name) == "" || input.Protocol == "" {
-		httpx.Error(w, http.StatusBadRequest, "user_id, node_id, name and protocol are required")
+	if input.UserID.IsZero() || input.NodeID.IsZero() || (input.GroupID.IsZero() && strings.TrimSpace(input.Name) == "") || input.Protocol == "" {
+		httpx.Error(w, http.StatusBadRequest, "user_id, node_id, protocol and either name or group_id are required")
 		return
 	}
 
@@ -1124,10 +1125,43 @@ func (a *App) provisionAccess(w http.ResponseWriter, r *http.Request) {
 		httpx.StoreError(w, err)
 		return
 	}
-	if !a.checkConnectionPolicy(w, input.UserID, input.NodeID) {
+	if input.Protocol != connections.EnrollmentProtocolForNode(node) {
+		httpx.Error(w, http.StatusBadRequest, "unsupported operation")
 		return
 	}
-	if !a.allowNodeChange(w, r, input.NodeID) {
+	user, err := a.store.GetUser(input.UserID)
+	if err != nil {
+		httpx.StoreError(w, err)
+		return
+	}
+	policies := access.New(a.store)
+	policy := policies.EffectivePolicy(user.ID)
+	if user.System || user.Status != model.UserStatusActive || policy.ConnectionLimit == 0 {
+		httpx.ServiceError(w, access.ErrForbidden)
+		return
+	}
+	if _, err := policies.AllowedNodes(policy, []util.UUID{node.ID}); err != nil {
+		httpx.ServiceError(w, err)
+		return
+	}
+	if !a.allowNodeChange(w, r, node.ID) {
+		return
+	}
+	existing, err := a.provisionedConnection(user.ID, node.ID, input.GroupID, strings.TrimSpace(input.Name))
+	if err != nil {
+		httpx.StoreError(w, err)
+		return
+	}
+	if !existing.ID.IsZero() {
+		if err := a.connections.EnsureEnrollmentRefresh(r.Context(), existing); err != nil {
+			httpx.PrivateError(w, http.StatusBadGateway, "remote operation failed", err)
+			return
+		}
+		httpx.JSON(w, http.StatusOK, map[string]any{"connection": ConnectionItem(existing)})
+		return
+	}
+	if err := policies.CheckConnectionLimit(user.ID, policy.ConnectionLimit, 1); err != nil {
+		httpx.ServiceError(w, err)
 		return
 	}
 	result, err := a.connections.CreateConnection(r.Context(), connections.ConnectionInput{
@@ -1168,4 +1202,32 @@ func (a *App) provisionAccess(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusCreated, map[string]any{
 		"connection": ConnectionItem(result.Connection),
 	})
+}
+
+// provisionedConnection searches only the requested group belonging to the
+// target user. A saved member can be retried without consuming another slot.
+func (a *App) provisionedConnection(userID, nodeID, groupID util.UUID, name string) (model.Connection, error) {
+	groups, err := a.store.ConnectionGroups(userID)
+	if err != nil {
+		return model.Connection{}, err
+	}
+	for _, group := range groups {
+		if (!groupID.IsZero() && group.ID != groupID) || (groupID.IsZero() && group.Name != name) {
+			continue
+		}
+		for _, id := range group.ConnectionIDs {
+			connection, err := a.store.GetConnection(id)
+			if err != nil {
+				return model.Connection{}, err
+			}
+			if connection.UserID == userID && connection.NodeID == nodeID && connection.DesiredStatus == model.ConnectionStatusActive {
+				return connection, nil
+			}
+		}
+		return model.Connection{}, nil
+	}
+	if !groupID.IsZero() {
+		return model.Connection{}, storageerrors.ErrNotFound
+	}
+	return model.Connection{}, nil
 }

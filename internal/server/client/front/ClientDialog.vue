@@ -16,10 +16,20 @@ const session = inject(clientContext)!; const { t } = useI18n();
 const { error, errorText } = useClientError(t);
 const model = reactive({ password: '', confirm: '', recovery: '', name: `Connection-${(session.summary.value?.connections.length || 0) + 1}`, nodes: [] as string[], connection: '' });
 const form = ref<FormInstance>(), pending = ref(false), partial = ref(false);
+const failedServers = ref<{ id: string; name: string }[]>([]);
 const titles = { setup: "Set password", login: "Full access", recover: "Access recovery", create: "Create connection", delete: "Delete connection" };
 const title = computed(() => uiText(titles[props.mode]));
-const available = computed(() => (session.summary.value?.nodes || []).filter(n => n.status === 'active' && session.summary.value?.policy.allowed_node_ids.includes(n.id) && !session.summary.value.connections.some(c => c.connection.node_id === n.id && c.connection.name === model.name)));
+const available = computed(() => {
+  const summary = session.summary.value;
+  if (!summary) return [];
+  const failed = new Set(failedServers.value.map(node => node.id));
+  const existing = new Set(summary.connections.filter(item => item.connection.name === model.name.trim()).map(item => item.connection.node_id));
+  return summary.nodes.filter(node => node.status === 'active' && summary.policy.allowed_node_ids.includes(node.id) &&
+    (failed.has(node.id) || !existing.has(node.id)));
+});
 model.nodes = available.value.map(n => n.id);
+const groups = computed(() => session.summary.value?.connection_groups || []);
+const chosenGroup = computed(() => groups.value.find(group => group.name === model.name.trim()));
 const rules = computed<FormRules>(() => ({
   password: [{ validator: (_r, value, done) => done(props.mode === 'login' ? value ? undefined : new Error(uiText("Enter a password")) : validClientPassword(value) ? undefined : new Error(uiText("At least 6 characters: a letter, a number and a symbol."))), trigger: ['blur', 'change'] }],
   confirm: [{ validator: (_r, value, done) => done(value === model.password ? undefined : new Error(uiText("Passwords do not match"))), trigger: ['blur', 'change'] }],
@@ -41,9 +51,19 @@ async function submit() {
     if (props.mode === 'create') {
       const ids = model.nodes.filter(id => available.value.some(n => n.id === id));
       if (!ids.length) { error.value = "Select an available server"; return }
-      const response = await session.json<{ partial?: boolean; results?: { status: string; error_id?: string }[] }>('/session/connections', { method: 'POST', body: { connection_name: model.name, node_ids: ids }, signal: controller.signal }, 'strong');
+      const response = await session.json<{ partial?: boolean; connections: { node: { id: string; name: string }; status: string }[] }>('/session/connections', { method: 'POST', body: { group_id: chosenGroup.value?.id, connection_name: model.name.trim(), node_ids: ids }, signal: controller.signal }, 'strong');
+      if (response.partial) {
+        partial.value = true;
+        failedServers.value = response.connections.filter(item => item.status === 'error').map(item => item.node);
+        const failed = new Set(failedServers.value.map(node => node.id));
+        model.nodes = model.nodes.filter(id => failed.has(id));
+      }
       await session.loadSummary();
-      if (response.partial) { partial.value = true; model.nodes = model.nodes.filter(id => available.value.some(n => n.id === id)); error.value = "Some connections could not be created. Successfully created connections have been saved. Retry for the remaining servers."; return }
+      if (response.partial) {
+        model.nodes = model.nodes.filter(id => available.value.some(n => n.id === id));
+        error.value = "Some connections could not be created. Successfully created connections have been saved. Retry for the remaining servers.";
+        return;
+      }
     } else if (props.mode === 'delete') {
       await session.json('/session/connections', { method: 'DELETE', body: { connection_id: model.connection }, signal: controller.signal }, 'strong'); await session.loadSummary();
     } else {
@@ -58,14 +78,18 @@ onUnmounted(() => { controller.abort(); model.password = ''; model.confirm = '';
 </script>
 <template>
   <ElDialog :model-value="true" destroy-on-close class="application-dialog" :title="title" :close-on-click-modal="false" :show-close="!pending" :close-on-press-escape="!pending" @close="emit('close')">
-    <ElAlert v-if="error" :title="errorText" type="error" :closable="false" show-icon class="form-error" />
+    <ElAlert v-if="error" :title="errorText" type="error" :closable="false" show-icon class="form-error">
+      <ul v-if="failedServers.length"><li v-for="node in failedServers" :key="node.id">{{ node.name }}</li></ul>
+    </ElAlert>
     <ElForm :autocomplete="mode === 'login' ? 'on' : 'off'" ref="form" :model="model" :rules="rules" :validate-on-rule-change="false" :disabled="pending" label-position="top" @submit.prevent="submit">
       <template v-if="['setup', 'login', 'recover'].includes(mode)">
         <ElFormItem v-if="mode === 'recover'" :label="uiText('Recovery code')" prop="recovery"><ElInput v-model="model.recovery" name="recovery_code" autocomplete="one-time-code" autocapitalize="none" :spellcheck="false" autofocus /></ElFormItem>
         <ElFormItem :label="mode === 'recover' ? uiText('New password') : uiText('Password')" prop="password"><ElInput v-model="model.password" name="password" type="password" show-password v-bind="passwordInputAttributes(mode === 'login')" :autofocus="mode !== 'recover'" /></ElFormItem>
         <ElFormItem v-if="mode !== 'login'" :label="uiText('Confirm password')" prop="confirm"><ElInput v-model="model.confirm" name="confirm" type="password" show-password v-bind="passwordInputAttributes()" /></ElFormItem>
       </template>
-      <template v-else-if="mode === 'create'"><ElFormItem :label="uiText('Connection name')" prop="name"><ElInput v-model="model.name" name="connection_name" :readonly="partial" autofocus /></ElFormItem><ElFormItem :label="uiText('Servers')" prop="nodes"><ElCheckboxGroup v-model="model.nodes" class="node-option-list"><ElCheckbox v-for="node in available" :key="node.id" :value="node.id">{{ node.name }}</ElCheckbox></ElCheckboxGroup></ElFormItem></template>
+      <template v-else-if="mode === 'create'"><ElFormItem :label="uiText('Connection name')" prop="name"><ElSelect v-model="model.name" class="connection-name-select" filterable allow-create default-first-option :reserve-keyword="false" :disabled="partial">
+          <ElOption v-for="group in groups" :key="group.id" :value="group.name" :label="group.name" />
+        </ElSelect></ElFormItem><ElFormItem :label="uiText('Servers')" prop="nodes"><ElCheckboxGroup v-model="model.nodes" class="node-option-list"><ElCheckbox v-for="node in available" :key="node.id" :value="node.id">{{ node.name }}</ElCheckbox></ElCheckboxGroup></ElFormItem></template>
       <template v-else><ElFormItem :label="uiText('Connection')" prop="connection"><ElSelect v-model="model.connection"><ElOption v-for="item in session.summary.value?.connections || []" :key="item.connection.id" :value="item.connection.id" :label="`${item.connection.name} · ${item.node.name}`" /></ElSelect></ElFormItem><p class="helper">{{ uiText("The connection will be deleted. The change may take some time to apply on the server.") }}</p></template>
       <div class="modal-actions"><ElButton v-if="mode === 'login'" @click="emit('mode', 'recover')">{{ uiText("Recover access") }}</ElButton><ElButton v-else-if="mode === 'recover'" @click="emit('mode', 'login')">{{ uiText("Back") }}</ElButton><ElButton v-else :disabled="pending" @click="emit('close')">{{ uiText("Cancel") }}</ElButton><ElButton native-type="submit" type="primary" :loading="pending">{{ mode === 'login' ? uiText("Sign in") : mode === 'recover' ? uiText("Reset password") : mode === 'delete' ? uiText("Delete") : mode === 'create' ? uiText("Create") : uiText("Set password") }}</ElButton></div>
     </ElForm>

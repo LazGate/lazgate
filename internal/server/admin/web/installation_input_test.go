@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"github.com/go-chi/chi/v5"
+	hyconfig "laz/internal/common/protocol/hysteria/config"
 	"laz/internal/common/queue"
 	"laz/internal/common/util"
 	admin "laz/internal/server/admin"
@@ -123,6 +124,18 @@ func TestReinstallationDNSRecoveryReachesParentPlan(t *testing.T) {
 		a.installationDNSPlan(w, r.WithContext(requestCtx))
 		if !store.called || store.node != op.NodeID {
 			t.Fatal(kind, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestInstallationInputValidatesISORegion(t *testing.T) {
+	input := map[string]any{"node_name": "Test", "ssh_host": "192.0.2.1", "ssh_port": 22, "outgoing_ipv6": "auto", "settings": hyconfig.Defaults()}
+	for _, region := range []string{"", "GB", "AX", "ru", "SU", "DD", "TP", "UK", "ZZ"} {
+		input["region"] = region
+		err := validateInstallationInput("hysteria2.install", input)
+		want := region == "" || region == "GB" || region == "AX" || region == "ru"
+		if (err == nil) != want {
+			t.Errorf("region %q: expected valid=%t, got %v", region, want, err)
 		}
 	}
 }

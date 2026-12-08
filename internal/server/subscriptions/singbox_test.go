@@ -18,7 +18,7 @@ func TestNewHysteriaAdapters(t *testing.T) {
 	st, c := exportFixture(t, model.ProtocolHysteria2, false)
 	exporter := NewExporter(st)
 	before, _ := st.GetHysteria2ConnectionMaterial(c.ID)
-	for _, id := range []string{"hiddify-subscription", "sing-box-config", "v2box-subscription"} {
+	for _, id := range []string{"hiddify-subscription", "sing-box-config"} {
 		for _, slug := range []string{"all", "blocked-tg", "blocked-social-ai"} {
 			t.Run(id+"/"+slug, func(t *testing.T) {
 				profile := slug
@@ -119,18 +119,14 @@ func TestSubscriptionImportURLs(t *testing.T) {
 	for id, a := range clientAdapters {
 		got := a.ImportURL(subscription)
 		switch id {
-		case "v2box-subscription":
-			u, err := url.Parse(got)
-			if err != nil || u.Scheme != "v2box" || u.Host != "install-sub" || u.Query().Get("url") != subscription {
-				t.Fatal("nested URL corrupted")
-			}
 		case "hiddify-subscription":
 			if strings.TrimPrefix(got, "hiddify://import/") != subscription {
 				t.Fatal("nested URL corrupted")
 			}
 		case "sing-box-config":
-			if got != "" {
-				t.Fatal("invented deep link")
+			u, err := url.Parse(got)
+			if err != nil || u.Scheme != "sing-box" || u.Host != "import-remote-profile" || u.Query().Get("url") != subscription {
+				t.Fatal("remote profile import URL corrupted")
 			}
 		}
 	}
@@ -138,7 +134,7 @@ func TestSubscriptionImportURLs(t *testing.T) {
 
 func BenchmarkNewHysteriaSubscriptions(b *testing.B) {
 	st, c := exportFixture(b, model.ProtocolHysteria2, false)
-	for _, id := range []string{"hiddify-subscription", "sing-box-config", "v2box-subscription"} {
+	for _, id := range []string{"hiddify-subscription", "sing-box-config"} {
 		profiles := []string{""}
 		if id == "sing-box-config" {
 			profiles = []string{"all", "blocked-tg", "blocked-social-ai"}
@@ -182,12 +178,6 @@ func TestHysteriaCatalogMatchesEveryAdapter(t *testing.T) {
 			}
 		}
 		for id := range clientAdapters {
-			if id == "v2box-subscription" {
-				if available[id] {
-					t.Fatal("legacy V2Box URI must not appear in the catalog")
-				}
-				continue // Legacy URL compatibility is covered by TestNewHysteriaAdapters.
-			}
 			_, err = e.Build(c.UserID, c.ID, id, "")
 			if (err == nil) != available[id] {
 				t.Fatalf("catalog/build mismatch: %s %s", id, obfs)

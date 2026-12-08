@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"strings"
 
 	"laz/internal/common/util"
 	"laz/internal/server/common/access"
@@ -19,6 +20,7 @@ type Store interface {
 	GetUser(id util.UUID) (model.User, error)
 	GetConnection(id util.UUID) (model.Connection, error)
 	ListConnections() []model.Connection
+	ConnectionGroups(util.UUID) ([]model.ConnectionGroup, error)
 	ListPolicyTags() []model.PolicyTag
 	ListUserPolicyTags(userID util.UUID) []model.UserPolicyTag
 	CountActiveConnectionsForUser(userID util.UUID) (int, error)
@@ -26,6 +28,7 @@ type Store interface {
 }
 
 type ConnectionManager interface {
+	EnsureEnrollmentRefresh(context.Context, model.Connection) error
 	CreateEnrollmentConnection(ctx context.Context, node model.Node, user model.User, name string, groupID util.UUID) (connections.ConnectionResult, error)
 	DeleteConnection(ctx context.Context, connection model.Connection, node model.Node) (model.Connection, error)
 }
@@ -34,10 +37,9 @@ func New(st Store, manager ConnectionManager) *Service {
 	return &Service{Service: access.New(st), store: st, manager: manager}
 }
 
-// ValidateNewConnections applies the same grants to admin and self-service creation.
-
 type CreateConnectionInput struct {
 	UserID         util.UUID
+	GroupID        util.UUID
 	ConnectionName string
 	NodeIDs        []util.UUID
 }
@@ -62,10 +64,25 @@ func (s *Service) CreateConnections(ctx context.Context, input CreateConnectionI
 	if user.Status != model.UserStatusActive {
 		return CreateConnectionResult{}, access.ErrForbidden
 	}
-	if err := model.ValidateName("connection_name", input.ConnectionName); err != nil {
+	name := strings.TrimSpace(input.ConnectionName)
+	groups, err := s.store.ConnectionGroups(user.ID)
+	if err != nil {
 		return CreateConnectionResult{}, err
 	}
-	name := input.ConnectionName
+	var group model.ConnectionGroup
+	for _, candidate := range groups {
+		if (!input.GroupID.IsZero() && candidate.ID == input.GroupID) || (input.GroupID.IsZero() && candidate.Name == name) {
+			group = candidate
+			name = group.Name
+			break
+		}
+	}
+	if !input.GroupID.IsZero() && group.ID.IsZero() {
+		return CreateConnectionResult{}, access.ErrForbidden
+	}
+	if err := model.ValidateName("connection_name", name); err != nil {
+		return CreateConnectionResult{}, err
+	}
 	policy := s.EffectivePolicy(user.ID)
 	if policy.ConnectionLimit == 0 {
 		return CreateConnectionResult{}, access.ErrForbidden
@@ -74,18 +91,37 @@ func (s *Service) CreateConnections(ctx context.Context, input CreateConnectionI
 	if err != nil {
 		return CreateConnectionResult{}, err
 	}
-	if err = s.CheckConnectionLimit(user.ID, policy.ConnectionLimit, len(nodes)); err != nil {
-		return CreateConnectionResult{}, err
+	requested := make(map[util.UUID]bool, len(nodes))
+	for _, node := range nodes {
+		requested[node.ID] = true
+	}
+	existing := make(map[util.UUID]model.Connection)
+	for _, id := range group.ConnectionIDs {
+		connection, err := s.store.GetConnection(id)
+		if err != nil {
+			return CreateConnectionResult{}, err
+		}
+		if requested[connection.NodeID] && connection.DesiredStatus != model.ConnectionStatusDeleted {
+			existing[connection.NodeID] = connection
+		}
+	}
+	if len(existing) < len(nodes) {
+		if err = s.CheckConnectionLimit(user.ID, policy.ConnectionLimit, len(nodes)-len(existing)); err != nil {
+			return CreateConnectionResult{}, err
+		}
 	}
 	result := CreateConnectionResult{Results: make([]ConnectionResult, 0, len(nodes))}
-	groupID := util.New()
 	for _, node := range nodes {
-		item := ConnectionResult{Node: node, Status: "created"}
-		created, createErr := s.manager.CreateEnrollmentConnection(ctx, node, user, name, groupID)
-		if createErr != nil {
-			item.Status, item.Err, result.Partial = "error", createErr, true
+		item := ConnectionResult{Node: node}
+		if connection, ok := existing[node.ID]; ok {
+			item.Status, item.Connection = "existing", connection
+			item.Err = s.manager.EnsureEnrollmentRefresh(ctx, connection)
 		} else {
-			item.Connection = created.Connection
+			created, err := s.manager.CreateEnrollmentConnection(ctx, node, user, name, group.ID)
+			item.Status, item.Connection, item.Err = "created", created.Connection, err
+		}
+		if item.Err != nil {
+			item.Status, result.Partial = "error", true
 		}
 		result.Results = append(result.Results, item)
 	}

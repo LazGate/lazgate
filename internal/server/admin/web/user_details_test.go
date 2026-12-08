@@ -1,11 +1,19 @@
 package web
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
+	"laz/internal/common/queue"
+	"laz/internal/common/util"
+	"laz/internal/server/agent/enrollment"
+	"laz/internal/server/common/connections"
 	"laz/internal/server/common/model"
 	store "laz/internal/server/storage"
 )
@@ -88,5 +96,111 @@ func TestUserDetailsSectionsAreScoped(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type provisionRetryQueue struct {
+	queue.NopStore
+	attempts []util.UUID
+}
+
+func (q *provisionRetryQueue) EnqueueIfAbsent(_ context.Context, message queue.Message) error {
+	q.attempts = append(q.attempts, message.ID)
+	if len(q.attempts) == 2 {
+		return errors.New("queue unavailable")
+	}
+	return nil
+}
+
+func TestProvisionAddsToOwnedConnectionGroup(t *testing.T) {
+	st, err := store.OpenSQLite(t.TempDir() + "/main.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	owner, err := st.CreateUser(model.User{Username: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := st.CreateUser(model.User{Username: "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := make([]model.Node, 2)
+	for i, name := range []string{"First", "Second"} {
+		nodes[i], err = st.CreateNode(model.Node{Name: name, Type: model.NodeTypeNativeHy2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.CreateHysteria2NodeConfig(model.Hysteria2NodeConfig{NodeID: nodes[i].ID, EndpointHost: "vpn.example", EndpointPort: 443}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tag, err := st.CreatePolicyTag(model.PolicyTag{Slug: "two", Name: "Two", AllowedNodeIDs: []util.UUID{nodes[0].ID, nodes[1].ID}, ConnectionLimit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, user := range []model.User{owner, other} {
+		if _, err := st.AssignPolicyTag(model.UserPolicyTag{UserID: user.ID, TagID: tag.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service := connections.New(st, enrollment.Adapters(st, func() (string, error) { return "synthetic", nil }))
+	transport := &provisionRetryQueue{}
+	service.SetTransport(transport)
+	app := &App{store: st, connections: service}
+	provision := func(user, node util.UUID, group util.UUID, name string) *httptest.ResponseRecorder {
+		body, err := json.Marshal(map[string]any{"user_id": user, "node_id": node, "group_id": group, "name": name, "protocol": model.ProtocolHysteria2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		app.provisionAccess(w, httptest.NewRequest(http.MethodPost, "/api/v1/connections/provision", bytes.NewReader(body)))
+		return w
+	}
+	if w := provision(owner.ID, nodes[0].ID, util.UUID{}, " Phone "); w.Code != http.StatusCreated {
+		t.Fatalf("first server: %d %s", w.Code, w.Body)
+	}
+	groups, err := st.ConnectionGroups(owner.ID)
+	if err != nil || len(groups) != 1 || len(groups[0].ConnectionIDs) != 1 || groups[0].Name != "Phone" {
+		t.Fatalf("initial group: %+v %v", groups, err)
+	}
+	group := groups[0]
+	token, err := st.ConnectionGroupToken(group.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := provision(other.ID, nodes[1].ID, group.ID, ""); w.Code != http.StatusNotFound {
+		t.Fatalf("foreign group: %d %s", w.Code, w.Body)
+	}
+	if w := provision(owner.ID, nodes[1].ID, group.ID, ""); w.Code != http.StatusBadGateway {
+		t.Fatalf("expected queue error while adding second server: %d %s", w.Code, w.Body)
+	}
+	saved, err := st.GroupConnectionIDs(owner.ID, group.ID)
+	if err != nil || len(saved) != 2 || len(transport.attempts) != 2 {
+		t.Fatalf("server should be saved at full quota before retry: %v %v", saved, err)
+	}
+	if w := provision(owner.ID, nodes[1].ID, util.UUID{}, "Different"); w.Code != http.StatusBadRequest {
+		t.Fatalf("new connection must still obey the limit: %d %s", w.Code, w.Body)
+	}
+	if w := provision(owner.ID, nodes[1].ID, group.ID, ""); w.Code != http.StatusOK {
+		t.Fatalf("retry at full quota: %d %s", w.Code, w.Body)
+	}
+	if len(transport.attempts) != 3 || transport.attempts[1] != transport.attempts[2] {
+		t.Fatalf("retry must restore the same queue message: %v", transport.attempts)
+	}
+	if w := provision(owner.ID, nodes[1].ID, util.UUID{}, " Phone "); w.Code != http.StatusOK {
+		t.Fatalf("retry by normalized name at full quota: %d %s", w.Code, w.Body)
+	}
+	if len(transport.attempts) != 4 || transport.attempts[2] != transport.attempts[3] {
+		t.Fatalf("retry by name must restore the same queue message: %v", transport.attempts)
+	}
+	groups, err = st.ConnectionGroups(owner.ID)
+	if err != nil || len(groups) != 1 || groups[0].ID != group.ID || groups[0].Name != group.Name ||
+		len(groups[0].ConnectionIDs) != 2 || !slices.Equal(groups[0].ConnectionIDs, saved) {
+		t.Fatalf("updated group: %+v %v", groups, err)
+	}
+	if got, err := st.ConnectionGroupToken(group.ID); err != nil || got != token {
+		t.Fatal("group subscription changed", err)
 	}
 }

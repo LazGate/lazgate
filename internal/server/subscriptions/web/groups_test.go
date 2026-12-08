@@ -26,9 +26,7 @@ func TestGroupSubscriptionAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	groupID := util.New()
-	ids := []util.UUID{}
-	for i := 0; i < 2; i++ {
+	add := func(i int, groupID util.UUID) model.ConnectionBundle {
 		node, e := st.CreateNode(model.Node{Name: fmt.Sprintf("Main%d", i), Type: model.NodeTypeNativeHy2})
 		if e != nil {
 			t.Fatal(e)
@@ -40,9 +38,10 @@ func TestGroupSubscriptionAccess(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		ids = append(ids, bundle.Connection.ID)
+		return bundle
 	}
-	token, err := st.ConnectionGroupToken(groupID)
+	first := add(0, util.UUID{})
+	token, err := st.ConnectionGroupToken(first.GroupID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +53,13 @@ func TestGroupSubscriptionAccess(t *testing.T) {
 		return w
 	}
 	prefix := "/export-group/" + token.String() + "?protocol=hysteria2&"
-	w := request(prefix + "client=happ&representation=happ-subscription&profile=all")
+	happ := prefix + "client=happ&representation=happ-subscription&profile=all"
+	w := request(happ)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), first.Connection.ID.String()) || len(strings.Fields(w.Body.String())) != 1 {
+		t.Fatal("single-member group export failed", w.Code)
+	}
+	second := add(1, first.GroupID)
+	w = request(happ)
 	if w.Code != 200 || strings.Count(w.Body.String(), "hysteria2://")+strings.Count(w.Body.String(), "hy2://") != 2 || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("group export failed", w.Code, w.Body.String())
 	}
@@ -82,11 +87,11 @@ func TestGroupSubscriptionAccess(t *testing.T) {
 	if w = request(ruleURL); w.Code != 200 {
 		t.Fatal("remote group rules unavailable", w.Code, w.Body.String())
 	}
-	if _, err = st.UpdateConnectionDesiredStatus(ids[0], model.ConnectionStatusDeleted); err != nil {
+	if _, err = st.UpdateConnectionDesiredStatus(first.Connection.ID, model.ConnectionStatusDeleted); err != nil {
 		t.Fatal(err)
 	}
 	w = request(prefix + "client=happ&representation=happ-subscription&profile=all")
-	if w.Code != 200 || strings.Contains(w.Body.String(), ids[0].String()) || !strings.Contains(w.Body.String(), ids[1].String()) {
+	if w.Code != 200 || strings.Contains(w.Body.String(), first.Connection.ID.String()) || !strings.Contains(w.Body.String(), second.Connection.ID.String()) {
 		t.Fatal("deleted credentials exported")
 	}
 	if _, err = st.UpdateUserStatus(user.ID, model.UserStatusHeld); err != nil {

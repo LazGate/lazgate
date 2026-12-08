@@ -28,6 +28,7 @@ afterEach(() => {
 
 function summary(): ClientSummary {
   return {
+    connection_groups: [{ id: 'group', name: 'Подключение', connection_ids: ['connection'] }],
     user: { id: 'user', username: 'username', display_name: 'Пользователь' },
     connections: [{ connection: { id: 'connection', node_id: 'node', name: 'Подключение', protocol: 'hysteria2', desired_status: 'active', applied_status: 'active', pending: true }, node: { id: 'node', name: 'Серверы' } }],
     profiles: [{ id: 'profile', client: 'happ', status: 'active', slug: 'all', name: 'Подписки', description: "All internet traffic through VPN; local networks directly" }],
@@ -136,7 +137,8 @@ describe('client localization', () => {
   it.each(['setup', 'login', 'recover', 'create', 'delete'] as const)('translates the %s dialog without remounting', async mode => {
     const { language } = mount(ClientDialog, { mode });
     await nextTick();
-    const field = mode === 'delete' ? undefined : input(mode === 'create' ? 'connection_name' : 'password', 'Keep_123!');
+    const field = mode === 'create' || mode === 'delete' ? undefined : input('password', 'Keep_123!');
+    if (mode === 'create') expect(document.querySelector('.connection-name-select [role="combobox"]')).toBeTruthy();
     await language('en');
     const titles = { setup: 'Set password', login: 'Full access', recover: 'Access recovery', create: 'Create connection', delete: 'Delete connection' };
     expect(document.querySelector('.el-dialog__title')?.textContent).toBe(titles[mode]);
@@ -175,7 +177,7 @@ describe('client localization', () => {
     expect(document.title).toBe('User Пользователь');
     expect(document.body.textContent).toContain('You can create 2 more. Used: 1 of 3.');
     expect(document.body.textContent).toContain('The change has been saved');
-    expect(document.body.textContent).toContain('Подключение · Серверы');
+    expect(document.body.textContent).toContain('Серверы');
     expect(document.body.textContent).toContain('Подписки');
     expect(document.body.textContent).toContain('All internet traffic through VPN; local networks directly');
     session.summary.value!.policy.connection_limit = -1; await nextTick();
@@ -223,17 +225,17 @@ describe('client localization', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     const config = { id: 'config', connection_id: 'connection', name: 'Подключение', kind: 'amnezia_conf', client: 'amnezia', config: '# Скопировать\n[Interface]\nPrivateKey = unchanged' };
     session.json.mockResolvedValue({ body: config.config, content_type: 'text/plain' });
-    const { language } = mount(ConfigDetails, { representation: { id: config.kind === 'apple_relay' ? 'apple-relay' : 'amnezia-conf', kind: config.kind, download: true, qr: config.kind !== 'apple_relay' }, connectionID: 'connection' }, session);
+    const { language } = mount(ConfigDetails, { representation: { id: config.kind === 'apple_relay' ? 'apple-relay' : 'amnezia-native-conf', kind: config.kind, download: true, qr: false }, connectionID: 'connection' }, session);
     await vi.waitFor(() => expect(button('Скопировать')).toBeTruthy());
     await language('en'); await vi.waitFor(() => expect(button('Copy')).toBeTruthy()); button('Copy').click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(config.config));
     expect(button('Download .conf')).toBeTruthy();
-    expect(session.response).toHaveBeenCalledTimes(1);
+    expect(session.response).not.toHaveBeenCalled();
   });
 
   it('translates locally generated configuration errors reactively', async () => {
     const session = sessionStub(); session.json.mockResolvedValue({ body: 'configuration', import_url: 'invalid' });
-    const { language } = mount(ConfigDetails, { representation: { id: 'amnezia-conf', download: true, qr: true }, connectionID: 'connection' }, session);
+    const { language } = mount(ConfigDetails, { representation: { id: 'amnezia-vpn', download: true, qr: true }, connectionID: 'connection' }, session);
     await vi.waitFor(() => expect(document.body.textContent).toContain('Некорректная ссылка импорта'));
     await language('en'); expect(document.body.textContent).toContain('Invalid import URL');
   });
@@ -245,7 +247,7 @@ describe('client localization', () => {
       expect(this.getAttribute('href')).toBe('/client/v1/session/representations/connection/apple-relay/download');
     });
     session.json.mockResolvedValue({ body: config.config, content_type: 'text/plain' });
-    const { language } = mount(ConfigDetails, { representation: { id: config.kind === 'apple_relay' ? 'apple-relay' : 'amnezia-conf', kind: config.kind, download: true, qr: config.kind !== 'apple_relay' }, connectionID: 'connection' }, session);
+    const { language } = mount(ConfigDetails, { representation: { id: config.kind === 'apple_relay' ? 'apple-relay' : 'amnezia-native-conf', kind: config.kind, download: true, qr: false }, connectionID: 'connection' }, session);
     await language('en');
     await vi.waitFor(() => expect(button('Download .mobileconfig')).toBeTruthy());
     button('Download .mobileconfig').click();
@@ -255,15 +257,45 @@ describe('client localization', () => {
     click.mockRestore();
   });
 
-  it('preserves partial creation state and translates the failure on a language change', async () => {
-    const { session, language } = mount(ClientDialog, { mode: 'create' }); await nextTick();
-    session.json.mockResolvedValue({ partial: true });
-    const field = input('connection_name', 'My-connection'); submit();
+  it('preserves the selected group and retries a saved server after a queue failure across a language change', async () => {
+    const stub = sessionStub();
+    const data = stub.summary.value!;
+    data.connection_groups![0]!.name = 'Phone';
+    data.connections[0]!.connection.name = 'Phone';
+    data.nodes.push({ id: 'two', name: 'Second', status: 'active' }, { id: 'three', name: 'Third', status: 'active' });
+    data.policy.allowed_node_ids.push('two', 'three');
+    stub.json.mockResolvedValueOnce({ partial: true, connections: [
+      { node: { id: 'two', name: 'Second' }, status: 'created' },
+      { node: { id: 'three', name: 'Third' }, status: 'error' },
+    ] }).mockResolvedValueOnce({ partial: false });
+    stub.loadSummary.mockImplementationOnce(async () => {
+      for (const [id, name] of [['two', 'Second'], ['three', 'Third']]) {
+        data.connections.push({
+          connection: { ...data.connections[0]!.connection, id: 'connection-' + id, node_id: id!, pending: true },
+          node: { id: id!, name: name! },
+        });
+      }
+    });
+    const { session, language } = mount(ClientDialog, { mode: 'create' }, stub);
+    await nextTick();
+    document.querySelector<HTMLElement>('.connection-name-select .el-select__wrapper')!.click();
+    const getOption = () => [...document.querySelectorAll<HTMLElement>('.el-select-dropdown__item')].find(item => item.textContent?.trim() === 'Phone');
+    await vi.waitFor(() => expect(getOption()).toBeDefined());
+    getOption()!.click();
+    await nextTick();
+    submit();
     await vi.waitFor(() => expect(document.body.textContent).toContain('Часть подключений не создана.'));
     await language('en');
     expect(document.body.textContent).toContain('Successfully created connections have been saved.');
-    expect(field.readOnly).toBe(true); expect(field.value).toBe('My-connection');
-    expect(session.json).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('.form-error li')?.textContent).toBe('Third');
+    expect(document.querySelector<HTMLInputElement>('.connection-name-select input')?.disabled).toBe(true);
+    expect(session.json.mock.calls[0]?.[1].body).toMatchObject({ group_id: 'group', connection_name: 'Phone', node_ids: ['two', 'three'] });
+    const options = [...document.querySelectorAll<HTMLLabelElement>('.node-option-list label')];
+    expect(options.map(option => option.textContent?.trim())).toEqual(['Third']);
+    expect(options[0]?.querySelector('input')?.checked).toBe(true);
+    submit();
+    await vi.waitFor(() => expect(session.json.mock.calls[1]?.[1].body)
+      .toMatchObject({ group_id: 'group', connection_name: 'Phone', node_ids: ['three'] }));
   });
 
   it('translates an open sign-out confirmation without triggering the action', async () => {
@@ -291,11 +323,11 @@ describe('client localization', () => {
   });
 });
 
-it('puts All connections first and selects it before alphabetized individual connections', async () => {
+it('puts All servers first and selects it before alphabetized individual servers', async () => {
   const stub = sessionStub();
   const first = stub.summary.value!.connections[0]!;
-  first.connection.name = 'Zebra';
-  stub.summary.value!.connections.push({ ...first, connection: { ...first.connection, id: 'second', name: 'Alpha' } });
+  first.node.name = 'Zebra';
+  stub.summary.value!.connections.push({ ...first, node: { id: 'second-node', name: 'Alpha' }, connection: { ...first.connection, id: 'second' } });
   stub.summary.value!.connection_groups = [{ id: 'group', name: 'Devices', connection_ids: ['connection', 'second'] }];
   const { host } = mount(ClientApp, {}, stub);
   await nextTick();
@@ -309,6 +341,7 @@ it('loads representations only on expansion and reuses them within the same sele
   const manual = { id: 'hy2-uri', client: 'hysteria', name: 'Hysteria URI', kind: 'hy2_uri', routing: false, subscription: false, qr: true, download: false };
   const happ = { ...manual, id: 'happ-subscription', client: 'happ', name: 'Happ', routing: true, subscription: true };
   stub.summary.value!.connections.push({ ...stub.summary.value!.connections[0]!, connection: { ...stub.summary.value!.connections[0]!.connection, id: 'second', name: 'Second' } });
+  stub.summary.value!.connection_groups![0]!.connection_ids.push('second');
   stub.summary.value!.representations = { connection: [manual, happ], second: [manual, happ] };
   stub.json.mockResolvedValue({ body: 'test configuration', content_type: 'text/plain' });
   stub.response.mockImplementation(async () => new Response(JSON.stringify({ items: [] }), { headers: { 'Content-Type': 'application/json' } }));
@@ -316,6 +349,7 @@ it('loads representations only on expansion and reuses them within the same sele
   await nextTick();
   const disclosure = () => host.querySelector<HTMLButtonElement>('.client-subscriptions .el-collapse-item__header')!;
   const choose = async (value: string) => { host.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`)!.click(); await nextTick() };
+  await choose('connection');
   await choose('hy2-uri');
   expect(disclosure().getAttribute('aria-expanded')).toBe('false');
   expect(stub.json).not.toHaveBeenCalled(); expect(stub.response).not.toHaveBeenCalled();
@@ -360,7 +394,7 @@ it('shows localized Apple Relay installation and removal instructions without ap
 it('keeps download links specific to the selected application', async () => {
   const stub = sessionStub();
   stub.summary.value!.representations = { connection: ['happ', 'amnezia', 'hiddify'].map(client => ({
-    id: ({ happ: 'happ-subscription', amnezia: 'amnezia-conf', hiddify: 'hiddify-subscription' } as Record<string, string>)[client]!, client, name: client, kind: 'hy2_uri', routing: false, subscription: true, qr: true, download: true,
+    id: ({ happ: 'happ-subscription', amnezia: 'amnezia-vpn', hiddify: 'hiddify-subscription' } as Record<string, string>)[client]!, client, name: client, kind: 'hy2_uri', routing: false, subscription: true, qr: true, download: true,
   })) };
   const { host } = mount(ClientApp, {}, stub);
   await nextTick();
@@ -372,7 +406,7 @@ it('keeps download links specific to the selected application', async () => {
     'https://github.com/Happ-proxy/happ-desktop/releases',
     'https://github.com/Happ-proxy/happ-android/releases',
   ]);
-  host.querySelector<HTMLInputElement>('input[type="radio"][value="amnezia-conf"]')!.click();
+  host.querySelector<HTMLInputElement>('input[type="radio"][value="amnezia-vpn"]')!.click();
   await nextTick();
   expect(links()).toEqual([
     'https://amnezia.org/',
@@ -407,4 +441,30 @@ it.each([
   const titles = host.querySelector('.client-subscriptions')!.textContent;
   if (routing) { expect(titles).toContain('Own profile'); expect(host.querySelectorAll('.client-profile-title')).toHaveLength(1) }
   else { expect(host.querySelectorAll('.client-profile-title')).toHaveLength(0) }
+});
+
+it('opens a group subscription for one server and clears it when switching to that server', async () => {
+  const stub = sessionStub();
+  const choice = { id: 'happ-subscription', client: 'happ', name: 'Happ', kind: 'hy2_uri', routing: true, subscription: true, qr: true, download: false, import_scheme: 'happ' };
+  const subscription_url = 'https://example.test/export-group/fixture?protocol=hysteria2';
+  stub.summary.value!.representations = { connection: [{ ...choice, group: choice }] };
+  stub.json.mockResolvedValue({ body: '', subscription_url, import_url: 'happ://add/' + subscription_url });
+  stub.response.mockImplementation(async () => new Response(JSON.stringify({ items: ['data:image/png;base64,AAAA'] }), { headers: { 'Content-Type': 'application/json' } }));
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  const { host, language } = mount(ClientApp, {}, stub);
+  await language('en');
+  host.querySelector<HTMLInputElement>('input[value="all"]')!.click();
+  await nextTick();
+  host.querySelector<HTMLButtonElement>('.client-subscriptions .el-collapse-item__header')!.click();
+  await vi.waitFor(() => expect(host.querySelector('a[href^="happ:"]')).not.toBeNull());
+  expect(stub.json.mock.calls[0]?.[1].body).toMatchObject({ group_id: 'group', protocol: 'hysteria2' });
+  expect(stub.response.mock.calls[0]?.[1].body).toEqual(stub.json.mock.calls[0]?.[1].body);
+  expect(host.querySelector('.client-config-actions')?.textContent).not.toContain('Download');
+  button('Copy').click();
+  expect(writeText).toHaveBeenCalledWith(subscription_url);
+  host.querySelector<HTMLInputElement>('input[value="connection"]')!.click();
+  await nextTick();
+  expect(host.querySelector('.client-config-actions')).toBeNull();
+  expect(host.querySelector('.client-qr')).toBeNull();
 });

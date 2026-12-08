@@ -36,11 +36,11 @@ rights; use full access with a password.
 ![Creating a device connection](images/en/client-create.png)
 
 1. Open the private link and complete the requested login verification.
-2. Select a **Connection group**, such as Phone.
+2. Select a **Connection**, such as Phone.
 3. Select a **Protocol**. If the group contains both Hysteria2 and AmneziaWG,
    a combined **Hysteria2+AmneziaWG** option is also available.
-4. Select a specific **Connection**, or **All connections** to include the group's
-   connections for the selected protocol in one subscription.
+4. Select a specific **Server**, or **All servers** to include compatible servers
+   for that connection and protocol in one subscription.
 5. Select an **Application**. The list contains clients that support the selected
    combination. Open **About …** for application download links and instructions.
 6. Expand a routing profile under **Subscriptions** or **Configurations**, then
@@ -52,20 +52,39 @@ import behave differently: imported files generally need to be replaced manually
 when server settings change. Do not send private configurations to unrelated
 online converters.
 
-Subscriptions provide current configuration when the client refreshes them.
-**All connections** appears when more than one connection matches your selection;
-only applications that can combine them are offered. This does not combine
-connections from different groups.
+Subscriptions provide current settings when the client refreshes them.
+**All servers** appears when at least one server matches your selection.
+The list then shows applications that support the entire selection. Grouped
+subscriptions are delivered as links or QR codes. To get a file, choose
+an individual server and a format that supports downloading.
 
 Routing profiles such as All, Telegram and Social AI appear for applications that
 support them. Their available rules depend on the application; the page shows
 instructions and compatibility restrictions for the selected client. Choosing a
 profile controls traffic routing, not which servers belong to your connection group.
 
-For MASQUE, the page offers formats available for the server settings:
-an Apple system profile (`.mobileconfig`) or JSON for a compatible client.
-The Apple profile uses built-in system networking to send TCP and UDP connections
-through the server without a separate VPN app.
+### Applications and formats
+
+| Application | Protocol | What to import |
+| --- | --- | --- |
+| Happ | Hysteria2 | Subscription link or QR code, with routing profiles when available |
+| Hiddify | Hysteria2, AmneziaWG | Subscription or configuration offered on the page. Set routing and DNS in Hiddify |
+| Clash Mi | Hysteria2, AmneziaWG | Subscription link or Mihomo YAML. Use **Rule** mode for the selected routing profile |
+| Karing | Hysteria2, AmneziaWG | Subscription link or JSON. Follow the in-page instructions to keep the provider's rules and switch to **Rule** mode |
+| sing-box | Hysteria2 | Add the subscription as a remote profile or import the JSON file for a one-time setup |
+| V2Box | Hysteria2 | Xray JSON subscription for a single server. On iOS and macOS use V2Box 10.2.0 or later |
+| AmneziaVPN / AmneziaWG | AmneziaWG | Import the `.vpn` file or scan its QR codes in AmneziaVPN. Import the `.conf` file in AmneziaWG or on a compatible device |
+| Hysteria URI | Hysteria2 | Copy the individual `hy2://` link or scan its QR code |
+| Apple Network Relay / compatible MASQUE client | MASQUE | Install the Apple `.mobileconfig` profile, or import JSON for a Basic-auth listener when offered |
+
+Apple Network Relay uses built-in TCP and UDP support. The server must have both
+enabled. On iOS, iPadOS or macOS 26 or later, select one installed profile at a
+time. Telegram and Social AI match domains only. For direct IP connections use
+**All**.
+
+The application list reflects the selected protocol, server settings and
+obfuscation. If a format is unavailable, choose another format offered for
+that server. Treat subscription links and QR codes as private access data.
 
 ## Access and Preferences
 

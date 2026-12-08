@@ -72,13 +72,13 @@ func TestCatalogCarriesGroupCapabilities(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, choice := range catalog {
-			if (choice.Group != nil) != SupportsGroup(choice.ID) {
+			if (choice.Group != nil) != SupportsGroup(GroupRepresentationID(choice.ID)) {
 				t.Fatalf("inconsistent capabilities: %+v", choice)
 			}
 			if choice.Group != nil && choice.Group.ID != GroupRepresentationID(choice.ID) {
 				t.Fatalf("wrong group id: %+v", choice)
 			}
-			if choice.Client == "hiddify" && (choice.Group.Kind != model.ConfigSingBoxJSON || !choice.Group.Download) {
+			if choice.Client == "hiddify" && (choice.Group.Kind != model.ConfigSingBoxJSON || choice.Group.Download) {
 				t.Fatal("missing Hiddify group delivery metadata")
 			}
 		}

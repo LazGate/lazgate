@@ -107,6 +107,9 @@ func (a *App) representation(w http.ResponseWriter, r *http.Request) {
 		httpx.QRCodePNG(w, value)
 		return
 	}
+	if !input.GroupID.IsZero() {
+		result.Body = ""
+	}
 	httpx.JSON(w, http.StatusOK, result)
 }
 

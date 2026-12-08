@@ -27,16 +27,12 @@ func (a *App) userConnectionPolicy(w http.ResponseWriter, r *http.Request, id ut
 		httpx.StoreError(w, err)
 		return
 	}
-	httpx.JSON(w, 200, map[string]any{"allowed_node_ids": policy.AllowedNodeIDs, "connection_limit": policy.ConnectionLimit, "used_connections": used, "creation_allowed": user.Status == model.UserStatusActive})
-}
-
-func (a *App) checkConnectionPolicy(w http.ResponseWriter, userID util.UUID, nodeID util.UUID) bool {
-	err := access.New(a.store).ValidateNewConnections(userID, []util.UUID{nodeID})
+	groups, err := a.store.ConnectionGroups(id)
 	if err != nil {
-		httpx.ServiceError(w, err)
-		return false
+		httpx.StoreError(w, err)
+		return
 	}
-	return true
+	httpx.JSON(w, 200, map[string]any{"allowed_node_ids": policy.AllowedNodeIDs, "connection_limit": policy.ConnectionLimit, "used_connections": used, "connection_groups": groups, "creation_allowed": user.Status == model.UserStatusActive})
 }
 
 func (a *App) userPolicies(w http.ResponseWriter, r *http.Request, id util.UUID) {

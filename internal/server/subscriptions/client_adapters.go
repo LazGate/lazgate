@@ -171,7 +171,6 @@ var clientAdapters = map[string]deliveryAdapter{
 	"happ-subscription":    uriAdapter{"happ"},
 	"hiddify-subscription": uriAdapter{"hiddify"},
 	"hiddify-awg":          hiddifyAWGAdapter{uriAdapter{"hiddify"}},
-	"v2box-subscription":   uriAdapter{"v2box"},
 	"sing-box-config":      singBoxAdapter{},
 	"v2box-config":         v2boxJSONAdapter{},
 	"clash-mi-config":      mihomoAdapter{subscriptionAdapter{"clashmi"}},
@@ -203,6 +202,8 @@ func (e Export) FileExtension() string {
 		return "mobileconfig"
 	case model.ConfigHy2URI:
 		return "txt"
+	case model.ConfigAmneziaVPN:
+		return "vpn"
 	default:
 		return "conf"
 	}
