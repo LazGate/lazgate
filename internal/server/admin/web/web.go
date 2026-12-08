@@ -35,8 +35,9 @@ func (a *App) webIndex(w http.ResponseWriter, r *http.Request) {
 		a.serveWebFile(w, "admin/auth.html")
 		return
 	}
-	administrationPath := strings.TrimSuffix(r.URL.Path, "/")
-	if administrationPath == a.webPrefix+"/administration" || administrationPath == a.webPrefix+"/administration/invites" || administrationPath == a.webPrefix+"/administration/admins" || administrationPath == a.webPrefix+"/administration/settings" || administrationPath == a.webPrefix+"/administration/audit" || administrationPath == a.webPrefix+"/administration/policies" {
+	switch strings.TrimSuffix(page, "/") {
+	case "/administration", "/administration/invites", "/administration/admins", "/administration/settings",
+		"/administration/audit", "/administration/policies", "/administration/updates":
 		a.serveWebFile(w, "admin/vue.html")
 		return
 	}

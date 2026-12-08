@@ -111,19 +111,22 @@ func TestCurrentStatusRequiresAdminSessionAndReturnsLightweightCounters(t *testi
 }
 
 func TestAdminManagementPageRouteServesEmbeddedApp(t *testing.T) {
-	srv := newTestServer(t, Config{PublicBaseURL: "", WebPrefix: "/admin"}, nil)
-
-	req := apiTestRequest(http.MethodGet, "/admin/administration/invites", nil)
-	rr := httptest.NewRecorder()
-	srv.Routes().ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", rr.Code, rr.Body.String())
+	for _, prefix := range []string{"/admin", "/admin-local"} {
+		handler := newTestServer(t, Config{WebPrefix: prefix}, nil).Routes()
+		for _, path := range []string{"/administration/invites", "/administration/updates", "/administration/updates/?node_id=demo"} {
+			t.Run(prefix+path, func(t *testing.T) {
+				req := apiTestRequest(http.MethodGet, prefix+path, nil)
+				rr := httptest.NewRecorder()
+				handler.ServeHTTP(rr, req)
+				if rr.Code != http.StatusOK {
+					t.Fatalf("expected 200, got %d: %s", rr.Code, rr.Body.String())
+				}
+				if body := rr.Body.String(); !strings.Contains(body, prefix+"/assets/vue/admin.js") {
+					t.Fatalf("expected Vue administration app, got %q", body)
+				}
+			})
+		}
 	}
-	body := rr.Body.String()
-	if !strings.Contains(body, "/admin/assets/vue/admin.js") {
-		t.Fatalf("expected Vue administration app, got %q", body)
-	}
-
 }
 
 func TestPrefixedAdminAPIRequiresSession(t *testing.T) {

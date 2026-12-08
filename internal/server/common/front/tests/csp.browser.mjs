@@ -67,6 +67,7 @@ try {
         if (path.endsWith('/auth/me')) return route.fulfill({ json: { principal: { name: 'CSP admin', role: 'owner', permissions: ['settings:write', 'nodes:write', 'users:write'] } } });
         if (path.endsWith('/auth/preferences')) return route.fulfill({ json: { language: 'ru', theme: 'light' } });
         if (path.endsWith('/status')) return route.fulfill({ json: { online_nodes: 0, total_nodes: 0, online_connections: 0, updated_at_ms: Date.now() } });
+        if (path.endsWith('/updates')) return route.fulfill({ json: { releases: [] } });
         if (path.endsWith('/system/summary')) return route.fulfill({ json: { name: 'CSP app', version: 'test', started_at: new Date().toISOString(), uptime_seconds: 10, timezone: 'UTC', backend: 'sqlite', databases: [], public_url: base } });
         if (path.includes('/dashboard/')) return route.fulfill({ json: { summary: { online_nodes: 1, total_nodes: 1, online_users: 1, total_traffic_bytes: 30, availability_percent: 100, offline_duration_ms: 0 }, range: { bucket: 'hour' }, traffic_over_time: [1, 2].map(i => ({ bucket_start_ms: Date.now() - i * 3600000, rx_bytes: 10, tx_bytes: 20, total_bytes: 30 })), nodes: [], top_users_by_traffic: [] } });
         if (path.endsWith('/application-settings')) return route.fulfill({ json: { settings: { name: 'CSP app', blank_page_html: preview, telemetry_retention_days: 14, availability_retention_days: 30, traffic_retention_days: 30, telemetry_interval_seconds: 30, heartbeat_interval_seconds: 20 }, deployment: { timezone: 'UTC' } } });
@@ -112,6 +113,12 @@ try {
     assert.equal(await frame.locator('body').evaluate(el => getComputedStyle(el).color), 'rgb(12, 34, 56)');
     await frame.locator('img').evaluate(img => img.decode());
     assert.equal(await page.evaluate(() => window.previewEscaped), undefined);
+
+    await page.goto(`${base}/admin/administration/updates?node_id=fixture-node`);
+    const updatesHeading = page.getByRole('heading', { name: 'Обновления', exact: true });
+    await updatesHeading.waitFor();
+    await page.reload();
+    await updatesHeading.waitFor();
 
     await page.goto(`${base}/admin/nodes/install/amnezia`);
     await page.locator('input').first().waitFor();
