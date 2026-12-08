@@ -7,6 +7,7 @@ RUN npm ci
 COPY internal/server/common/front ./
 COPY internal/server/admin/front /src/internal/server/admin/front
 COPY internal/server/client/front /src/internal/server/client/front
+COPY internal/common/country/codes.json /src/internal/common/country/codes.json
 RUN npm run build
 
 FROM ${GO_IMAGE} AS source
@@ -29,11 +30,11 @@ RUN go build -o /out/lab-init ./deploy/dev/bootstrap
 RUN go build -o /out/loadtest ./deploy/dev/loadtest
 RUN go test -c -o /out/server-profile ./cmd/laz
 
-FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS bootstrap
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS bootstrap
 COPY --from=server-build /out/lab-init /usr/local/bin/lab-init
 ENTRYPOINT ["lab-init"]
 
-FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS server
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS server
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends ca-certificates wget \
     && rm -rf /var/lib/apt/lists/* \
@@ -167,7 +168,7 @@ COPY deploy/dev/target-start.sh /usr/local/bin/target-start
 RUN chmod 755 /usr/local/bin/target-start
 ENTRYPOINT ["target-start"]
 
-FROM python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 AS artifacts
+FROM python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd AS artifacts
 WORKDIR /srv
 COPY --from=hysteria-build /out/agent ./lazgate-hysteria-agent
 COPY --from=amnezia-build /out/agent ./lazgate-amnezia-agent
