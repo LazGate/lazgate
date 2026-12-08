@@ -153,9 +153,11 @@ history=attempt-$n
 mkdir -m 700 "$history"
 cp plan "$history/plan"
 # Keep a bounded tail per attempt; a verbose compiler must not fill the VPS.
+attempt_log=attempt-$n.log
+: >"$attempt_log"
 rm -f log-fifo
 mkfifo -m 600 log-fifo
-awk -v path="attempt-$n.log" '
+awk -v path="$attempt_log" '
  { line=$0; if(length(line)>8192) {line=substr(line,length(line)-8191);cut=1}
    data=data line "\n";if(length(data)>65536){data=substr(data,length(data)-65535);cut=1}
    printf "%s%s", (cut ? "[remote output truncated]\n" : ""), data >path;close(path)
