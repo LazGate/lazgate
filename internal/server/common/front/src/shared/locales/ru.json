@@ -549,6 +549,8 @@
   "Allows access to IPv6 destinations through the VPN alongside IPv4. Automatic checks the server IPv6 address, route and HTTPS connectivity. Yes allows IPv6 without a connectivity check. The VPN connection address is configured separately.": "Разрешает доступ к IPv6-ресурсам через VPN наряду с IPv4. Автоматически: проверяем IPv6-адрес, маршрут и HTTPS-доступ с сервера. Да: разрешаем без проверки. Адрес подключения к VPN задаётся отдельно.",
   "Subdomain": "Поддомен",
   "Public VPN address": "Публичный адрес VPN",
+  "VPN address": "Адрес VPN",
+  "Public IPv4/IPv6": "Публичные IPv4/IPv6",
   "IP version": "Тип IP",
   "IPv4 and IPv6": "IPv4 и IPv6",
   "Could not load DDNS settings": "Не удалось загрузить настройки DDNS",

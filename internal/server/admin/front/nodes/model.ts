@@ -25,6 +25,9 @@ export interface NodeDetails {
   online: { connection_id: string; display_name?: string; native_auth_id?: string; count: number; first_seen_at: string; last_seen_at: string }[];
 }
 
+export function publicIPs(node: Node) {
+  return [node.public_ipv4, node.public_ipv6].filter(Boolean).join(' / ');
+}
 
 export function runtimeTone(status?: string) {
   return ['active', 'running', 'online'].includes(status || '') ? 'good' : ['failed', 'offline', 'stopped', 'inactive'].includes(status || '') ? 'danger' : 'warning';

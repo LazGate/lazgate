@@ -16,7 +16,7 @@ import { adminContext } from '../context';
 import { protocolForNode, protocolLabel, type Node } from '../models';
 import StatusLabel from '../StatusLabel.vue';
 import PageHeader from '../PageHeader.vue';
-import { runtimeLabelKey, runtimeTone } from './model';
+import { publicIPs, runtimeLabelKey, runtimeTone } from './model';
 
 const session = inject(adminContext)!;
 const route = useRoute(), router = useRouter();
@@ -24,7 +24,9 @@ if (['install-hysteria', 'install-amnezia'].includes(String(route.query.dialog))
 const { t, locale } = useI18n();
 const nodes = ref<Node[]>([]), search = ref(''), loading = ref(false), error = ref('');
 const loaded = ref(false);
-const rows = computed(() => nodes.value.filter(node => `${node.name} ${node.region || ''} ${formatRegion(node.region, locale.value)} ${protocolLabel(protocolForNode(node))}`.toLocaleLowerCase().includes(search.value.toLocaleLowerCase())));
+const rows = computed(() => nodes.value.filter(node => [
+  node.name, node.region, formatRegion(node.region, locale.value), protocolLabel(protocolForNode(node)), node.endpoint_host, publicIPs(node),
+].join(' ').toLocaleLowerCase().includes(search.value.toLocaleLowerCase())));
 const date = (value?: string | number | null) => formatDateTime(value, locale.value);
 let controller: AbortController | undefined, timer: ReturnType<typeof setTimeout> | undefined;
 async function load() {
@@ -51,6 +53,8 @@ void load();
   <ElSkeleton v-if="!loaded && loading" :rows="5" animated />
   <AppTable v-else-if="loaded" :data="rows" row-key="id">
     <ElTableColumn :label="t(message('Name', 'user'))" min-width="160"><template #default="{ row }"><RouterLink :to="row.installing ? `/nodes/operations/${encodeURIComponent(row.operation.id)}` : `/nodes/${encodeURIComponent(row.id)}`">{{ row.name }}</RouterLink><span v-if="row.cascade_exit" class="subline">{{ uiText("Exit server") }}</span></template></ElTableColumn>
+    <ElTableColumn :label="uiText('VPN address')" min-width="185"><template #default="{ row }">{{ row.endpoint_host || '—' }}</template></ElTableColumn>
+    <ElTableColumn :label="uiText('Public IPv4/IPv6')" min-width="245"><template #default="{ row }">{{ publicIPs(row as Node) || '—' }}</template></ElTableColumn>
     <ElTableColumn :label="t('Protocol')" min-width="110"><template #default="{ row }">{{ protocolLabel(protocolForNode(row as Node)) || t("Unknown") }}</template></ElTableColumn>
     <ElTableColumn :label="t('VPN status')" min-width="145"><template #default="{ row }"><span v-if="row.status === 'deleted'">—</span><span v-else :class="`tone-${runtimeTone(row.service_status)}`">{{ t(messages[runtimeLabelKey(row.service_status)] ?? (runtimeLabelKey(row.service_status))) }}</span></template></ElTableColumn>
     <ElTableColumn :label="t('Status')" min-width="145"><template #default="{ row }"><RouterLink v-if="row.operation" :to="`/nodes/operations/${encodeURIComponent(row.operation.id)}`">{{ row.operation.state === 'restore_failed' ? uiText("Restore failed") : row.operation.state === 'restoring' ? uiText("Restoring") : row.operation.kind === 'node.resume' ? uiText(message("Returning to service", "server-state")) : row.operation.kind.endsWith('.restart') ? uiText("Restarting VPN") : row.operation.kind.endsWith('.update') ? uiText("Updating") : uiText("Installing") }}</RouterLink><span v-else-if="['maintenance','resuming'].includes(row.status)">{{ uiText(row.status === 'maintenance' ? "In maintenance" : message("Returning to service", "server-state")) }}</span><StatusLabel v-else-if="row.status === 'deleted'" status="deleted" /><span v-else :class="`tone-${runtimeTone(row.agent_status)}`">{{ t(messages[runtimeLabelKey(row.agent_status)] ?? (runtimeLabelKey(row.agent_status))) }}</span></template></ElTableColumn>

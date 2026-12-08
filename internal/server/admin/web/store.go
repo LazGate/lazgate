@@ -30,6 +30,7 @@ type Store interface {
 	UserNodeRuntimes(util.UUID) ([]model.NodeRuntime, error)
 	UserOnlineConnections(util.UUID) []model.NodeOnlineConnection
 	NodeConnectionNames(util.UUID) (map[util.UUID]string, error)
+	NodePublicAddresses(context.Context, util.UUID) (map[util.UUID]model.NodePublicAddress, error)
 	GetHysteriaFileSetManifest(digest.SHA256) (string, error)
 	UpdateAuthSessionPresence(util.UUID, time.Time, time.Time) (model.AuthSession, error)
 	admin.BootstrapInviteStore

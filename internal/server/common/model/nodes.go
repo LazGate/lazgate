@@ -25,6 +25,12 @@ type Node struct {
 	UpdatedAt time.Time
 }
 
+type NodePublicAddress struct {
+	EndpointHost string
+	IPv4         string
+	IPv6         string
+}
+
 type NodeInstance struct {
 	ID          util.UUID
 	NodeID      util.UUID

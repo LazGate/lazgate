@@ -485,10 +485,16 @@ func (a *App) nodes(w http.ResponseWriter, r *http.Request) {
 		httpx.StoreError(w, err)
 		return
 	}
+	addresses, err := a.nodePublicAddresses(r.Context(), util.UUID{})
+	if err != nil {
+		httpx.StoreError(w, err)
+		return
+	}
 	items := make([]map[string]any, 0, len(nodes))
 	exits := a.cascadeExits(r.Context())
 	for _, node := range nodes {
 		item := nodeOverviewItem(node)
+		addNodePublicAddress(item, addresses[node.Node.ID])
 		item["cascade_exit"] = exits[node.Node.ID]
 		items = append(items, item)
 	}
@@ -791,8 +797,15 @@ func (a *App) nodeSection(w http.ResponseWriter, r *http.Request, nodeID util.UU
 		httpx.JSON(w, http.StatusOK, map[string]any{"usage_users": userUsageViews})
 		return
 	}
+	addresses, err := a.nodePublicAddresses(r.Context(), node.ID)
+	if err != nil {
+		httpx.StoreError(w, err)
+		return
+	}
+	nodeItem := map[string]any{"id": node.ID, "name": node.Name, "type": node.Type, "region": node.Region, "status": node.Status, "updated_at": node.UpdatedAt}
+	addNodePublicAddress(nodeItem, addresses[node.ID])
 	response := map[string]any{
-		"node":    map[string]any{"id": node.ID, "name": node.Name, "type": node.Type, "region": node.Region, "status": node.Status, "updated_at": node.UpdatedAt},
+		"node":    nodeItem,
 		"runtime": map[string]any{"agent_status": runtime.AgentStatus, "service_status": runtime.ServiceStatus, "last_heartbeat_at": jsonTime(runtime.LastHeartbeatAt), "agent_version": runtime.AgentVersion, "protocol_version": runtime.ProtocolVersion},
 		"totals":  map[string]any{"tx_bytes": usage.TXBytes, "rx_bytes": usage.RXBytes, "total_bytes": usage.TXBytes + usage.RXBytes, "active_connection_count": len(activeConnections)},
 	}

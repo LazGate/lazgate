@@ -1,7 +1,21 @@
 export type Status = 'active' | 'held' | 'deleted';
 export interface Principal { name: string; role: string; permissions: string[]; identity_id?: string }
 export interface User { system?:boolean; id: string; username: string; display_name: string; status: Status; created_at: string; updated_at: string }
-export interface Node { cascade_exit?:boolean; id: string; name: string; type: string; status: string; region?: string; created_at?: string; updated_at?: string; agent_status?: string; service_status?: string }
+export interface Node {
+  id: string;
+  name: string;
+  type: string;
+  status: string;
+  region?: string;
+  created_at?: string;
+  updated_at?: string;
+  agent_status?: string;
+  service_status?: string;
+  cascade_exit?: boolean;
+  endpoint_host?: string;
+  public_ipv4?: string;
+  public_ipv6?: string;
+}
 export interface Connection {
   id: string; user_id: string; node_id: string; name: string; protocol: string;
   desired_status: Status; applied_status: Status; pending: boolean;

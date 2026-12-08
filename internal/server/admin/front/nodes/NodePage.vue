@@ -25,7 +25,7 @@ import { protocolForNode, protocolLabel } from '../models';
 import DowntimeTimeline from './DowntimeTimeline.vue';
 import NodeSummary from './NodeSummary.vue';
 import PageHeader from '../PageHeader.vue';
-import { commandLabels, localDowntimeDay, runtimeActions, type NodeDetails } from './model';
+import { commandLabels, localDowntimeDay, publicIPs, runtimeActions, type NodeDetails } from './model';
 
 const session = inject(adminContext)!;
 const sshTrust = ref<InstanceType<typeof SSHTrustDialog>>();
@@ -35,6 +35,12 @@ const id = computed(() => String(route.params.id));
 const activeTab = ref('traffic');
 const TrafficChart = defineAsyncComponent(() => import('../dashboard/TrafficChart.vue'));
 const details = ref<NodeDetails>(), loading = ref(false), busy = ref(false), error = ref('');
+const subtitle = computed(() => {
+  const node = details.value?.node;
+  if (!node) return undefined;
+  return [protocolLabel(protocolForNode(node)) || t('Unknown'), formatRegion(node.region, locale.value), node.endpoint_host, publicIPs(node)]
+    .filter(Boolean).join(' · ');
+});
 const downtimeDaysBack = ref(0);
 let requestedDowntimeDaysBack = 0;
 const diagnostic = ref<{ title: string; pending: boolean; output?: string; error?: string }>();
@@ -177,7 +183,7 @@ onUnmounted(() => { controller?.abort(); actionController.abort(); diagnosticReq
 <template>
   <SSHTrustDialog ref="sshTrust" />
   <AddressChangeDialog v-if="addressDialog" :node-id="id" :retry="typeof route.query.addresses==='string'?route.query.addresses:undefined" @close="closeAddresses"/>
-  <PageHeader :title="details?.node.name || t('Server')" back="/nodes" :subtitle="details ? `${protocolLabel(protocolForNode(details.node)) || t('Unknown')} · ${formatRegion(details.node.region, locale)}` : undefined" refresh :loading="loading" @refresh="load()">
+  <PageHeader :title="details?.node.name || t('Server')" back="/nodes" :subtitle="subtitle" refresh :loading="loading" @refresh="load()">
     <template #actions>
       <ElDropdown v-if="details" trigger="click" @command="selectAction">
         <ElButton text class="node-header-button" :icon="Ellipsis" :title="t('Actions')" :aria-label="t('Actions')" />
