@@ -111,6 +111,10 @@ installation before enabling cleanup and preserves unrecognized resources.
    interrupted, and the web interface may disconnect during a LazGate restart.
    Open the operation log to follow the saved progress.
 
+![Example VPS update plan with affected components and services](images/en/updates.png)
+
+The versions in the screenshot are examples.
+
 An SSH disconnect does not on its own stop an update. After a VPS reboot, check
 the operation log and select **Continue** if the saved update supports it.
 Managed updates do not offer release rollback. If the LazGate interface is

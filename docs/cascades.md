@@ -32,7 +32,7 @@ If Amnezia and MASQUE share a host, their Amnezia-based cascades must use the sa
 exit and shared outgoing tunnel. Installing the second VPN does not automatically
 enroll it in the cascade.
 
-![Cascade routing setup](images/en/cascade-editor.png)
+![Cascade routing rules for IP ranges and domain names](images/en/cascade-editor.png)
 
 ## Change and Recover
 

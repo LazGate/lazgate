@@ -40,7 +40,7 @@ previous settings. **Discard changes** restores the last saved values in the for
 DDNS keeps a server's domain name unchanged when its IP address changes.
 You can add several providers and select one when installing a VPN server.
 
-![Adding a dynamic DNS provider](images/en/settings-ddns.png)
+![Adding a dynamic DNS provider with an existing zone](images/en/settings-ddns.png)
 
 ### Add a Provider
 

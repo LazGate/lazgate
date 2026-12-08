@@ -18,6 +18,8 @@ report telemetry. The VPN process and its agent remain separate services.
 Agents initiate the mTLS gRPC connections shown above. Commands and reports travel
 in both directions over those connections. Installation and operations requiring
 host access also use SSH, separately from the agent connection.
+For managed self-updates on a native installation, LazGate sends the plan to
+the separate privileged `lazgate-updater` service over a local Unix socket.
 
 ## User Traffic
 

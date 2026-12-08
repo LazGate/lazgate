@@ -85,6 +85,8 @@ affect other services and SSH access, and LazGate may reboot the VPS to load a
 new kernel before continuing. A package failure pauses the installation with
 the failing command and exit status in the operation log.
 
+![Choosing whether to allow system package upgrades before the VPN installation checks](images/en/vpn-install-review.png)
+
 Review configuration, run the explicit checks and correct reported problems.
 A failed check should identify the field/resource, the observed conflict and a
 next action. Checks do not guarantee that external conditions stay unchanged;

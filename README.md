@@ -75,7 +75,7 @@ without asking an administrator to issue every configuration.
 
 [User guide](docs/client.md).
 
-![Create a device connection](docs/images/en/client-create.png)
+![Add a server to an existing device connection](docs/images/en/client-create.png)
 
 ## Keep Configuration Manageable When Addresses Change
 

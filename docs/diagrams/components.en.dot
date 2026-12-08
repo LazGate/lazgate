@@ -5,6 +5,7 @@ digraph Components {
 
   { rank=same; admin [shape=box, label="Administrator browser"]; user [shape=box, label="User browser /\nsubscription client"]; }
   laz [label="LazGate · one Go process\n\nVue interfaces · HTTP API · subscriptions\nUsers · policies · operations · statistics\nProvisioning and agent communication", fillcolor="#143b55", color="#41b6ef"];
+  updater [label="lazgate-updater\nPrivileged local service", fillcolor="#403525", color="#d9b873"];
   admin -> laz [label="HTTPS · API / SSE"];
   user -> laz [label="HTTPS"];
 
@@ -16,13 +17,14 @@ digraph Components {
     transport [label="Transport\nInbox · outbox · ACK"];
     main -> auth -> transport [style=invis];
   }
-  { rank=same; laz; auth; }
-  laz -> main [constraint=false];
-  laz -> auth [constraint=false];
-  laz -> transport [constraint=false];
+  { rank=same; laz; auth; updater; }
+  laz -> updater [label="Unix socket\nSelf-update"];
+  laz:nw -> main:e [constraint=false];
+  laz:w -> auth:e [constraint=false];
+  laz:w -> transport:e [constraint=false];
 
   subgraph cluster_hy {
-    label="Hysteria2 installation"; color="#596977"; style=rounded;
+    label="Hysteria2 installation"; labelloc=b; color="#596977"; style=rounded;
     hyagent [label="Hysteria agent", fillcolor="#193f38", color="#70c9a2"];
     hyvpn [label="Hysteria2 VPN", fillcolor="#403525", color="#d9b873"];
     hydb [shape=cylinder, label="Local SQLite\nRuntime / telemetry\n+ transport store", fillcolor="#252b33", color="#788492"];
@@ -31,7 +33,7 @@ digraph Components {
     hyagent -> hydb [constraint=false];
   }
   subgraph cluster_awg {
-    label="AmneziaWG installation"; color="#596977"; style=rounded;
+    label="AmneziaWG installation"; labelloc=b; color="#596977"; style=rounded;
     awgagent [label="Amnezia agent", fillcolor="#193f38", color="#70c9a2"];
     awgvpn [label="AmneziaWG VPN", fillcolor="#403525", color="#d9b873"];
     awgdb [shape=cylinder, label="Local SQLite\nRuntime / telemetry\n+ transport store", fillcolor="#252b33", color="#788492"];
@@ -40,7 +42,7 @@ digraph Components {
     awgagent -> awgdb [constraint=false];
   }
   subgraph cluster_mq {
-    label="MASQUE installation"; color="#596977"; style=rounded;
+    label="MASQUE installation"; labelloc=b; color="#596977"; style=rounded;
     mqagent [label="MASQUE agent", fillcolor="#193f38", color="#70c9a2"];
     mqvpn [label="MASQUE VPN", fillcolor="#403525", color="#d9b873"];
     mqdb [shape=cylinder, label="Local SQLite\nRuntime / telemetry\n+ transport store", fillcolor="#252b33", color="#788492"];

@@ -9,16 +9,18 @@ for device connections, not just a place to download a configuration.
 
 ![Personal user page](images/en/client.png)
 
-The screenshots use demonstration data: John and the Main, Reserve and Secondary servers.
+The screenshots show John and demonstration VPN servers.
 
 Set a password or sign in for full access. Within your administrator's access
 policies, you can create named connections on allowed servers and delete your
 existing connections. The page shows the remaining connection allowance.
 
-When creating a connection, enter its name and select one or more servers.
-Connections created together form a group with that name. For example, the Phone
-group can contain connections to Main and Reserve; Laptop can have its own group.
-Each server connection counts toward the allowance.
+In **Create connection**, enter a new name or choose an existing one from the
+list, then select the servers you want to add. For example, add Backup to Phone
+and keep Laptop as a separate connection. Each server connection counts toward
+the allowance.
+
+![Adding the Backup server to the Phone connection](images/en/client-create.png)
 
 Use separate connections for different devices, for example Phone and Laptop.
 This lets you delete an old device's connection without replacing credentials
@@ -32,8 +34,6 @@ Basic page access does not grant connection-management
 rights; use full access with a password.
 
 ## Connect a Device
-
-![Creating a device connection](images/en/client-create.png)
 
 1. Open the private link and complete the requested login verification.
 2. Select a **Connection**, such as Phone.
