@@ -2,6 +2,14 @@
 
 [English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
 
+## 0.1.5
+
+### Added
+
+- The administration server list and server header show the VPN endpoint and
+  any available public IPv4 and IPv6 addresses. The list can be searched by
+  server name, domain or IP address.
+
 ## 0.1.4
 
 ### Breaking Changes
