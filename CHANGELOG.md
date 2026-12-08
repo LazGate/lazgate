@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
 
-## 0.1.3
+## 0.1.4
 
 ### Breaking Changes
 
@@ -36,6 +36,7 @@
 - AmneziaWG DKMS packages now include modules for every kernel built during
   installation.
 - Direct navigation and reload on the administration Updates page.
+- Provisioning attempts retain a log file even when they produce no output.
 
 ### Changed
 
