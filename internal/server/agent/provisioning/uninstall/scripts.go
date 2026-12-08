@@ -14,7 +14,7 @@ import (
 
 // ProcedureVersion is the version of the installation/removal contract, not
 // the upstream VPN release. Changing any embedded procedure requires a bump.
-const ProcedureVersion Version = "1.3.18"
+const ProcedureVersion Version = "1.3.19"
 
 //go:embed host.py
 var embeddedHostSource string
@@ -30,6 +30,9 @@ var transportSource = pythonString("TRANSPORT_OWNER_FILE", contract.Directory+"/
 	pythonString("MASQUE_RELEASE", contract.MasqueServerRelease) +
 	pythonString("MASQUE_RELEASE_DOWNLOAD", contract.DownloadMasqueRelease) +
 	pythonString("CASCADE_SOURCE_DEPENDENCY", contract.SourceDependency) +
+	pythonString("CASCADE_RESTART_DROPIN_NAME", contract.RestartDropInName) +
+	pythonString("CASCADE_ROUTING_RESTART", contract.RoutingRestartDependency) +
+	pythonString("CASCADE_SOURCE_RESTART", contract.SourceRestartDependency) +
 	pythonString("MASQUE_CASCADE_DROPIN", contract.MasqueCascadeDropIn) +
 	pythonString("MASQUE_TRANSPORT_UNIT", contract.MasqueTransportUnit) + transportMigration + "\n"
 

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	domain "laz/internal/common/protocol/cascade"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/operations"
 	"laz/internal/server/agent/provisioning"
@@ -245,5 +246,300 @@ flock -x 7
 	cmd.Stdin = strings.NewReader(setup + backupScript(job, false) + failApply + restore + verify + retry + restore + verify)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("first cascade rollback: %v\n%s", err, out)
+	}
+}
+
+func TestCascadeMTULifecycleDocker(t *testing.T) {
+	image, binary := os.Getenv("LAZGATE_CASCADE_DOCKER_IMAGE"), os.Getenv("LAZGATE_CASCADE_BINARY")
+	if image == "" || binary == "" {
+		t.Skip("set LAZGATE_CASCADE_DOCKER_IMAGE and LAZGATE_CASCADE_BINARY")
+	}
+	hostProcedure, err := uninstall.Script(uninstall.Cascade)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup := `set -eu
+umask 077
+install -d /dev/net /tmp/bin /etc/amnezia/amneziawg /etc/lazgate-cascade /etc/lazgate-amnezia-agent /etc/lazgate-masque-agent
+test -e /dev/net/tun || mknod /dev/net/tun c 10 200
+install -m 755 /cascade-build /usr/local/bin/lazgate-cascade-utils
+mkdir -p /etc/systemd/system/laz-masque.service.d
+` + writeFile(domain.MasqueCascadeDropIn, domain.MasqueTransportUnit) + `
+printf '#!/bin/sh\nexit 0\n' >/usr/local/bin/laz-masque-server
+chmod 755 /usr/local/bin/laz-masque-server
+cat >/tmp/bin/systemctl <<'SH'
+#!/bin/sh
+case "$*" in
+ 'is-active '*) exit 3 ;;
+ 'show firewalld.service -p ActiveState --value') echo inactive ;;
+ 'show -p LoadState --value '*) echo not-found ;;
+esac
+SH
+chmod 755 /tmp/bin/systemctl
+export PATH=/tmp/bin:$PATH
+if command -v ufw >/dev/null; then
+ ufw default deny incoming
+ ufw default deny routed
+ ufw --force enable
+ ufw status | grep '^Status: active$'
+fi
+useradd -M masque
+ip link add wan type dummy
+ip link set wan up
+ip addr add 192.0.2.1/24 dev wan
+ip addr add 2001:db8:1::1/64 dev wan nodad
+ip route add 198.51.100.10/32 via 192.0.2.2 mtu 1420
+ip -6 route add 2001:db8:20::2/128 via 2001:db8:1::2 mtu 1450
+awg genkey >/tmp/a.key
+awg genkey | awg pubkey >/tmp/b.pub
+peer=$(cat /tmp/b.pub)
+amneziawg-go -f lz-awg-out >/tmp/awg.log 2>&1 &
+for i in $(seq 1 50); do
+ if ip link show lz-awg-out >/dev/null 2>&1; then break; fi
+ sleep .1
+done
+conf=/etc/amnezia/amneziawg/lz-awg-out.conf
+cat >"$conf" <<CONF
+[Interface]
+MTU = 1400
+PrivateKey = $(cat /tmp/a.key)
+Address = 10.77.1.1/24
+Table = off
+FwMark = 0x40000000
+S4 = 16
+ContentPaddingAddition = 3-16
+[Peer]
+PublicKey = $peer
+AllowedIPs = 0.0.0.0/0, ::/0
+Endpoint = 198.51.100.10:51820
+CONF
+awg-quick strip "$conf" >/tmp/awg.stripped
+awg setconf lz-awg-out /tmp/awg.stripped
+ip addr add 10.77.1.1/24 dev lz-awg-out
+ip -6 addr add fd00:77::1/64 dev lz-awg-out nodad
+ip link set lz-awg-out up
+for bin in iptables ip6tables; do
+ "$bin" -t mangle -A POSTROUTING -o lo -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1100
+ "$bin" -t mangle -A POSTROUTING -o lz-awg-out -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+done
+cat >/etc/lazgate-amnezia-agent/cascade-routing.json <<'JSON'
+{"version":1,"source":{"name":"amnezia","interface":"awg0","policy":{"default":"tunnel"}},"outgoing_ipv6":true}
+JSON
+cat >/etc/lazgate-masque-agent/cascade-routing.json <<'JSON'
+{"version":1,"source":{"name":"masque","interface":"masque0","local_user":"masque","policy":{"default":"tunnel"}},"outgoing_ipv6":true}
+JSON
+ln -s /etc/lazgate-amnezia-agent/cascade-routing.json /etc/lazgate-cascade/awg0.conf
+ln -s /etc/lazgate-masque-agent/cascade-routing.json /etc/lazgate-cascade/masque0.conf
+util=/usr/local/bin/lazgate-cascade-utils
+check_mtu() {
+ test "$(cat /sys/class/net/lz-awg-out/mtu)" -eq "$1"
+ grep -Fx "MTU = $1" "$conf"
+ iptables -t mangle -S LZC_MSS_IN | grep -q -- "--set-mss $(($1-40))"
+ ip6tables -t mangle -S LZC_MSS_IN | grep -q -- "--set-mss $(($1-60))"
+}
+"$util" update
+"$util" verify-transport
+check_mtu 1328
+grep -Fx '# LazGate exit MTU = 1400' "$conf"
+
+iptables -I INPUT -p icmp --icmp-type fragmentation-needed -j DROP
+iptables -I FORWARD -p icmp --icmp-type fragmentation-needed -j DROP
+ip6tables -I INPUT -p ipv6-icmp --icmpv6-type packet-too-big -j DROP
+ip6tables -N FIXTURE-PMTUD
+ip6tables -A FIXTURE-PMTUD -p ipv6-icmp --icmpv6-type packet-too-big -j DROP
+ip6tables -I FORWARD -i lz-awg-out -j FIXTURE-PMTUD
+ip6tables -I OUTPUT -o masque0 -p ipv6-icmp --icmpv6-type packet-too-big -j DROP
+iptables -S >/tmp/filter4-before
+ip6tables -S >/tmp/filter6-before
+if "$util" verify-transport >/tmp/pmtud-check 2>&1; then
+ echo "PMTUD blockers were missed" >&2
+ exit 89
+fi
+grep 'PMTUD blocked: IPv4 fragmentation-needed .*INPUT rule 1' /tmp/pmtud-check
+grep 'PMTUD blocked: IPv4 fragmentation-needed .*FORWARD rule 1' /tmp/pmtud-check
+grep 'PMTUD blocked: IPv6 packet-too-big .*INPUT rule 1' /tmp/pmtud-check
+grep 'PMTUD blocked: IPv6 packet-too-big .*FIXTURE-PMTUD rule 1' /tmp/pmtud-check
+grep 'PMTUD blocked: IPv6 packet-too-big .*OUTPUT rule 1' /tmp/pmtud-check
+iptables -S | diff -u /tmp/filter4-before -
+ip6tables -S | diff -u /tmp/filter6-before -
+iptables -D INPUT -p icmp --icmp-type fragmentation-needed -j DROP
+iptables -D FORWARD -p icmp --icmp-type fragmentation-needed -j DROP
+ip6tables -D INPUT -p ipv6-icmp --icmpv6-type packet-too-big -j DROP
+ip6tables -D FORWARD -i lz-awg-out -j FIXTURE-PMTUD
+ip6tables -F FIXTURE-PMTUD
+ip6tables -X FIXTURE-PMTUD
+ip6tables -D OUTPUT -o masque0 -p ipv6-icmp --icmpv6-type packet-too-big -j DROP
+"$util" verify-transport
+iptables -I INPUT -s 203.0.113.0/24 -p icmp --icmp-type fragmentation-needed -j DROP
+"$util" verify-transport >/tmp/pmtud-warning 2>&1
+grep 'PMTUD possible obstruction: IPv4 fragmentation-needed .*INPUT rule 1' /tmp/pmtud-warning
+iptables -D INPUT -s 203.0.113.0/24 -p icmp --icmp-type fragmentation-needed -j DROP
+cat >/tmp/uninstaller <<'PROCEDURE'
+` + hostProcedure + `
+PROCEDURE
+export LAZGATE_UPDATE_ASSETS=/var/lib/lazgate/updates/fixture/assets
+install -d "$LAZGATE_UPDATE_ASSETS"
+printf '{}\n' >"$(dirname "$LAZGATE_UPDATE_ASSETS")/state.json"
+iptables -t mangle -F LZC_MSS_IN
+/bin/sh /tmp/uninstaller mtu-migrate
+/bin/sh /tmp/uninstaller mtu-migrate
+check_mtu 1328
+restart=lazgate-cascade-restart
+route_dropin=/etc/systemd/system/lazgate-cascade-routing.service.d/65-$restart.conf
+awg_dropin=/etc/systemd/system/awg-quick@awg0.service.d/65-$restart.conf
+masque_dropin=/etc/systemd/system/laz-masque.service.d/65-$restart.conf
+test -s "$route_dropin" && test -s "$awg_dropin" && test -s "$masque_dropin"
+touch /etc/systemd/system/laz-masque.service.d/90-fixture-foreign.conf
+
+# A changed family and lower route MTU both reach the same implementation.
+awg set lz-awg-out peer "$peer" endpoint '[2001:db8:20::2]:51821'
+sed -i 's/^Endpoint.*/Endpoint = [2001:db8:20::2]:51821/' "$conf"
+"$util" reapply
+check_mtu 1338
+cp "$conf" /tmp/tunnel-before
+iptables -t mangle -S >/tmp/mangle-before
+
+# Fail once after MTU has already changed and then retry with the previous rules.
+ip -6 route replace 2001:db8:20::2/128 via 2001:db8:1::2 mtu 1420
+real_restore=$(command -v iptables-restore)
+cat >/tmp/bin/iptables-restore <<SH
+#!/bin/sh
+payload=\$(mktemp)
+trap 'rm -f "\$payload"' EXIT
+cat >"\$payload"
+if grep -q '^:LZC_MSS_OUT' "\$payload" && ! test -f /tmp/failure-injected; then
+ test "\$(cat /sys/class/net/lz-awg-out/mtu)" -eq 1308 || exit 98
+ touch /tmp/failure-injected
+ echo 'injected mangle failure' >&2
+ exit 99
+fi
+"$real_restore" "\$@" <"\$payload"
+SH
+chmod 755 /tmp/bin/iptables-restore
+if "$util" reapply >/tmp/failed-apply 2>&1; then exit 90; fi
+grep -F 'injected mangle failure' /tmp/failed-apply
+grep -F 'previous configuration restored' /tmp/failed-apply
+test -f /tmp/failure-injected
+cmp /tmp/tunnel-before "$conf"
+iptables -t mangle -S | diff -u /tmp/mangle-before -
+check_mtu 1338
+if "$util" verify-transport; then exit 91; fi
+"$util" reapply
+check_mtu 1308
+
+# Model a new exit setting, then replay the saved configuration after restart.
+sed -i 's/^# LazGate exit MTU = .*/# LazGate exit MTU = 1290/' "$conf"
+"$util" reapply
+ip link set dev lz-awg-out mtu 1500
+"$util" apply /etc/lazgate-cascade/conf.json
+check_mtu 1290
+"$util" verify-transport
+ip -6 route del 2001:db8:20::2/128 via 2001:db8:1::2
+if "$util" reapply; then exit 92; fi
+check_mtu 1290
+if ip -6 route get 2001:db8:20::2 mark 0x40000000; then exit 93; fi
+ip -6 route add 2001:db8:20::2/128 via 2001:db8:1::2 mtu 1420
+
+/bin/sh /tmp/uninstaller detach amnezia
+test -f "$conf"
+test ! -e "$awg_dropin" && test -s "$route_dropin" && test -s "$masque_dropin"
+check_mtu 1290
+if iptables -t mangle -S LZC_MSS_FWD | grep -q -- '-o awg0 '; then exit 94; fi
+iptables -t mangle -S LZC_MSS_FWD | grep -q -- '-o masque0 '
+/bin/sh /tmp/uninstaller detach masque
+/bin/sh /tmp/uninstaller detach masque
+test ! -e "$conf"
+test ! -e /etc/lazgate-cascade/.transport-rules
+test ! -e "$route_dropin" && test ! -e "$masque_dropin"
+test -f /etc/systemd/system/laz-masque.service.d/90-fixture-foreign.conf
+if ip link show lz-awg-out; then exit 95; fi
+for bin in iptables ip6tables; do
+ if "$bin" -t mangle -S | grep -q LZC_MSS; then exit 96; fi
+ if "$bin" -t filter -S | grep -q LZC_GUARD; then exit 97; fi
+ "$bin" -t mangle -C POSTROUTING -o lo -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1100
+ "$bin" -t mangle -C POSTROUTING -o lz-awg-out -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+done
+`
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--network", "none", "--privileged", "--entrypoint", "sh", "-i", "-v", binary+":/cascade-build:ro", image, "-s")
+	cmd.Stdin = strings.NewReader(setup)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("MTU lifecycle: %v\n%s", err, out)
+	} else {
+		t.Logf("%s", out)
+	}
+}
+
+func TestCascadeRestartsWithTunnelDocker(t *testing.T) {
+	image := os.Getenv("LAZGATE_UFW_SYSTEMD_TEST_IMAGE")
+	if image == "" {
+		t.Skip("set LAZGATE_UFW_SYSTEMD_TEST_IMAGE to a disposable systemd image")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	raw, err := exec.CommandContext(ctx, "docker", "run", "--rm", "-d", "--network", "none", "--privileged", "--cgroupns=private",
+		"--tmpfs", "/run", "--tmpfs", "/run/lock", "--entrypoint", "/sbin/init", image).CombinedOutput()
+	if err != nil {
+		t.Fatalf("start disposable systemd: %v\n%s", err, raw)
+	}
+	id := strings.TrimSpace(string(raw))
+	t.Cleanup(func() { _ = exec.Command("docker", "stop", "-t", "5", id).Run() })
+	const setup = `set -eu
+for i in $(seq 1 50); do
+ if test -S /run/systemd/private; then break; fi
+ sleep .1
+done
+state=$(systemctl is-system-running --wait || :)
+case "$state" in running|degraded) ;; *) exit 1 ;; esac
+cat >/usr/local/bin/lazgate-cascade-utils <<'SH'
+#!/bin/sh
+set -eu
+test "$*" = "apply /etc/lazgate-cascade/conf.json"
+test -f /run/lz-awg-out.live
+printf 'routing applied\n' >>/run/cascade-restarts
+SH
+chmod 755 /usr/local/bin/lazgate-cascade-utils
+cat >/etc/systemd/system/awg-quick@.service <<'UNIT'
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/touch /run/%i.live
+ExecStop=/usr/bin/rm -f /run/%i.live
+UNIT
+printf '[Service]\nExecStart=/usr/bin/sleep infinity\n' >/etc/systemd/system/laz-masque.service
+`
+	body := setup +
+		writeFile("/etc/systemd/system/lazgate-cascade-routing.service", routingUnit) +
+		writeRestartDropIn("lazgate-cascade-routing", domain.RoutingRestartDependency) +
+		writeFile("/etc/systemd/system/awg-quick@awg0.service.d/60-lazgate-cascade.conf", domain.SourceDependency) +
+		writeRestartDropIn("awg-quick@awg0", domain.SourceRestartDependency) +
+		writeFile("/etc/systemd/system/laz-masque.service.d/60-lazgate-cascade.conf", domain.SourceDependency) +
+		writeRestartDropIn("laz-masque", domain.SourceRestartDependency) + `
+systemctl daemon-reload
+systemctl start awg-quick@awg0
+systemctl is-active --quiet awg-quick@awg0
+test "$(wc -l </run/cascade-restarts)" -eq 1
+systemctl restart awg-quick@lz-awg-out
+for i in $(seq 1 50); do
+ if test "$(wc -l </run/cascade-restarts)" -eq 2 && systemctl is-active --quiet awg-quick@awg0; then break; fi
+ sleep .1
+done
+test "$(wc -l </run/cascade-restarts)" -eq 2
+systemctl is-active --quiet awg-quick@awg0
+if systemctl is-active --quiet laz-masque; then exit 90; fi
+systemctl stop awg-quick@lz-awg-out
+for unit in awg-quick@awg0 lazgate-cascade-routing awg-quick@lz-awg-out; do
+ if systemctl is-active --quiet "$unit"; then exit 91; fi
+done
+systemctl start laz-masque
+systemctl is-active --quiet laz-masque
+test "$(wc -l </run/cascade-restarts)" -eq 3
+if systemctl is-active --quiet awg-quick@awg0; then exit 92; fi
+`
+	cmd := exec.CommandContext(ctx, "docker", "exec", "-i", id, "/bin/sh", "-s")
+	cmd.Stdin = strings.NewReader(body)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("cascade restart dependencies: %v\n%s", err, out)
 	}
 }

@@ -26,9 +26,6 @@ const (
 )
 
 func ValidateNodeConfig(config model.AmneziaWGNodeConfig) error {
-	if config.OutgoingIPv6 && config.MTU != 0 && config.MTU < 1280 {
-		return fmt.Errorf("IPv6 requires MTU of at least 1280")
-	}
 	config.ServerIPv4 = DefaultString(config.ServerIPv4, DefaultServerIPv4)
 	config.ClientIPv4CIDR = DefaultString(config.ClientIPv4CIDR, DefaultClientIPv4CIDR)
 	config.FirstClientIPv4 = DefaultString(config.FirstClientIPv4, DefaultFirstClientIPv4)
@@ -52,8 +49,8 @@ func ValidateNodeConfig(config model.AmneziaWGNodeConfig) error {
 		return err
 	}
 	mtu := DefaultInt(config.MTU, DefaultMTU)
-	if mtu < 1 || mtu > awgconfig.MaxParameterValue {
-		return fmt.Errorf("amneziawg MTU must be between 1 and %d", awgconfig.MaxParameterValue)
+	if err := awgconfig.ValidateMTU(mtu, config.OutgoingIPv6); err != nil {
+		return err
 	}
 	keepalive := config.PersistentKeepalive
 	if keepalive < 0 || keepalive > awgconfig.MaxParameterValue {

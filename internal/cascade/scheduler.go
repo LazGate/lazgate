@@ -148,6 +148,11 @@ func (r Runtime) refreshGeo(ctx context.Context) error {
 		}
 		return atomicWrite(filepath.Join(r.root(), "conf.json"), raw)
 	}
+	if r.root() == Directory {
+		if err = r.run(ctx, "set -eu\n"+checkNoTransitionGuard); err != nil {
+			return err
+		}
+	}
 	return r.apply(ctx, path)
 }
 

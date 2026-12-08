@@ -166,8 +166,12 @@ case "$endpoint" in
  *:*) family=4; destination=${endpoint%%:*} ;;
  *) echo 'Amnezia transport endpoint unavailable for route verification' >&2; exit 1 ;;
 esac
+set --
+case "$destination" in
+ *%%*) set -- oif "${destination#*%%}"; destination=${destination%%%%%%*} ;;
+esac
 for mark in %#x %#x; do
- if ! route=$(ip -"$family" route get "$destination" mark "$mark" 2>/dev/null); then
+ if ! route=$(ip -"$family" route get "$destination" mark "$mark" "$@" 2>/dev/null); then
   echo "IPv$family: no external route for Amnezia transport mark $mark" >&2
   exit 1
  fi

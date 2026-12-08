@@ -5,18 +5,41 @@ import (
 	contract "laz/internal/common/protocol/cascade"
 	"laz/internal/server/agent/operations"
 	"laz/internal/server/agent/provisioning"
+	"slices"
 	"strings"
 )
 
+const tunnelConfigPath = "/etc/amnezia/amneziawg/lz-awg-out.conf"
+
 var managedFiles = []string{
 	"/etc/hysteria/config.yaml", "/etc/hysteria/lazgate-cascade-client.yaml", "/etc/systemd/system/hysteria-server.service.d/60-lazgate-cascade.conf",
-	"/etc/amnezia/amneziawg/lz-awg-out.conf", "/etc/lazgate-cascade/conf.json",
+	tunnelConfigPath, "/etc/lazgate-cascade/conf.json",
 	"/etc/lazgate-amnezia-agent/cascade-routing.json", "/etc/lazgate-masque-agent/cascade-routing.json",
 	"/etc/lazgate-cascade/awg0.conf", "/etc/lazgate-cascade/masque0.conf",
 	"/etc/systemd/system/lazgate-cascade-routing.service",
 	"/etc/systemd/system/awg-quick@awg0.service.d/60-lazgate-cascade.conf", "/etc/systemd/system/laz-masque.service.d/60-lazgate-cascade.conf",
 	"/etc/systemd/system/lazgate-cascade-utils.service",
 	"/etc/systemd/system/lazgate-cascade-utils.timer",
+	restartDropInPath("lazgate-cascade-routing"),
+	restartDropInPath("awg-quick@awg0"),
+	restartDropInPath("laz-masque"),
+}
+
+func restartDropInPath(service string) string {
+	return "/etc/systemd/system/" + service + ".service.d/" + contract.RestartDropInName
+}
+
+func checkRestartDropIn(service, content string) string {
+	path := restartDropInPath(service)
+	quoted := provisioning.ShellQuote(path)
+	dir := provisioning.ShellQuote(path[:strings.LastIndex(path, "/")])
+	return "if test -L " + dir + " || test -L " + quoted +
+		" || { test -e " + quoted + " && ! printf '%s' " + provisioning.ShellQuote(content) + " | cmp -s - " + quoted +
+		"; }; then echo 'Unrecognized cascade restart dependency' >&2; exit 1; fi\n"
+}
+
+func writeRestartDropIn(service, content string) string {
+	return checkRestartDropIn(service, content) + writeFile(restartDropInPath(service), content)
 }
 
 const cascadeLock = "install -d -m 700 /etc/lazgate-cascade\nexec 9>/etc/lazgate-cascade/.lock\nflock -x 9\n"
@@ -30,15 +53,25 @@ func backupScript(p operations.CascadeUpdate, hy bool) string {
 		if !ownsFile(p, hy, path) {
 			continue
 		}
+		if path == tunnelConfigPath {
+			// A later edit can extend the operation to cover another stage.
+			// The shared tunnel backup always belongs to the first stage.
+			b += fmt.Sprintf(`if ! test -f "$backup/awg-ready"; then
+ if test -f %s; then cp -Pp %s "$backup/%d"; fi
+ if ip link show lz-awg-out >/dev/null 2>&1; then
+  test -f %s || { echo 'Existing lz-awg-out has no managed configuration' >&2; exit 1; }
+  ip -o link show dev lz-awg-out | awk '{for (i=1;i<NF;i++) if ($i=="mtu") {print $(i+1); exit}}' > "$backup/awg-mtu"
+  test -s "$backup/awg-mtu"
+  awg show lz-awg-out fwmark > "$backup/awg-fwmark"
+ fi
+ touch "$backup/awg-ready"
+fi
+`, path, path, i, path)
+			continue
+		}
 		b += fmt.Sprintf("if test -e %s || test -L %s; then cp -Pp %s \"$backup/%d\"; fi\n", provisioning.ShellQuote(path), provisioning.ShellQuote(path), provisioning.ShellQuote(path), i)
 	}
 	if !hy {
-		if p.UpdateTunnel {
-			b += `if ip link show lz-awg-out >/dev/null 2>&1; then
- awg show lz-awg-out fwmark > "$backup/awg-fwmark"
-fi
-`
-		}
 		services := p.ActiveServices
 		if services == nil {
 			services = []string{"awg-quick@awg0", "laz-masque"}
@@ -53,19 +86,22 @@ func resumeSources(p operations.CascadeUpdate) string {
 }
 
 const linuxRoutingTeardown = `set -eu
-if test -e /etc/lazgate-cascade/` + contract.TransportOwnerFile + `; then
- /usr/local/bin/lazgate-cascade-utils --lock-fd 9 remove-transport
-fi
 for bin in iptables ip6tables; do
  for spec in 'PREROUTING LZC_IN' 'OUTPUT LZC_OUT'; do
   set -- $spec
   while $bin -w 10 -t mangle -C "$1" -j "$2" 2>/dev/null; do $bin -w 10 -t mangle -D "$1" -j "$2"; done
  done
+ for spec in 'POSTROUTING -o LZC_MSS_OUT' 'FORWARD -i LZC_MSS_FWD' 'INPUT -i LZC_MSS_IN'; do
+  set -- $spec
+  while $bin -w 10 -t mangle -C "$1" "$2" lz-awg-out -j "$3" 2>/dev/null; do
+   $bin -w 10 -t mangle -D "$1" "$2" lz-awg-out -j "$3"
+  done
+ done
  while $bin -w 10 -t nat -C POSTROUTING -o lz-awg-out -m mark --mark 0x20000000/0x20000000 -j MASQUERADE 2>/dev/null; do
   $bin -w 10 -t nat -D POSTROUTING -o lz-awg-out -m mark --mark 0x20000000/0x20000000 -j MASQUERADE
  done
- for chain in LZC_IN LZC_OUT LZC_TUNNEL LZC_S0 LZC_S1; do $bin -w 10 -t mangle -F "$chain" 2>/dev/null || true; done
- for chain in LZC_IN LZC_OUT LZC_TUNNEL LZC_S0 LZC_S1; do $bin -w 10 -t mangle -X "$chain" 2>/dev/null || true; done
+ for chain in LZC_IN LZC_OUT LZC_TUNNEL LZC_S0 LZC_S1 LZC_MSS_OUT LZC_MSS_FWD LZC_MSS_IN; do $bin -w 10 -t mangle -F "$chain" 2>/dev/null || true; done
+ for chain in LZC_IN LZC_OUT LZC_TUNNEL LZC_S0 LZC_S1 LZC_MSS_OUT LZC_MSS_FWD LZC_MSS_IN; do $bin -w 10 -t mangle -X "$chain" 2>/dev/null || true; done
 done
 for set in $(ipset list -name); do
  case "$set" in lzc_[46]_[01]_[0-9]*) ipset destroy "$set" ;; esac
@@ -75,6 +111,9 @@ for family in 4 6; do
  ip -$family route del default dev lz-awg-out metric 10 table 51823 2>/dev/null || true
  ip -$family route del unreachable default metric 32760 table 51823 2>/dev/null || true
 done
+if test -e /etc/lazgate-cascade/` + contract.TransportOwnerFile + `; then
+ /usr/local/bin/lazgate-cascade-utils --lock-fd 9 remove-transport
+fi
 systemctl disable --now lazgate-cascade-routing.service 2>/dev/null || true
 systemctl disable --now lazgate-cascade-utils.timer 2>/dev/null || true
 systemctl disable --now lazgate-cascade-utils.service 2>/dev/null || true
@@ -103,7 +142,10 @@ func ownsFile(p operations.CascadeUpdate, hy bool, path string) bool {
 	if hy != strings.Contains(path, "hysteria") {
 		return false
 	}
-	tunnel := path == "/etc/amnezia/amneziawg/lz-awg-out.conf" || strings.Contains(path, "lazgate-cascade-client.yaml") || strings.Contains(path, "hysteria-server.service.d")
+	if path == tunnelConfigPath {
+		return p.UpdateTunnel || p.UpdateRouting
+	}
+	tunnel := strings.Contains(path, "lazgate-cascade-client.yaml") || strings.Contains(path, "hysteria-server.service.d")
 	return (tunnel && p.UpdateTunnel) || (!tunnel && p.UpdateRouting)
 }
 
@@ -126,6 +168,17 @@ fi
 `, i, provisioning.ShellQuote(path), i, provisioning.ShellQuote(path))
 		}
 	}
+	if !hy && p.UpdateTunnel {
+		// Stop a newly created tunnel while awg-quick can still read its file.
+		b += fmt.Sprintf(`if ! test -f "$backup/%d" && test -f /etc/amnezia/amneziawg/lz-awg-out.conf; then
+ systemctl disable --now awg-quick@lz-awg-out
+ if ip link show lz-awg-out >/dev/null 2>&1; then
+  awg-quick down /etc/amnezia/amneziawg/lz-awg-out.conf
+ fi
+ if ip link show lz-awg-out >/dev/null 2>&1; then echo 'New lz-awg-out remains active after rollback' >&2; exit 1; fi
+fi
+`, slices.Index(managedFiles, tunnelConfigPath))
+	}
 	for i, path := range managedFiles {
 		if !ownsFile(p, hy, path) {
 			continue
@@ -144,17 +197,29 @@ fi
  test "$previous_mark" = "$actual" || { echo 'Failed to restore Amnezia FwMark' >&2; exit 1; }
  echo 'Restored lz-awg-out FwMark' "$actual"
 fi
-else
-systemctl disable --now awg-quick@lz-awg-out
 fi
 `
 	}
-	if p.UpdateRouting {
+	if p.UpdateTunnel || p.UpdateRouting {
+		b += `if test -s "$backup/awg-mtu"; then
+ previous_mtu=$(cat "$backup/awg-mtu")
+ ip link set dev lz-awg-out mtu "$previous_mtu"
+ actual_mtu=$(ip -o link show dev lz-awg-out | awk '{for (i=1;i<NF;i++) if ($i=="mtu") {print $(i+1); exit}}')
+ test "$previous_mtu" = "$actual_mtu" || { echo 'Failed to restore lz-awg-out MTU' >&2; exit 1; }
+ echo 'Restored and verified lz-awg-out MTU' "$actual_mtu"
+fi
+`
+	}
+	if p.UpdateTunnel || p.UpdateRouting {
 		b += `if test -f /etc/lazgate-cascade/conf.json; then
- /usr/local/bin/lazgate-cascade-utils --lock-fd 9 apply /etc/lazgate-cascade/conf.json
+ /usr/local/bin/lazgate-cascade-utils --lock-fd 9 restore /etc/lazgate-cascade/conf.json
  systemctl enable lazgate-cascade-routing.service
 else
- if test -f /etc/lazgate-cascade/` + contract.TransportOwnerFile + `; then
+ if test -f /etc/lazgate-cascade/` + contract.TransportOwnerFile + ` ||
+    iptables -w 10 -t mangle -S LZC_IN >/dev/null 2>&1 ||
+    ip6tables -w 10 -t mangle -S LZC_IN >/dev/null 2>&1 ||
+    iptables -w 10 -t mangle -S LZC_MSS_OUT >/dev/null 2>&1 ||
+    ip6tables -w 10 -t mangle -S LZC_MSS_OUT >/dev/null 2>&1; then
 ` + linuxRoutingTeardown + " fi\n" + linuxGuardTeardown + "fi\n"
 	}
 	return b + "flock -u 9\nif test -f /etc/systemd/system/lazgate-cascade-utils.service; then systemctl enable lazgate-cascade-utils.service; systemctl restart --no-block lazgate-cascade-utils.service; else systemctl disable --now lazgate-cascade-utils.timer 2>/dev/null || true; systemctl stop lazgate-cascade-utils.service 2>/dev/null || true; fi\n" + resumeSources(p) + "touch \"$backup/restored\"\n"

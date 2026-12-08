@@ -9,6 +9,9 @@ TRANSPORT_OWNER_FILE = __import__('base64').b64decode('L2V0Yy9sYXpnYXRlLWNhc2NhZ
 MASQUE_RELEASE = __import__('base64').b64decode('djAuMi4wK21hc3F1ZS4wLjE1LjA=').decode()
 MASQUE_RELEASE_DOWNLOAD = __import__('base64').b64decode('IyBUaGUgY2FsbGVyIHN1cHBsaWVzIGEgcHJpdmF0ZSBzdGFnaW5nIGRpcmVjdG9yeSBhbmQgdGhlIGltbXV0YWJsZSByZWxlYXNlIHRhZy4KY2FzZSAiJCh1bmFtZSAtbSkiIGluIHg4Nl82NCkgYXJjaD14ODZfNjQ7OyBhYXJjaDY0fGFybTY0KSBhcmNoPWFhcmNoNjQ7OyAqKSBleGl0IDIzOzsgZXNhYwpjZCAiJHRtcCIKbmFtZT1sYXotbWFzcXVlLXNlcnZlci0kbWFzcXVlX3JlbGVhc2UtbGludXgtJGFyY2gKYmFzZT1odHRwczovL2dpdGh1Yi5jb20vcm8tZ3JpL2xhei1tYXNxdWUtc2VydmVyL3JlbGVhc2VzL2Rvd25sb2FkLyRtYXNxdWVfcmVsZWFzZQpjdXJsIC0tcHJvdG8gJz1odHRwcycgLS1wcm90by1yZWRpciAnPWh0dHBzJyAtZnNTTCAtLXJldHJ5IDMgLS1jb25uZWN0LXRpbWVvdXQgMTUgLS1tYXgtdGltZSAzMDAgIiRiYXNlLyRuYW1lLnRhci5neiIgLW8gIiRuYW1lLnRhci5neiIKY3VybCAtLXByb3RvICc9aHR0cHMnIC0tcHJvdG8tcmVkaXIgJz1odHRwcycgLWZzU0wgLS1yZXRyeSAzIC0tY29ubmVjdC10aW1lb3V0IDE1IC0tbWF4LXRpbWUgNjAgIiRiYXNlLyRuYW1lLnRhci5nei5zaGEyNTYiIC1vIGNoZWNrc3VtCmV4cGVjdGVkPSQoYXdrICdOUj09MSB7cHJpbnQgJDF9JyBjaGVja3N1bSkKcHJpbnRmICclcycgIiRleHBlY3RlZCIgfCBncmVwIC1FcSAnXlthLWZBLUYwLTldezY0fSQnCnByaW50ZiAnJXMgICVzXG4nICIkZXhwZWN0ZWQiICIkbmFtZS50YXIuZ3oiIHwgc2hhMjU2c3VtIC1jIC0KdGFyIC14emYgIiRuYW1lLnRhci5neiIgIiRuYW1lL2Jpbi9sYXotbWFzcXVlLXNlcnZlciIgIiRuYW1lL2Jpbi9sYXotbWFzcXVlLXByb2JlIgpmb3IgYmluYXJ5IGluIGxhei1tYXNxdWUtc2VydmVyIGxhei1tYXNxdWUtcHJvYmU7IGRvCiB0ZXN0IC1mICIkbmFtZS9iaW4vJGJpbmFyeSIgJiYgdGVzdCAhIC1MICIkbmFtZS9iaW4vJGJpbmFyeSIgJiYgdGVzdCAteCAiJG5hbWUvYmluLyRiaW5hcnkiCmRvbmUKdGVzdCAiJCgiJG5hbWUvYmluL2xhei1tYXNxdWUtc2VydmVyIiAtLXZlcnNpb24pIiA9ICJsYXotbWFzcXVlLXNlcnZlciAke21hc3F1ZV9yZWxlYXNlI3Z9IgpwcmludGYgJyVzXG4nICIkbmFtZSIgPiBhcmNoaXZlLW5hbWUK').decode()
 CASCADE_SOURCE_DEPENDENCY = __import__('base64').b64decode('W1VuaXRdClJlcXVpcmVzPWxhemdhdGUtY2FzY2FkZS1yb3V0aW5nLnNlcnZpY2UKQWZ0ZXI9bGF6Z2F0ZS1jYXNjYWRlLXJvdXRpbmcuc2VydmljZQo=').decode()
+CASCADE_RESTART_DROPIN_NAME = __import__('base64').b64decode('NjUtbGF6Z2F0ZS1jYXNjYWRlLXJlc3RhcnQuY29uZg==').decode()
+CASCADE_ROUTING_RESTART = __import__('base64').b64decode('W1VuaXRdClBhcnRPZj1hd2ctcXVpY2tAbHotYXdnLW91dC5zZXJ2aWNlCg==').decode()
+CASCADE_SOURCE_RESTART = __import__('base64').b64decode('W1VuaXRdClBhcnRPZj1sYXpnYXRlLWNhc2NhZGUtcm91dGluZy5zZXJ2aWNlCg==').decode()
 MASQUE_CASCADE_DROPIN = __import__('base64').b64decode('L2V0Yy9zeXN0ZW1kL3N5c3RlbS9sYXotbWFzcXVlLnNlcnZpY2UuZC82MC1sYXpnYXRlLWNhc2NhZGUuY29uZg==').decode()
 MASQUE_TRANSPORT_UNIT = __import__('base64').b64decode('W1VuaXRdClJlcXVpcmVzPWxhemdhdGUtY2FzY2FkZS1yb3V0aW5nLnNlcnZpY2UKQWZ0ZXI9bGF6Z2F0ZS1jYXNjYWRlLXJvdXRpbmcuc2VydmljZQpbU2VydmljZV0KRXhlY1N0YXJ0UHJlPSsvdXNyL2xvY2FsL2Jpbi9sYXpnYXRlLWNhc2NhZGUtdXRpbHMgdmVyaWZ5LXRyYW5zcG9ydApFeGVjU3RhcnQ9CkV4ZWNTdGFydD0vdXNyL2xvY2FsL2Jpbi9sYXotbWFzcXVlLXNlcnZlciAtLWNvbmZpZyAvZXRjL21hc3F1ZS9tYXNxdWUudG9tbCAtLXRyYW5zcG9ydC1zb2NrZXQtbWFyayAxMDczNzQxODI0Cg==').decode()
 """Host update steps for the jointly managed cascade and MASQUE transport."""
@@ -108,7 +111,36 @@ def transport_stage_masque(directory):
 
 
 
-def cascade_transport_migrate(component):
+def cascade_restart_dropin(unit, install):
+    directory = '/etc/systemd/system/' + unit + '.d'
+    path = directory + '/' + CASCADE_RESTART_DROPIN_NAME
+    expected = (CASCADE_ROUTING_RESTART if unit == ROUTING_UNIT else CASCADE_SOURCE_RESTART).encode()
+    if present(path):
+        if transport_file(path) != expected:
+            raise RuntimeError('unrecognized cascade restart dependency: ' + path)
+        if install:
+            return False
+        remove(path)
+        if not os.listdir(directory):
+            os.rmdir(directory)
+        return True
+    if not install:
+        return False
+    safe(directory)
+    os.makedirs(directory, mode=0o755, exist_ok=True)
+    transport_atomic(path, expected, 0o600)
+    return True
+
+
+def install_cascade_restart_dependencies(sources, units):
+    changed = False
+    for unit in (ROUTING_UNIT, *(units[src['name']] for src in sources)):
+        changed = cascade_restart_dropin(unit, True) or changed
+    if changed:
+        run('systemctl', 'daemon-reload')
+
+
+def cascade_transport_migrate(component, verify_first=False):
     assets = os.environ.get('LAZGATE_UPDATE_ASSETS', '')
     if not assets.startswith(ROOT + '/updates/') or not assets.endswith('/assets'):
         raise RuntimeError('transport migration requires the host update executor')
@@ -125,6 +157,13 @@ def cascade_transport_migrate(component):
         previous = state.get('services_before', {})
         services = [unit for unit in (ROUTING_UNIT, *(units.get(src['name']) for src in sources))
                     if previous.get(unit) == 'active']
+        if verify_first:
+            install_cascade_restart_dependencies(sources, units)
+            try:
+                run(CASCADE_UTILS, 'verify-transport')
+                return
+            except RuntimeError as error:
+                print('Reconciling cascade MTU and MSS: ' + str(error), flush=True)
         try:
             run(CASCADE_UTILS, 'apply', CASCADE_SNAPSHOT)
             run(CASCADE_UTILS, 'verify-transport')
@@ -213,7 +252,7 @@ from datetime import datetime, timedelta, timezone
 
 ROOT = '/var/lib/lazgate'
 LOCK = '/run/lazgate-host.lock'
-VERSION = '1.3.18'
+VERSION = '1.3.19'
 CADDY_SITES = '/opt/lazgate/caddy-sites'
 CLEANUP_ROOT = '/var/lib/lazgate-cleanup'
 PROVISIONING_ROOT = '/var/lib/lazgate-provisioning'
@@ -649,19 +688,25 @@ def clean_cascade_network():
     def change(*args):
         commands.append(args)
     tables = {
-        'mangle': ('LZC_IN', 'LZC_OUT', 'LZC_TUNNEL', 'LZC_S0', 'LZC_S1'),
+        'mangle': ('LZC_IN', 'LZC_OUT', 'LZC_TUNNEL', 'LZC_S0', 'LZC_S1',
+                   'LZC_MSS_OUT', 'LZC_MSS_FWD', 'LZC_MSS_IN'),
         'filter': ('LZC_GUARD_IN', 'LZC_GUARD_OUT'),
     }
-    hooks = {'mangle': ('-A PREROUTING -j LZC_IN', '-A OUTPUT -j LZC_OUT'),
+    hooks = {'mangle': ('-A PREROUTING -j LZC_IN', '-A OUTPUT -j LZC_OUT',
+                        '-A POSTROUTING -o lz-awg-out -j LZC_MSS_OUT',
+                        '-A FORWARD -i lz-awg-out -j LZC_MSS_FWD',
+                        '-A INPUT -i lz-awg-out -j LZC_MSS_IN'),
              'filter': ('-A FORWARD -j LZC_GUARD_IN', '-A OUTPUT -j LZC_GUARD_OUT')}
+    routing = present(CASCADE_SNAPSHOT) or present(TRANSPORT_OWNER_FILE)
     for tool in ('iptables', 'ip6tables'):
         if not shutil.which(tool):
-            if present('/etc/lazgate-cascade/conf.json'):
+            if routing:
                 raise RuntimeError('cannot inspect cascade firewall: ' + tool)
             continue
         for table, managed in tables.items():
             rules = run(tool, '-w', '10', '-t', table, '-S').splitlines()
             existing = [chain for chain in managed if '-N ' + chain in rules]
+            routing = routing or (table == 'mangle' and bool(existing))
             for rule in rules:
                 fields = shlex.split(rule)
                 if '-j' not in fields:
@@ -680,6 +725,12 @@ def clean_cascade_network():
         rule = '-A POSTROUTING -o lz-awg-out -m mark --mark 0x20000000/0x20000000 -j MASQUERADE'
         for _ in range(nat.count(rule)):
             change(tool, '-w', '10', '-t', 'nat', '-D', *shlex.split(rule)[1:])
+    # The temporary filter guards can predate routing ownership. Remove those
+    # independently and leave unclaimed policy rules and sets alone.
+    if not routing:
+        for args in commands:
+            run(*args)
+        return
     if shutil.which('ipset'):
         for name in run('ipset', 'list', '-name').splitlines():
             if re.fullmatch(r'lzc_[46]_[01]_[0-9]+(?:_new)?', name):
@@ -763,6 +814,8 @@ def cleanup_shared(component):
         for unit in ('lazgate-cascade-utils.timer', 'lazgate-cascade-utils.service', 'lazgate-cascade-routing.service'):
             stop(unit)
             remove('/etc/systemd/system/' + unit)
+        for unit in (ROUTING_UNIT, 'awg-quick@awg0.service', MASQUE_UNIT):
+            cascade_restart_dropin(unit, False)
         for p in ('/usr/local/bin/lazgate-cascade-utils', '/etc/lazgate-cascade', '/var/lib/lazgate-cascade'):
             remove(p)
     run('systemctl', 'daemon-reload')
@@ -833,13 +886,14 @@ def detach_local(component):
     remove(link, links=True)
     remove(target)
     remove(dropin)
+    cascade_restart_dropin(service + '.service', False)
     others = [p for p in ('/etc/lazgate-cascade/awg0.conf', '/etc/lazgate-cascade/masque0.conf', '/etc/lazgate-amnezia-agent/cascade-routing.json', '/etc/lazgate-masque-agent/cascade-routing.json') if present(p)]
-    routing = present('/etc/lazgate-cascade/conf.json')
     tunnel = present('/etc/amnezia/amneziawg/lz-awg-out.conf')
-    if routing or others:
-        run('/usr/local/bin/lazgate-cascade-utils', 'update')
-    if not others and (routing or tunnel):
+    if others:
+        run(CASCADE_UTILS, 'update')
+    else:
         clean_cascade_network()
+    if not others and tunnel:
         stop('awg-quick@lz-awg-out.service')
         links = json.loads(run('ip', '-j', 'link', 'show'))
         if any(link.get('ifname') == 'lz-awg-out' for link in links):
@@ -848,7 +902,11 @@ def detach_local(component):
             if any(link.get('ifname') == 'lz-awg-out' for link in links):
                 raise RuntimeError('outgoing tunnel remains active')
         remove('/etc/amnezia/amneziawg/lz-awg-out.conf')
-        remove('/etc/lazgate-cascade/conf.json')
+    if not others:
+        remove(CASCADE_SNAPSHOT)
+        cascade_restart_dropin(ROUTING_UNIT, False)
+        for unit in ('lazgate-cascade-utils.timer', 'lazgate-cascade-utils.service', ROUTING_UNIT):
+            stop(unit)
     run('systemctl', 'daemon-reload')
     owner = registry()['components'].get(component, {})
     if owner.get('installation_id') and owner.get('origin') == 'lazgate':
@@ -3243,6 +3301,9 @@ def main():
             raise RuntimeError('invalid transport migration component')
         with locked():
             cascade_transport_migrate(component)
+    elif component == 'cascade' and action == 'mtu-migrate':
+        with locked():
+            cascade_transport_migrate(component, verify_first=True)
     elif action == 'detach':
         if component != 'cascade' or sys.argv[3] not in ('amnezia', 'masque'):
             raise RuntimeError('invalid cascade participant')

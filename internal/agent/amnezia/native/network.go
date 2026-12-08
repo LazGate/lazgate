@@ -2,12 +2,14 @@ package native
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"gopkg.in/ini.v1"
 	"laz/internal/common/firewall"
 	"net/netip"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -56,6 +58,21 @@ const ipv6ForwardingScript = `for d in /proc/sys/net/ipv6/conf/*; do case "$d" i
 func (c *Client) ReplaceAddress(ctx context.Context, address string) error {
 	_, err := c.runtime.Run(ctx, c.execArgv("ip", "address", "replace", address, "dev", c.iface), nil)
 	return err
+}
+
+func (c *Client) SetMTU(ctx context.Context, mtu int) error {
+	if err := c.runHost(ctx, "ip", "link", "set", "dev", c.iface, "mtu", strconv.Itoa(mtu)); err != nil {
+		return err
+	}
+	result, err := c.runtime.Run(ctx, c.execArgv("ip", "-j", "link", "show", "dev", c.iface), nil)
+	if err != nil {
+		return err
+	}
+	var links []struct{ MTU int }
+	if err := json.Unmarshal([]byte(result.Stdout), &links); err != nil || len(links) != 1 || links[0].MTU != mtu {
+		return fmt.Errorf("%s MTU verification failed (expected %d)", c.iface, mtu)
+	}
+	return nil
 }
 
 func (c *Client) ReadBootConfiguration() (BootConfiguration, error) {
@@ -162,7 +179,7 @@ func (c *Client) RemoveAddress(ctx context.Context, address string) error {
 	return nil
 }
 
-func (c *Client) WriteBootNetwork(host BootConfiguration, address string, set NetworkRules) error {
+func (c *Client) WriteBootNetwork(host BootConfiguration, address string, mtu int, set NetworkRules) error {
 	cfg := host.file
 	section := cfg.Section("Interface")
 	rules := set.rules
@@ -199,6 +216,9 @@ func (c *Client) WriteBootNetwork(host BootConfiguration, address string, set Ne
 	for key, value := range map[string]string{"Address": address, "PostUp": strings.Join(up, "; "), "PostDown": strings.Join(down, "; ")} {
 		section.DeleteKey(key)
 		section.Key(key).SetValue(value)
+	}
+	if mtu != 0 {
+		section.Key("MTU").SetValue(strconv.Itoa(mtu))
 	}
 	section.DeleteKey("SaveConfig")
 	if err := writeStateFile(c.bootConfigPath, encodeSnapshot(cfg), snapshotFile); err != nil {

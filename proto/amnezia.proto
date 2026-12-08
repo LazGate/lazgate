@@ -45,4 +45,5 @@ message ServerConfig {
   bool protect_internal = 28;
   string ipv6_address = 29;
   string replaced_ipv6_address = 30;
+  uint32 mtu = 31;
 }

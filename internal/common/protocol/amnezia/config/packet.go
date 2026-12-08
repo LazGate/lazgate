@@ -68,3 +68,15 @@ func ValidatePort(port int) error {
 	}
 	return nil
 }
+
+// ValidateMTU checks an inner IP packet size accepted by the managed interface.
+func ValidateMTU(mtu int, ipv6 bool) error {
+	minimum := 68
+	if ipv6 {
+		minimum = 1280
+	}
+	if mtu < minimum || mtu > MaxParameterValue {
+		return fmt.Errorf("Amnezia MTU %d must be in %d..%d (inner IPv6 enabled: %t)", mtu, minimum, MaxParameterValue, ipv6)
+	}
+	return nil
+}

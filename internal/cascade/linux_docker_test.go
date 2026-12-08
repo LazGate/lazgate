@@ -179,8 +179,10 @@ ip netns add client
 ip link add wan type veth peer name wan-b
 ip link set wan-b netns exit
 ip addr add 192.0.2.1/24 dev wan
+ip -6 addr add 2001:db8:20::1/64 dev wan nodad
 ip link set wan up
 ip -n exit addr add 192.0.2.2/24 dev wan-b
+ip -n exit -6 addr add 2001:db8:20::2/64 dev wan-b nodad
 ip -n exit link set wan-b up
 ip -n exit link set lo up
 ip -n exit addr add 198.51.100.10/32 dev lo
@@ -239,6 +241,14 @@ su -s /bin/sh masque -c 'curl -ksSf --max-time 5 https://198.51.100.10:28443/ >/
 awg show lz-awg-out transfer | awk '{if ($2 > 0 && $3 > 0) ok=1} END {exit !ok}'
 awg show awg0 transfer | awk '{if ($2 > 0 && $3 > 0) ok=1} END {exit !ok}'
 iptables -t mangle -nvxL OUTPUT | awk '/dpt:51820/ {print; if ($1 > 0) ok=1} END {exit !ok}' || { echo 'No marked IPv4 Amnezia transport observed'; exit 1; }
+# The same tunnel carries fresh HTTPS connections after an underlay family change.
+ip netns exec exit iptables -A INPUT -i wan-b -p udp --dport 51820 -j DROP
+ip netns exec exit iptables -A OUTPUT -o wan-b -p udp --sport 51820 -j DROP
+ip6tables -t mangle -A OUTPUT -o wan -p udp --dport 51820 -m mark --mark 0x40000000/0x40000000
+awg set lz-awg-out peer "$bpub" endpoint '[2001:db8:20::2]:51820'
+ip netns exec client curl -ksSf --max-time 5 https://198.51.100.10:28443/ >/dev/null
+su -s /bin/sh masque -c 'curl -ksSf --max-time 5 https://198.51.100.10:28443/ >/dev/null'
+ip6tables -t mangle -nvxL OUTPUT | awk '/dpt:51820/ {print; if ($1 > 0) ok=1} END {exit !ok}' || { echo 'No marked IPv6 Amnezia transport observed'; exit 1; }
 ip link del lz-awg-out
 if su -s /bin/sh masque -c 'curl -ksSf --max-time 2 https://198.51.100.10:28443/ >/dev/null'; then echo 'MASQUE failed open'; exit 1; fi
 if ip netns exec client curl -ksSf --max-time 2 https://198.51.100.10:28443/ >/dev/null; then echo 'Amnezia failed open'; exit 1; fi
@@ -419,13 +429,14 @@ probe_connect_udp() {
  printf 'test-pass\n' | ip netns exec client timeout 12 /test-masque-probe fixture:24445 --transport http3 --resolve 10.77.1.1 --insecure --username test --password-stdin --skip-tcp --udp-target "$1:28444" --udp-mode echo
 }
 probe_connect_ip() {
- printf 'test-pass\n' | ip netns exec client timeout 12 /test-masque-probe fixture:24445 --transport http2 --resolve 10.77.1.1 --insecure --username test --password-stdin --skip-tcp --skip-udp --connect-ip --ip-target "$1:28444" --ip-mode echo
+ printf 'test-pass\n' | ip netns exec client timeout 12 /test-masque-probe fixture:24445 --transport "${2:-http2}" --resolve 10.77.1.1 --insecure --username test --password-stdin --skip-tcp --skip-udp --connect-ip --ip-target "$1:28444" --ip-mode echo
 }
 `
 
 const cascadeConnectIPVerify = `probe_connect_udp 198.51.100.10
 iptables -t mangle -nvxL OUTPUT | awk '/udp spt:24445/ && $1 > 0 {ok=1} END {exit !ok}'
 probe_connect_ip 198.51.100.10
+probe_connect_ip 198.51.100.10 http3
 grep -Fxq 10.200.0.2 /tmp/fixture-ip-peers
 ufw reload
 probe_connect_ip 198.51.100.10

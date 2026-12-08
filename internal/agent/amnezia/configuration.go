@@ -26,6 +26,7 @@ type Configuration struct {
 	ProtectInternal          bool
 	BlockedCountries         []string
 	Address, ReplacedAddress string
+	MTU                      int
 	IPv6Address              string
 	ReplacedIPv6Address      string
 }
@@ -123,6 +124,10 @@ func interfaceConfigFromProto(content *amneziaproto.ServerConfig) (Configuration
 			return Configuration{}, fmt.Errorf("invalid IPv6 tunnel address")
 		}
 	}
+	config.MTU = int(content.GetMtu())
+	if err := awgconfig.ValidateMTU(config.MTU, config.IPv6Address != ""); err != nil {
+		return Configuration{}, err
+	}
 	config.ListenPort = int(content.GetListenPort())
 	if err := awgconfig.ValidatePort(config.ListenPort); err != nil {
 		return Configuration{}, fmt.Errorf("server_config.listen_port %w", err)
@@ -190,7 +195,7 @@ func (f *localVPN) SetInterfaceConfig(ctx context.Context, config Configuration)
 		}
 		return err
 	}
-	if err := f.applyHostNetwork(ctx, HostNetworkConfig{Address: config.Address, IPv6Address: config.IPv6Address, ReplacedIPv6Address: config.ReplacedIPv6Address, ListenPort: config.ListenPort, ReplacedAddress: config.ReplacedAddress, BlockedCountries: config.BlockedCountries, ProtectInternal: config.ProtectInternal}); err != nil {
+	if err := f.applyHostNetwork(ctx, HostNetworkConfig{Address: config.Address, MTU: config.MTU, IPv6Address: config.IPv6Address, ReplacedIPv6Address: config.ReplacedIPv6Address, ListenPort: config.ListenPort, ReplacedAddress: config.ReplacedAddress, BlockedCountries: config.BlockedCountries, ProtectInternal: config.ProtectInternal}); err != nil {
 		return agentcommon.ConfigPhaseError(commonproto.ServerConfigFailure_APPLY_NETWORK, fmt.Errorf("apply AmneziaWG host network: %w", err))
 	}
 	if err := f.SnapshotInterface(ctx); err != nil {
@@ -203,6 +208,7 @@ func (f *localVPN) SetInterfaceConfig(ctx context.Context, config Configuration)
 }
 
 type HostNetworkConfig struct {
+	MTU                 int
 	ReplacedIPv6Address string
 	IPv6Address         string
 	ProtectInternal     bool
@@ -213,6 +219,11 @@ type HostNetworkConfig struct {
 }
 
 func (f *localVPN) applyHostNetwork(ctx context.Context, config HostNetworkConfig) error {
+	if config.MTU != 0 {
+		if err := f.SetMTU(ctx, config.MTU); err != nil {
+			return err
+		}
+	}
 	if err := f.ReplaceAddress(ctx, config.Address); err != nil {
 		return err
 	}
@@ -259,7 +270,7 @@ func (f *localVPN) applyHostNetwork(ctx context.Context, config HostNetworkConfi
 	if config.IPv6Address != "" {
 		addresses += ", " + config.IPv6Address
 	}
-	if err := f.WriteBootNetwork(host, addresses, rules); err != nil {
+	if err := f.WriteBootNetwork(host, addresses, config.MTU, rules); err != nil {
 		return err
 	}
 	return f.PruneNetworkRules(ctx, rules)

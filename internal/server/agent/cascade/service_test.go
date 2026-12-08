@@ -221,6 +221,9 @@ func TestCascadeLifecycleAllProtocols(t *testing.T) {
 			if !rotated.UpdateTunnel || rotated.UpdateRouting {
 				t.Fatal("rotation changed routing", rotated.PlannedSteps())
 			}
+			if exitType == model.NodeTypeNativeAmneziaWG && !strings.Contains(strings.Join(scripts, "\n"), "--keep-guard-on-error reapply") {
+				t.Fatal("rotation skipped MTU/MSS reconciliation")
+			}
 			for _, script := range scripts {
 				for _, path := range []string{"cat /etc/hysteria/config.yaml", " > '/etc/hysteria/config.yaml'", "/etc/lazgate-cascade/conf.json", "/countries/", "cascade-routing.json"} {
 					if strings.Contains(script, path) {
@@ -276,8 +279,11 @@ func TestCascadeLifecycleAllProtocols(t *testing.T) {
 					t.Fatal(step, e)
 				}
 			}
+			if exitType == model.NodeTypeNativeAmneziaWG && !strings.Contains(strings.Join(scripts, "\n"), "--keep-guard-on-error reapply") {
+				t.Fatal("exit settings skipped dependent MTU/MSS reconciliation")
+			}
 			for _, script := range scripts {
-				if strings.Contains(script, "/etc/lazgate-cascade/conf.json") || strings.Contains(script, "cat /etc/hysteria/config.yaml") {
+				if strings.Contains(script, " > '/etc/lazgate-cascade/conf.json'") || strings.Contains(script, "cat /etc/hysteria/config.yaml") {
 					t.Fatal("exit tunnel update/rollback touched routing")
 				}
 			}

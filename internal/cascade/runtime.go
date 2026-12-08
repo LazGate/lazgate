@@ -21,11 +21,12 @@ import (
 type Runtime struct {
 	Directory string
 	// LockFD allows the installer to hold the same lock while replacing input files.
-	LockFD int
-	Run    func(context.Context, string) error
-	Output io.Writer
-	HTTP   *http.Client
-	GeoURL string
+	LockFD           int
+	KeepGuardOnError bool
+	Run              func(context.Context, string) error
+	Output           io.Writer
+	HTTP             *http.Client
+	GeoURL           string
 }
 
 func (r Runtime) root() string {
@@ -112,6 +113,16 @@ func (r Runtime) Apply(ctx context.Context, path string) error {
 	return r.locked(ctx, func() error { return r.apply(ctx, path) })
 }
 
+// Reapply refreshes the underlay MTU and MSS of the committed participants.
+func (r Runtime) Reapply(ctx context.Context) error {
+	return r.Apply(ctx, filepath.Join(r.root(), "conf.json"))
+}
+
+// Restore reapplies a rollback snapshot using the live tunnel MTU restored by the operation.
+func (r Runtime) Restore(ctx context.Context, path string) error {
+	return r.locked(ctx, func() error { return r.applySnapshot(ctx, path, true) })
+}
+
 func (r Runtime) collect(ctx context.Context) (string, error) {
 	snapshot, err := r.geoSnapshot(ctx, nil)
 	if err != nil {
@@ -195,6 +206,21 @@ func (r Runtime) CheckTransport(ctx context.Context) error {
 	})
 }
 
+// Guard blocks enrolled payload traffic across the tunnel and routing stages of
+// an operation. The verified routing apply or the watchdog releases it.
+func (r Runtime) Guard(ctx context.Context) error {
+	return r.locked(ctx, func() error {
+		config, _, err := loadSnapshot(filepath.Join(r.root(), "conf.json"))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return r.run(ctx, "set -eu\n"+guardScript(config.Sources, len(config.Sources) > 0))
+	})
+}
+
 func (r Runtime) RemoveTransport(ctx context.Context) error {
 	return r.locked(ctx, func() error {
 		return r.run(ctx, "set -eu\n"+transportRulesScript(r.transportOwner())+"transport_remove\n")
@@ -211,10 +237,41 @@ func (r Runtime) VerifyTransport(ctx context.Context) error {
 	if len(config.Sources) == 0 {
 		return errors.New("shared cascade transport is not configured; apply the host update")
 	}
-	return r.run(ctx, "set -eu\n"+transportRulesScript(r.transportOwner())+"transport_verify_rules\n"+verifyTransportHooks()+verifyTransportRouteScript())
+	mtu, err := readTunnelMTUConfig(config.IPv6)
+	if err != nil {
+		return err
+	}
+	if !mtu.hasRequested {
+		return errors.New("lz-awg-out effective MTU has not been applied")
+	}
+	if err = checkTunnelMTU(ctx, mtu.saved); err != nil {
+		return err
+	}
+	path, err := discoverTunnelPath(ctx)
+	if err != nil {
+		return err
+	}
+	bound, _, err := mtu.effective(path, config.IPv6)
+	if err != nil {
+		return err
+	}
+	if mtu.saved > bound {
+		return fmt.Errorf("%s MTU %d exceeds current IPv%d transport limit %d; reapply the cascade", OutgoingInterface, mtu.saved, path.family, bound)
+	}
+	if r.Output != nil {
+		_, _ = fmt.Fprintf(r.Output, "%s live MTU verified: %d\n", OutgoingInterface, mtu.saved)
+	}
+	if err = r.run(ctx, "set -eu\n"+transportRulesScript(r.transportOwner())+"transport_verify_rules\n"+verifyTransportHooks()+verifyTransportRouteScript()+mssScript(config.Sources, config.IPv6, false)); err != nil {
+		return err
+	}
+	return r.verifyPMTUD(ctx, config, path)
 }
 
 func (r Runtime) apply(ctx context.Context, path string) error {
+	return r.applySnapshot(ctx, path, false)
+}
+
+func (r Runtime) applySnapshot(ctx context.Context, path string, restoreMTU bool) error {
 	current := filepath.Join(r.root(), "conf.json")
 	candidate, data, err := loadSnapshot(path)
 	if err != nil {
@@ -235,16 +292,35 @@ func (r Runtime) apply(ctx context.Context, path string) error {
 			guards = append(guards, src)
 		}
 	}
-	script, err := routingScript(candidate.Sources, nil, candidate.IPv6, guards, r.transportOwner(), r.root() == Directory)
+	host := r.root() == Directory
+	script, err := routingScript(candidate.Sources, nil, candidate.IPv6, guards, r.transportOwner(), host && !restoreMTU)
 	if err != nil {
 		return err
 	}
-	if r.root() == Directory && len(candidate.Sources) > 0 {
+	var mtu tunnelMTUChange
+	var mtuAttempted bool
+	if host && len(candidate.Sources) > 0 {
 		if err = r.run(ctx, "set -eu\n"+transportProducersScript(candidate.Sources)); err != nil {
 			return fmt.Errorf("transport preflight failed before changing routing: %w", err)
 		}
+		err = r.run(ctx, "set -eu\n"+guardScript(guards, true))
+		if err == nil && !restoreMTU {
+			err = r.run(ctx, "set -eu\n"+transportRulesScript(r.transportOwner())+"transport_check\n")
+		}
+		if err == nil {
+			mtu, err = r.planTunnelMTU(ctx, candidate.IPv6, restoreMTU)
+		}
+		if err == nil {
+			mtuAttempted = true
+			err = mtu.apply(ctx, restoreMTU)
+		}
+		if err == nil {
+			err = checkTunnelMTU(ctx, mtu.target)
+		}
 	}
-	err = r.run(ctx, script)
+	if err == nil {
+		err = r.run(ctx, script)
+	}
 	if err == nil {
 		if filepath.Clean(path) == filepath.Clean(current) {
 			return nil
@@ -266,9 +342,18 @@ func (r Runtime) apply(ctx context.Context, path string) error {
 	} else if removeErr := os.Remove(current); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 		err = errors.Join(err, removeErr)
 	}
-	if hadPrevious {
-		restore, _ := routingScript(previous.Sources, nil, previous.IPv6, guards, r.transportOwner(), r.root() == Directory)
-		if r.root() == Directory && len(previous.Sources) > 0 {
+	var mtuRollbackErr error
+	if mtuAttempted {
+		// The guarded routing script can have completed before promotion failed.
+		mtuRollbackErr = errors.Join(r.run(recovery, "set -eu\n"+guardScript(guards, true)), mtu.rollback(recovery))
+		if mtuRollbackErr == nil && r.Output != nil {
+			_, _ = fmt.Fprintf(r.Output, "%s live MTU restored and verified: %d\n", OutgoingInterface, mtu.previous)
+		}
+		err = errors.Join(err, mtuRollbackErr)
+	}
+	if hadPrevious && mtuRollbackErr == nil && !r.KeepGuardOnError {
+		restore, _ := routingScript(previous.Sources, nil, previous.IPv6, guards, r.transportOwner(), false)
+		if host && len(previous.Sources) > 0 {
 			restore = "set -eu\n" + transportProducersScript(previous.Sources) + restore
 		}
 		if restoreErr := r.run(recovery, restore); restoreErr == nil {

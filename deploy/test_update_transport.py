@@ -49,6 +49,7 @@ class TransportMigrationTest(unittest.TestCase):
                        atomic=lambda path, data: Path(path).write_bytes(data),
                        transport_file=lambda path: Path(path).read_bytes(),
                        transport_release_host_lock=contextlib.nullcontext,
+                       cascade_restart_dropin=lambda unit, install: False,
                        transport_stage_masque=lambda directory: self.stage(stage),
                        registry=lambda: {'components': {'masque': {'phase': 'installed', 'origin': 'lazgate'}}},
                        run=self.run_fake, transport_service_active=lambda unit: unit in self.active)
@@ -76,6 +77,22 @@ class TransportMigrationTest(unittest.TestCase):
         self.assertEqual(self.calls, [(UTILS, 'apply', str(self.snapshot)), (UTILS, 'verify-transport')])
         self.assertEqual(before, self.snapshot.read_bytes())
         self.assertEqual(self.original, [path.read_bytes() for path in self.binaries])
+
+    def test_mtu_migration_skips_verified_state_and_applies_missing_rules(self):
+        verify = (UTILS, 'verify-transport')
+        apply = (UTILS, 'apply', str(self.snapshot))
+        self.ns['cascade_transport_migrate']('cascade', verify_first=True)
+        self.assertEqual(self.calls, [verify])
+
+        self.calls.clear()
+        def missing_rules(*args):
+            result = self.run_fake(*args)
+            if args == verify and apply not in self.calls:
+                raise RuntimeError('missing TCPMSS rules')
+            return result
+        self.ns['run'] = missing_rules
+        self.ns['cascade_transport_migrate']('cascade', verify_first=True)
+        self.assertEqual(self.calls, [verify, apply, verify])
 
     def test_cascade_apply_error_resumes_previously_running_services(self):
         self.failure = 'route'

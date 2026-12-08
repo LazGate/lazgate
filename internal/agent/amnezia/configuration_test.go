@@ -95,7 +95,7 @@ func TestEditServerConfigRejectsInvalidMutableFieldsBeforeTools(t *testing.T) {
 }
 
 func validServerConfig() *amneziaproto.ServerConfig {
-	return &amneziaproto.ServerConfig{Jc: 1, Jmin: 2, Jmax: 3, S1: 4, S2: 5, S3: 6, S4: 7, H1: "8", H2: "9", H3: "10", H4: "11", I1: "<r 12>", I2: "<r 13>", I3: "<r 14>", I4: "<r 15>", I5: "<r 16>", ServerPrivateKey: "server-private", ServerIpv4: "10.8.1.1", ClientIpv4Cidr: "10.8.1.0/24", ListenPort: 51820}
+	return &amneziaproto.ServerConfig{Jc: 1, Jmin: 2, Jmax: 3, S1: 4, S2: 5, S3: 6, S4: 7, H1: "8", H2: "9", H3: "10", H4: "11", I1: "<r 12>", I2: "<r 13>", I3: "<r 14>", I4: "<r 15>", I5: "<r 16>", ServerPrivateKey: "server-private", ServerIpv4: "10.8.1.1", ClientIpv4Cidr: "10.8.1.0/24", ListenPort: 51820, Mtu: 1376}
 }
 
 func assertOps(t *testing.T, got, want []string) {

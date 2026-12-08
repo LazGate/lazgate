@@ -74,6 +74,46 @@ backoff starting at one hour and capped at 24 hours. Hysteria's own dataset
 updates are independent. Displaying cascade GeoIP update state in the GUI remains
 on the roadmap.
 
+### MTU, MSS, and PMTUD
+
+The shared `lz-awg-out` interface uses the smaller of the exit node's
+configured Amnezia MTU and the usable size on the current outer path.
+LazGate resolves the live peer's marked UDP route and uses the interface
+MTU and the kernel's route MTU hint, if present. With no hint, it caps
+the link estimate at 1500 bytes. The estimate can miss a narrower
+intermediate link. LazGate deducts the outer IP/UDP headers, the 32-byte
+AWG data overhead, `S4`, and the configured maximum
+`ContentPaddingAddition`. The chosen value must support the enabled
+inner address family. Both the requested and effective values are
+saved. Entrypoint MTUs stay at their configured values.
+[AmneziaWG data packet implementation](https://github.com/amnezia-vpn/amneziawg-linux-kernel-module/blob/63ed35d/src/send.c)
+
+Tunnel setup, settings changes, routing startup, and
+`sudo lazgate-cascade-utils reapply` use the current route. Restarting
+`awg-quick@lz-awg-out` also restarts routing and active entrypoint
+services. Use reapply
+after an out-of-band WAN or endpoint change. `verify-transport` checks
+the live MTU, current route sizing, and installed rules.
+
+In both address families, POSTROUTING clamps TCP SYN and SYN-ACK after
+the cascade route is selected, including TCP originated by MASQUE.
+The return-path rules cap the advertised MSS by the tunnel MTU minus
+the IP/TCP headers, with additional route clamping for forwarded
+clients. The explicit cap covers Linux's unmarked reverse lookup.
+Existing smaller MSS values are kept. Direct traffic and marked
+transport sockets are outside the clamp.
+[Linux TCPMSS implementation](https://github.com/torvalds/linux/blob/v6.8/net/netfilter/xt_TCPMSS.c)
+
+PMTUD depends on IPv4 fragmentation-needed and IPv6 packet-too-big
+messages reaching the appropriate socket or forwarded client. The
+cascade uses the existing UFW hooks, including for errors after NAT.
+`verify-transport` follows the live IPv4 and IPv6 filter chains for
+related errors. It reports the rule or default policy and fails if the
+inspected path cannot accept the message. An explicit ICMP rule with
+unresolved conditions is reported as a possible obstruction. Packet
+delivery across intermediate hops requires a separate traffic check.
+UDP and QUIC retain their own packet and datagram limits.
+
 ## FAQ
 
 **Does an exit failure silently send selected traffic directly?** Automatic

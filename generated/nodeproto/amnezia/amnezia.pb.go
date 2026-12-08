@@ -137,6 +137,7 @@ type ServerConfig struct {
 	ProtectInternal        bool                   `protobuf:"varint,28,opt,name=protect_internal,json=protectInternal,proto3" json:"protect_internal,omitempty"`
 	Ipv6Address            string                 `protobuf:"bytes,29,opt,name=ipv6_address,json=ipv6Address,proto3" json:"ipv6_address,omitempty"`
 	ReplacedIpv6Address    string                 `protobuf:"bytes,30,opt,name=replaced_ipv6_address,json=replacedIpv6Address,proto3" json:"replaced_ipv6_address,omitempty"`
+	Mtu                    uint32                 `protobuf:"varint,31,opt,name=mtu,proto3" json:"mtu,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -381,6 +382,13 @@ func (x *ServerConfig) GetReplacedIpv6Address() string {
 	return ""
 }
 
+func (x *ServerConfig) GetMtu() uint32 {
+	if x != nil {
+		return x.Mtu
+	}
+	return 0
+}
+
 var File_proto_amnezia_proto protoreflect.FileDescriptor
 
 const file_proto_amnezia_proto_rawDesc = "" +
@@ -395,7 +403,7 @@ const file_proto_amnezia_proto_rawDesc = "" +
 	"\x0edesired_status\x18\b \x01(\tR\rdesiredStatus\x121\n" +
 	"\x14persistent_keepalive\x18\t \x01(\rR\x13persistentKeepalive\x12#\n" +
 	"\rassigned_ipv6\x18\f \x01(\tR\fassignedIpv6J\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\a\x10\bJ\x04\b\n" +
-	"\x10\vJ\x04\b\v\x10\f\"\xdb\a\n" +
+	"\x10\vJ\x04\b\v\x10\f\"\xed\a\n" +
 	"\fServerConfig\x12\x0e\n" +
 	"\x02jc\x18\x01 \x01(\rR\x02jc\x12\x12\n" +
 	"\x04jmin\x18\x02 \x01(\rR\x04jmin\x12\x12\n" +
@@ -429,7 +437,8 @@ const file_proto_amnezia_proto_rawDesc = "" +
 	"\x11blocked_countries\x18\x1b \x03(\tR\x10blockedCountries\x12)\n" +
 	"\x10protect_internal\x18\x1c \x01(\bR\x0fprotectInternal\x12!\n" +
 	"\fipv6_address\x18\x1d \x01(\tR\vipv6Address\x122\n" +
-	"\x15replaced_ipv6_address\x18\x1e \x01(\tR\x13replacedIpv6Address\x1a:\n" +
+	"\x15replaced_ipv6_address\x18\x1e \x01(\tR\x13replacedIpv6Address\x12\x10\n" +
+	"\x03mtu\x18\x1f \x01(\rR\x03mtu\x1a:\n" +
 	"\fTimingsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B!Z\x1flaz/generated/nodeproto/amneziab\x06proto3"

@@ -31,6 +31,7 @@ func CascadeClient(config model.AmneziaWGNodeConfig, material model.AmneziaWGCon
 	if len(f.Sections()) != 3 {
 		return "", errors.New("unexpected AWG client sections")
 	}
+	iface.Key("MTU").Comment = contract.ExitMTUComment + iface.Key("MTU").String()
 	iface.DeleteKey("DNS")
 	if _, err = iface.NewKey("Table", "off"); err != nil {
 		return "", err

@@ -189,6 +189,7 @@ func routingScript(sources []LinuxSource, countries CountryPrefixes, ipv6 bool, 
 			fmt.Fprintf(&b, "while %s -w 10 -t nat -C POSTROUTING -o %s -m mark --mark %s -j MASQUERADE 2>/dev/null; do %s -w 10 -t nat -D POSTROUTING -o %s -m mark --mark %s -j MASQUERADE; done\n", bin, OutgoingInterface, RoutingMark, bin, OutgoingInterface, RoutingMark)
 		}
 	}
+	b.WriteString(mssScript(sources, ipv6, true))
 	b.WriteString("for name in $(ipset list -name); do\n case \"$name\" in\n")
 	for _, family := range []int{4, 6} {
 		for i, src := range sources {
@@ -223,6 +224,13 @@ func guardScript(sources []LinuxSource, protectTransport bool) string {
 		}
 		for _, src := range sources {
 			if src.Interface != "" {
+				// Permit only related errors headed back through the tunnel.
+				// If the tunnel disappears, these cannot escape via the WAN.
+				icmp := "-p icmp --icmp-type fragmentation-needed"
+				if bin == "ip6tables" {
+					icmp = "-p ipv6-icmp --icmpv6-type packet-too-big"
+				}
+				fmt.Fprintf(&b, "-A LZC_GUARD_IN -i %s -o %s %s -m conntrack --ctstate RELATED -j RETURN\n", src.Interface, OutgoingInterface, icmp)
 				fmt.Fprintf(&b, "-A LZC_GUARD_IN -i %s -j DROP\n", src.Interface)
 			}
 			if src.LocalUser != "" {
@@ -231,8 +239,36 @@ func guardScript(sources []LinuxSource, protectTransport bool) string {
 		}
 		b.WriteString("COMMIT\nLZC_GUARDS\n")
 		for _, hook := range []struct{ from, to string }{{"FORWARD", "LZC_GUARD_IN"}, {"OUTPUT", "LZC_GUARD_OUT"}} {
-			fmt.Fprintf(&b, "%s -w 10 -C %s -j %s 2>/dev/null || %s -w 10 -I %s 1 -j %s\n", bin, hook.from, hook.to, bin, hook.from, hook.to)
+			// Amnezia's PostUp may have inserted a direct ACCEPT ahead of
+			// the existing hook. Reposition all exact jumps atomically.
+			fmt.Fprintf(&b, `guard_rules=$(%s -w 10 -t filter -S %s)
+guard_jump='-A %s -j %s'
+guard_count=$(printf '%%s\n' "$guard_rules" | awk -v rule="$guard_jump" '$0 == rule { n++ } END { print n+0 }')
+guard_first=$(printf '%%s\n' "$guard_rules" | awk '/^-A / { print; exit }')
+if test "$guard_count" -ne 1 || test "$guard_first" != "$guard_jump"; then
+ {
+  printf '%%s\n' '*filter'
+  while test "$guard_count" -gt 0; do
+   printf '%%s\n' '-D %s -j %s'
+   guard_count=$((guard_count - 1))
+  done
+  printf '%%s\n' '-I %s 1 -j %s' COMMIT
+ } | %s-restore --wait 10 --noflush
+fi
+`, bin, hook.from, hook.from, hook.to, hook.from, hook.to, hook.from, hook.to, bin)
 		}
 	}
 	return b.String()
 }
+
+// GeoIP refresh cannot release a guard placed by a pending tunnel operation.
+const checkNoTransitionGuard = `for bin in iptables ip6tables; do
+ guards=$("$bin" -w 10 -t filter -S LZC_GUARD_IN)
+ output_guards=$("$bin" -w 10 -t filter -S LZC_GUARD_OUT)
+ if printf '%s\n' "$guards" | grep -q -- ' -j DROP$' ||
+    printf '%s\n' "$output_guards" | grep -q -- ' --uid-owner .* -j DROP$'; then
+  echo 'GeoIP refresh waits for the cascade transport operation' >&2
+  exit 1
+ fi
+done
+`

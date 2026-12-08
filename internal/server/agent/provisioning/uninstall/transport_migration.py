@@ -95,7 +95,36 @@ def transport_stage_masque(directory):
 
 
 
-def cascade_transport_migrate(component):
+def cascade_restart_dropin(unit, install):
+    directory = '/etc/systemd/system/' + unit + '.d'
+    path = directory + '/' + CASCADE_RESTART_DROPIN_NAME
+    expected = (CASCADE_ROUTING_RESTART if unit == ROUTING_UNIT else CASCADE_SOURCE_RESTART).encode()
+    if present(path):
+        if transport_file(path) != expected:
+            raise RuntimeError('unrecognized cascade restart dependency: ' + path)
+        if install:
+            return False
+        remove(path)
+        if not os.listdir(directory):
+            os.rmdir(directory)
+        return True
+    if not install:
+        return False
+    safe(directory)
+    os.makedirs(directory, mode=0o755, exist_ok=True)
+    transport_atomic(path, expected, 0o600)
+    return True
+
+
+def install_cascade_restart_dependencies(sources, units):
+    changed = False
+    for unit in (ROUTING_UNIT, *(units[src['name']] for src in sources)):
+        changed = cascade_restart_dropin(unit, True) or changed
+    if changed:
+        run('systemctl', 'daemon-reload')
+
+
+def cascade_transport_migrate(component, verify_first=False):
     assets = os.environ.get('LAZGATE_UPDATE_ASSETS', '')
     if not assets.startswith(ROOT + '/updates/') or not assets.endswith('/assets'):
         raise RuntimeError('transport migration requires the host update executor')
@@ -112,6 +141,13 @@ def cascade_transport_migrate(component):
         previous = state.get('services_before', {})
         services = [unit for unit in (ROUTING_UNIT, *(units.get(src['name']) for src in sources))
                     if previous.get(unit) == 'active']
+        if verify_first:
+            install_cascade_restart_dependencies(sources, units)
+            try:
+                run(CASCADE_UTILS, 'verify-transport')
+                return
+            except RuntimeError as error:
+                print('Reconciling cascade MTU and MSS: ' + str(error), flush=True)
         try:
             run(CASCADE_UTILS, 'apply', CASCADE_SNAPSHOT)
             run(CASCADE_UTILS, 'verify-transport')

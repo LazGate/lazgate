@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 ROOT = '/var/lib/lazgate'
 LOCK = '/run/lazgate-host.lock'
-VERSION = '1.3.18'
+VERSION = '1.3.19'
 CADDY_SITES = '/opt/lazgate/caddy-sites'
 CLEANUP_ROOT = '/var/lib/lazgate-cleanup'
 PROVISIONING_ROOT = '/var/lib/lazgate-provisioning'
@@ -456,19 +456,25 @@ def clean_cascade_network():
     def change(*args):
         commands.append(args)
     tables = {
-        'mangle': ('LZC_IN', 'LZC_OUT', 'LZC_TUNNEL', 'LZC_S0', 'LZC_S1'),
+        'mangle': ('LZC_IN', 'LZC_OUT', 'LZC_TUNNEL', 'LZC_S0', 'LZC_S1',
+                   'LZC_MSS_OUT', 'LZC_MSS_FWD', 'LZC_MSS_IN'),
         'filter': ('LZC_GUARD_IN', 'LZC_GUARD_OUT'),
     }
-    hooks = {'mangle': ('-A PREROUTING -j LZC_IN', '-A OUTPUT -j LZC_OUT'),
+    hooks = {'mangle': ('-A PREROUTING -j LZC_IN', '-A OUTPUT -j LZC_OUT',
+                        '-A POSTROUTING -o lz-awg-out -j LZC_MSS_OUT',
+                        '-A FORWARD -i lz-awg-out -j LZC_MSS_FWD',
+                        '-A INPUT -i lz-awg-out -j LZC_MSS_IN'),
              'filter': ('-A FORWARD -j LZC_GUARD_IN', '-A OUTPUT -j LZC_GUARD_OUT')}
+    routing = present(CASCADE_SNAPSHOT) or present(TRANSPORT_OWNER_FILE)
     for tool in ('iptables', 'ip6tables'):
         if not shutil.which(tool):
-            if present('/etc/lazgate-cascade/conf.json'):
+            if routing:
                 raise RuntimeError('cannot inspect cascade firewall: ' + tool)
             continue
         for table, managed in tables.items():
             rules = run(tool, '-w', '10', '-t', table, '-S').splitlines()
             existing = [chain for chain in managed if '-N ' + chain in rules]
+            routing = routing or (table == 'mangle' and bool(existing))
             for rule in rules:
                 fields = shlex.split(rule)
                 if '-j' not in fields:
@@ -487,6 +493,12 @@ def clean_cascade_network():
         rule = '-A POSTROUTING -o lz-awg-out -m mark --mark 0x20000000/0x20000000 -j MASQUERADE'
         for _ in range(nat.count(rule)):
             change(tool, '-w', '10', '-t', 'nat', '-D', *shlex.split(rule)[1:])
+    # The temporary filter guards can predate routing ownership. Remove those
+    # independently and leave unclaimed policy rules and sets alone.
+    if not routing:
+        for args in commands:
+            run(*args)
+        return
     if shutil.which('ipset'):
         for name in run('ipset', 'list', '-name').splitlines():
             if re.fullmatch(r'lzc_[46]_[01]_[0-9]+(?:_new)?', name):
@@ -570,6 +582,8 @@ def cleanup_shared(component):
         for unit in ('lazgate-cascade-utils.timer', 'lazgate-cascade-utils.service', 'lazgate-cascade-routing.service'):
             stop(unit)
             remove('/etc/systemd/system/' + unit)
+        for unit in (ROUTING_UNIT, 'awg-quick@awg0.service', MASQUE_UNIT):
+            cascade_restart_dropin(unit, False)
         for p in ('/usr/local/bin/lazgate-cascade-utils', '/etc/lazgate-cascade', '/var/lib/lazgate-cascade'):
             remove(p)
     run('systemctl', 'daemon-reload')
@@ -640,13 +654,14 @@ def detach_local(component):
     remove(link, links=True)
     remove(target)
     remove(dropin)
+    cascade_restart_dropin(service + '.service', False)
     others = [p for p in ('/etc/lazgate-cascade/awg0.conf', '/etc/lazgate-cascade/masque0.conf', '/etc/lazgate-amnezia-agent/cascade-routing.json', '/etc/lazgate-masque-agent/cascade-routing.json') if present(p)]
-    routing = present('/etc/lazgate-cascade/conf.json')
     tunnel = present('/etc/amnezia/amneziawg/lz-awg-out.conf')
-    if routing or others:
-        run('/usr/local/bin/lazgate-cascade-utils', 'update')
-    if not others and (routing or tunnel):
+    if others:
+        run(CASCADE_UTILS, 'update')
+    else:
         clean_cascade_network()
+    if not others and tunnel:
         stop('awg-quick@lz-awg-out.service')
         links = json.loads(run('ip', '-j', 'link', 'show'))
         if any(link.get('ifname') == 'lz-awg-out' for link in links):
@@ -655,7 +670,11 @@ def detach_local(component):
             if any(link.get('ifname') == 'lz-awg-out' for link in links):
                 raise RuntimeError('outgoing tunnel remains active')
         remove('/etc/amnezia/amneziawg/lz-awg-out.conf')
-        remove('/etc/lazgate-cascade/conf.json')
+    if not others:
+        remove(CASCADE_SNAPSHOT)
+        cascade_restart_dropin(ROUTING_UNIT, False)
+        for unit in ('lazgate-cascade-utils.timer', 'lazgate-cascade-utils.service', ROUTING_UNIT):
+            stop(unit)
     run('systemctl', 'daemon-reload')
     owner = registry()['components'].get(component, {})
     if owner.get('installation_id') and owner.get('origin') == 'lazgate':
@@ -3050,6 +3069,9 @@ def main():
             raise RuntimeError('invalid transport migration component')
         with locked():
             cascade_transport_migrate(component)
+    elif component == 'cascade' and action == 'mtu-migrate':
+        with locked():
+            cascade_transport_migrate(component, verify_first=True)
     elif action == 'detach':
         if component != 'cascade' or sys.argv[3] not in ('amnezia', 'masque'):
             raise RuntimeError('invalid cascade participant')

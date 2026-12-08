@@ -55,6 +55,7 @@ func EditServerConfig(config model.AmneziaWGNodeConfig) (*amneziaproto.EditServe
 			ServerIpv4:             config.ServerIPv4,
 			ClientIpv4Cidr:         config.ClientIPv4CIDR,
 			ListenPort:             uint32(config.ListenPort),
+			Mtu:                    uint32(nativeawg.DefaultInt(config.MTU, nativeawg.DefaultMTU)),
 			Timings:                timings, RandomTrailers: config.RandomTrailers, DisableCookies: config.DisableCookies,
 		},
 	}, nil

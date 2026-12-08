@@ -117,6 +117,7 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 	}
 	script := "set -eu\numask 077\n" + cascadeLock + installBinaryScript(s.DownloadBase) + transportPreflight(masque, " --lock-fd 9") + awgTransportCheck + "masque_restart=0\n" + writeFile("/etc/systemd/system/lazgate-cascade-routing.service", routingUnit)
 	script += writeFile("/etc/systemd/system/lazgate-cascade-utils.service", geoIPUnit)
+	script += writeRestartDropIn("lazgate-cascade-routing", domain.RoutingRestartDependency)
 	for _, spec := range domain.Participants {
 		found := false
 		for _, source := range sources {
@@ -141,14 +142,18 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 				service = "laz-masque"
 			}
 			script += "rm -f /etc/systemd/system/" + service + ".service.d/60-lazgate-cascade.conf\n"
+			script += checkRestartDropIn(service, domain.SourceRestartDependency)
+			script += "rm -f " + provisioning.ShellQuote(restartDropInPath(service)) + "\n"
 		}
 	}
 	for _, src := range sources {
 		if src.Name == "masque" {
 			script += stopMasqueForTransportChange(domain.MasqueTransportUnit)
 			script += writeFile(domain.MasqueCascadeDropIn, domain.MasqueTransportUnit)
+			script += writeRestartDropIn("laz-masque", domain.SourceRestartDependency)
 		} else {
 			script += writeFile("/etc/systemd/system/awg-quick@awg0.service.d/60-lazgate-cascade.conf", domain.SourceDependency)
+			script += writeRestartDropIn("awg-quick@awg0", domain.SourceRestartDependency)
 		}
 	}
 	if p.Detach {
@@ -160,7 +165,11 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 		script += "rm -f /etc/systemd/system/" + service + ".service.d/60-lazgate-cascade.conf\n"
 	}
 	script += "systemctl daemon-reload\nsystemctl enable awg-quick@lz-awg-out lazgate-cascade-routing.service\n"
-	script += "/usr/local/bin/lazgate-cascade-utils --lock-fd 9 update\nflock -u 9\n"
+	update := "/usr/local/bin/lazgate-cascade-utils --lock-fd 9"
+	if p.UpdateTunnel {
+		update += " --keep-guard-on-error"
+	}
+	script += update + " update\nflock -u 9\n"
 	script += "systemctl enable lazgate-cascade-utils.service\nsystemctl restart --no-block lazgate-cascade-utils.service\n"
 	if !p.Reapply {
 		script += resumeSources(p)
@@ -283,7 +292,14 @@ func (s *Service) ApplyTunnel(ctx context.Context, p operations.CascadeUpdate) e
 				return err
 			}
 		}
-		_, err = s.runOperation(ctx, p, "set -eu\numask 077\n"+cascadeLock+writeFile("/etc/amnezia/amneziawg/lz-awg-out.conf", conf)+syncTunnelScript+awgTransportCheck)
+		script := "set -eu\numask 077\n" + cascadeLock + installBinaryScript(s.DownloadBase) +
+			"/usr/local/bin/lazgate-cascade-utils --lock-fd 9 guard\n" + writeTunnelConfig(conf) + syncTunnelScript + awgTransportCheck
+		if !p.UpdateRouting {
+			// A settings edit or rotation may change the WAN path without
+			// changing the set of participants or their routing policies.
+			script += "/usr/local/bin/lazgate-cascade-utils --lock-fd 9 --keep-guard-on-error reapply\n"
+		}
+		_, err = s.runOperation(ctx, p, script)
 		return err
 	}
 	c, err := s.Store.GetHysteria2NodeConfig(p.Plan.Link.ExitNodeID)
@@ -343,8 +359,23 @@ echo 'lz-awg-out expected FwMark %#x, actual' "$actual"
 test "$actual" = '%#x' || { echo 'Amnezia transport FwMark mismatch' >&2; exit 1; }
 `, domain.TransportMark, domain.TransportMark)
 
+func writeTunnelConfig(conf string) string {
+	return fmt.Sprintf(`(
+test -d /etc/amnezia/amneziawg || install -d -m 700 /etc/amnezia/amneziawg
+tmp=$(mktemp %s.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+printf '%%s' %s > "$tmp"
+sync -f "$tmp"
+mv -fT "$tmp" %s
+sync -f %s
+)
+`, tunnelConfigPath, provisioning.ShellQuote(conf), tunnelConfigPath, tunnelConfigPath)
+}
+
 // syncconf preserves the device and its routing rules while replacing peers.
 const syncTunnelScript = `systemctl enable awg-quick@lz-awg-out
+mtu=$(awk -F= '/^[[:space:]]*MTU[[:space:]]*=/ {gsub(/[[:space:]]/, "", $2); print $2}' /etc/amnezia/amneziawg/lz-awg-out.conf)
+case "$mtu" in ""|*[!0-9]*) echo 'Invalid lz-awg-out MTU in awg-quick configuration' >&2; exit 1 ;; esac
 if ip link show lz-awg-out >/dev/null 2>&1; then
  tmp=$(mktemp)
  trap 'rm -f "$tmp"' EXIT
@@ -353,6 +384,9 @@ if ip link show lz-awg-out >/dev/null 2>&1; then
  for peer in $(awg show lz-awg-out peers); do awg set lz-awg-out peer "$peer" remove; done
  awg syncconf lz-awg-out "$tmp"
  # Address and MTU are awg-quick properties, not part of syncconf.
+ # Set MTU before adding IPv6 addresses. Routing will calculate the effective
+ # value under its guard using the endpoint actually selected by awg.
+ ip link set dev lz-awg-out mtu "$mtu"
  addresses=$(awk -F= '/^[[:space:]]*Address[[:space:]]*=/ {gsub(/[[:space:]]/, "", $2); gsub(/,/, " ", $2); print $2}' /etc/amnezia/amneziawg/lz-awg-out.conf)
  old_addresses=$(ip -o address show dev lz-awg-out scope global | awk '{print $4}')
  # Keep an address on the interface: flushing the last IPv4 address also
@@ -361,11 +395,12 @@ if ip link show lz-awg-out >/dev/null 2>&1; then
  for address in $old_addresses; do
   case " $addresses " in *" $address "*) ;; *) ip address del "$address" dev lz-awg-out ;; esac
  done
- mtu=$(awk -F= '/^[[:space:]]*MTU[[:space:]]*=/ {gsub(/[[:space:]]/, "", $2); print $2}' /etc/amnezia/amneziawg/lz-awg-out.conf)
- if test -n "$mtu"; then ip link set dev lz-awg-out mtu "$mtu"; fi
 else
  systemctl start awg-quick@lz-awg-out
 fi
+actual_mtu=$(ip -o link show dev lz-awg-out | awk '{for (i=1;i<NF;i++) if ($i=="mtu") {print $(i+1); exit}}')
+test "$actual_mtu" = "$mtu" || { echo "lz-awg-out MTU mismatch: expected $mtu, actual $actual_mtu" >&2; exit 1; }
+echo "lz-awg-out MTU verified: $actual_mtu"
 `
 
 func (s *Service) VerifyRouting(ctx context.Context, p operations.CascadeUpdate) error {
