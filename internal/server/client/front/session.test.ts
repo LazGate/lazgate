@@ -82,3 +82,31 @@ it('does not fetch a new challenge when an expired answer is submitted', async (
   await session.resetChallenge();
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+it('returns to authorization after a 401 with a null response body', async () => {
+  setup();
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/configs')
+    ? new Response(JSON.stringify({ challenge, pow_difficulty: 18 }))
+    : new Response('null', { status: 401 })));
+  session = createClientSession('portal');
+  session.strong.value = true;
+
+  await expect(session.response('/session/connections')).rejects.toMatchObject({ status: 401 });
+  expect(session.strong.value).toBe(false);
+  expect(session.challenge.value).toEqual(challenge);
+});
+
+it.each(['request', 'session'])('cancels a request when its %s is stopped', async origin => {
+  setup();
+  const controller = new AbortController();
+  const fetch = vi.fn(async (_url: string, { signal }: RequestInit) => new Promise<Response>((_, reject) => {
+    signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+  }));
+  vi.stubGlobal('fetch', fetch);
+  const current = session = createClientSession('portal');
+  const pending = current.response('/representation/qr', { signal: controller.signal });
+
+  if (origin === 'request') controller.abort();
+  else current.stop();
+
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+});

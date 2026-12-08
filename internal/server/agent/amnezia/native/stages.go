@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"fmt"
+	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/agent/provisioning/uninstall"
 	"strings"
@@ -12,7 +13,7 @@ import (
 // prior DKMS registration, then imports the standard tarball if shipped by the
 // package. Packaging the verified build this way avoids a second compilation.
 func ModuleStages(work string) []provisioning.Stage {
-	cd := "install -d -m 700 " + provisioning.ShellQuote(work) + "\ncd " + provisioning.ShellQuote(work) + "\n"
+	cd := "install -d -m 700 " + util.ShellQuote(work) + "\ncd " + util.ShellQuote(work) + "\n"
 	selectPlatform := awgSelectPlatformScript()
 	fetch := `fetch() {
  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 2 --max-time 120 "$1" -o "$2.next"
@@ -72,7 +73,6 @@ for headers in /usr/src/linux-headers-*/include/generated/compile.h; do
 done
 `
 	build := verifySource + kernels + `
-set --
 while read -r kernel; do
  dkms build -m amneziawg -v 1.0.0 -k "$kernel"
  dkms status -m amneziawg -v 1.0.0 -k "$kernel" | grep -Eq ': (built|installed)'
@@ -82,10 +82,8 @@ while read -r kernel; do
   test -s "$module"
   modinfo -F vermagic "$module" | grep -F "$kernel "
  done
- set -- "$@" -k "$kernel"
 done <kernels
-mkdir -p package/usr/share/amneziawg-dkms
-dkms mktarball -m amneziawg -v 1.0.0 "$@" --archive "$(pwd)/package/usr/share/amneziawg-dkms/amneziawg-1.0.0.dkms.tar.gz"
+` + archiveAWGModules + `
 (cd package/usr/share/amneziawg-dkms; sha256sum amneziawg-1.0.0.dkms.tar.gz >archive.sha256)
 ` + selectPlatform + `
 sed -i "s/^Version: .*/Version: $dkms_version+lazgate1/" package/DEBIAN/control
@@ -182,7 +180,7 @@ awg --version | grep -F v3.1.
 	isolate := func(script string) string {
 		script = strings.ReplaceAll(script, " /usr/src/amneziawg-1.0.0", " "+work+"/source/amneziawg-1.0.0")
 		script = strings.ReplaceAll(script, "/var/lib/dkms/amneziawg/1.0.0", work+"/dkms/amneziawg/1.0.0")
-		return strings.ReplaceAll(script, "dkms ", "dkms --dkmstree "+provisioning.ShellQuote(work+"/dkms")+" --sourcetree "+provisioning.ShellQuote(work+"/source")+" ")
+		return strings.ReplaceAll(script, "dkms ", "dkms --dkmstree "+util.ShellQuote(work+"/dkms")+" --sourcetree "+util.ShellQuote(work+"/source")+" ")
 	}
 	sources = cd + "mkdir -p source dkms\n" + isolate(sources)
 	verifySource = isolate(verifySource)
@@ -191,7 +189,7 @@ awg --version | grep -F v3.1.
 	stages := []provisioning.Stage{
 		{ID: "compiler", Version: 1, KernelBound: true, Actions: []provisioning.StageAction{{ID: "compiler-packages", Run: compiler, Verify: verifyCompiler, Recover: provisioning.PackageRecovery}}},
 		{ID: "prepare", Version: 1, KernelBound: true, Actions: []provisioning.StageAction{{ID: "sources", Run: sources, Verify: verifySource}}},
-		{ID: "build", Version: 1, KernelBound: true, Actions: []provisioning.StageAction{{ID: "dkms-build", Run: build, Verify: verifyBuild}}},
+		{ID: "build", Version: 2, KernelBound: true, Actions: []provisioning.StageAction{{ID: "dkms-build", Run: build, Verify: verifyBuild}}},
 		{ID: "install", Version: 1, KernelBound: true, Actions: []provisioning.StageAction{{ID: "module-and-tools", Run: install, Verify: verifyInstall, Recover: recoverInstall}, {ID: "release-package-guard", Run: "rm -f /var/lib/lazgate-provisioning/amnezia-install-active", Verify: "test ! -f /var/lib/lazgate-provisioning/amnezia-install-active"}}},
 	}
 	for n := range stages {
@@ -202,6 +200,23 @@ for include in /lib/modules/*/build/include; do test ! -d "$include" || printf '
 	}
 	return stages
 }
+
+// DKMS 3.0.11 reuses readonly paths when mktarball receives multiple kernels.
+// Export each kernel separately and keep the layout consumed by loadtarball.
+const archiveAWGModules = `archive_dir=$(mktemp -d)
+trap 'rm -rf "$archive_dir"' EXIT
+arch=$(uname -m)
+while read -r kernel; do
+ dkms mktarball -m amneziawg -v 1.0.0 -k "$kernel" --archive "$archive_dir/kernel.tar.gz"
+ tar -xzf "$archive_dir/kernel.tar.gz" -C "$archive_dir"
+ artifact="$archive_dir/dkms_main_tree/$kernel/$arch/module"
+ test -n "$(find "$artifact" -name 'amneziawg.ko*' -type f -size +0c -print)"
+ rm "$archive_dir/kernel.tar.gz"
+done <kernels
+mkdir -p package/usr/share/amneziawg-dkms
+tar -czf package/usr/share/amneziawg-dkms/amneziawg-1.0.0.dkms.tar.gz \
+ -C "$archive_dir" dkms_main_tree dkms_source_tree
+`
 
 func RunModuleStages(ctx context.Context, run provisioning.RunCommand, prefix ...string) error {
 	for _, component := range []uninstall.Component{uninstall.AmneziaModule, uninstall.AmneziaTools} {
@@ -227,7 +242,7 @@ func RunModuleStages(ctx context.Context, run provisioning.RunCommand, prefix ..
 
 func (c *Client) ProvisionStages(ctx context.Context, input InterfaceOptions) error {
 	run := func(ctx context.Context, script string) (string, error) {
-		return c.runSSH(ctx, "sudo -n sh -c "+provisioning.ShellQuote(script))
+		return c.runSSH(ctx, "sudo -n sh -c "+util.ShellQuote(script))
 	}
 	// Do not start a new executor over a legacy process, including activating.
 	running, err := c.InstallerRunning(ctx)
@@ -285,7 +300,7 @@ test "$current_kernels" = "$(cat built-kernels)" || { echo 'Kernel inventory cha
 // content must match the verified source before it can be reused.
 func publishModuleSources(work string) string {
 	target := work + "/source/amneziawg-1.0.0"
-	return "target=" + provisioning.ShellQuote(target) + `
+	return "target=" + util.ShellQuote(target) + `
 test ! -L "$target"
 if test -e "$target"; then
  diff -qr "$src" "$target"

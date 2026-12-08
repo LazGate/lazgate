@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"laz/internal/server/agent/provisioning"
+	"laz/internal/common/util"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,7 +65,7 @@ func TestReleaseChecksumVerification(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "hashes.txt"), []byte(tc.manifest), 0600); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command("sh", "-c", "set -eu\narch=arm64\ntmp="+provisioning.ShellQuote(dir)+"\n"+releaseChecksumScript)
+			cmd := exec.Command("sh", "-c", "set -eu\narch=arm64\ntmp="+util.ShellQuote(dir)+"\n"+releaseChecksumScript)
 			output, err := cmd.CombinedOutput()
 			if (err == nil) != tc.ok {
 				t.Fatalf("verification: %v: %s", err, output)

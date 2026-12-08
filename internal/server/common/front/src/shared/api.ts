@@ -12,7 +12,7 @@ export function createAPI(base: string, csrf: () => string = () => '') {
 export interface RequestOptions { installationCheck?: string; method?: 'GET' | 'POST' | 'DELETE' | 'PUT' | 'PATCH'; body?: unknown; signal?: AbortSignal }
 
 export function createHTTPClient(base: string, csrf: () => string = () => '', unauthorized: () => void = () => {}) {
-  async function send(path: string, options: RequestOptions) {
+  async function response(path: string, options: RequestOptions = {}) {
     const multipart = options.body instanceof FormData;
     const headers: Record<string, string> = multipart ? {} : { 'Content-Type': 'application/json' };
     headers['X-LazGate-Request'] = '1';
@@ -31,16 +31,17 @@ export function createHTTPClient(base: string, csrf: () => string = () => '', un
     return response;
   }
   return {
+    response,
     async json<T>(path: string, options: RequestOptions = {}): Promise<T> {
-      const response = await send(path, options);
-    const payload = await response.json().catch(() => null);
-    if (!payload || typeof payload !== 'object') throw new APIError(502);
-    return payload as T;
+      const result = await response(path, options);
+      const payload = await result.json().catch(() => null);
+      if (!payload || typeof payload !== 'object') throw new APIError(502);
+      return payload as T;
     },
     async blob(path: string, options: RequestOptions = {}): Promise<Blob> {
-      const response = await send(path, options);
-      if (!response.headers.get('Content-Type')?.startsWith('image/png')) throw new APIError(502);
-      return response.blob();
+      const result = await response(path, options);
+      if (!result.headers.get('Content-Type')?.startsWith('image/png')) throw new APIError(502);
+      return result.blob();
     },
   };
 }

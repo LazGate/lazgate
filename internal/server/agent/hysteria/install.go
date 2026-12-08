@@ -167,14 +167,24 @@ func (i *Installer) bootstrapHysteriaState(ctx context.Context, command Hysteria
 	return state, nil
 }
 
+// EffectiveListenPort is used by both the preflight and installation.
+func (input Hysteria2Request) EffectiveListenPort() int {
+	if input.HysteriaPort != 0 {
+		return input.HysteriaPort
+	}
+	if input.Settings != nil && input.Settings.ListenPort != 0 {
+		return input.Settings.ListenPort
+	}
+	return hy2config.Defaults().ListenPort
+}
+
 func normalize(input Hysteria2Request) Hysteria2Request {
 	if input.Settings != nil {
 		copy := *input.Settings
 		input.Settings = &copy
-		if input.HysteriaPort == 0 {
-			input.HysteriaPort = copy.ListenPort
+		if input.HysteriaPort != 0 {
+			input.Settings.ListenPort = input.HysteriaPort
 		}
-		input.Settings.ListenPort = input.HysteriaPort
 		input.ObfsEnabled = copy.Obfs.Type != "off"
 		input.ObfsType = copy.Obfs.Type
 	}
@@ -206,9 +216,7 @@ func normalize(input Hysteria2Request) Hysteria2Request {
 	if input.BootstrapUser == "" {
 		input.BootstrapUser = "root"
 	}
-	if input.HysteriaPort == 0 {
-		input.HysteriaPort = 443
-	}
+	input.HysteriaPort = input.EffectiveListenPort()
 	if input.MasqueradeURL == "" {
 		input.MasqueradeURL = "https://news.ycombinator.com/"
 	}
@@ -491,26 +499,6 @@ func (r *runner) emit(step Step) {
 	}
 }
 
-func (r *runner) preflight(ctx context.Context, conn *ssh.Client) error {
-	r.start(StepTypeCheckSystem)
-	err := r.preflightCommands(ctx, conn)
-	if err != nil {
-		r.fail(StepTypeCheckSystem, err)
-		return r.SafeError(err)
-	}
-	r.ok(StepTypeCheckSystem, "Проверки Linux/systemd/curl/agent пройдены.")
-	return nil
-}
-func (r *runner) createUser(ctx context.Context, conn *ssh.Client, publicKey string) error {
-	r.start(StepTypeCreateUser)
-	err := r.Client.CreateUser(ctx, conn, publicKey)
-	if err != nil {
-		r.fail(StepTypeCreateUser, err)
-		return r.SafeError(err)
-	}
-
-	return nil
-}
 func (r *runner) installHysteria(ctx context.Context, conn *ssh.Client) error {
 	r.start(StepTypeInstallDetect)
 	err := r.Client.InstallHysteria(ctx, conn)

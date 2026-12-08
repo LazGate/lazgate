@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,12 +39,6 @@ func TestConnectionPolicyLimitsSelfServiceAndAllowedNodes(t *testing.T) {
 
 	manager := connections.New(st, enrollment.Adapters(st, func() (string, error) { return "generated-password", nil }))
 	service := New(st, manager)
-	if err := service.ValidateNewConnections(user.ID, []util.UUID{nodeA.ID, nodeB.ID}); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.ValidateNewConnections(user.ID, []util.UUID{deniedNode.ID}); !errors.Is(err, access.ErrForbidden) {
-		t.Fatalf("unexpected validation: %v", err)
-	}
 	created, err := service.CreateConnections(context.Background(), CreateConnectionInput{UserID: user.ID, ConnectionName: "Phone", NodeIDs: []util.UUID{nodeA.ID, nodeB.ID}})
 	if err != nil {
 		t.Fatal(err)
@@ -59,10 +54,6 @@ func TestConnectionPolicyLimitsSelfServiceAndAllowedNodes(t *testing.T) {
 	if err != nil || count != 2 {
 		t.Fatalf("active connection count=%d err=%v", count, err)
 	}
-	if err := service.ValidateNewConnections(user.ID, []util.UUID{nodeA.ID}); !errors.Is(err, access.ErrConnectionLimitReached) {
-		t.Fatalf("admin validation must enforce remaining quota: %v", err)
-	}
-
 	_, err = service.CreateConnections(context.Background(), CreateConnectionInput{UserID: user.ID, ConnectionName: "Tablet", NodeIDs: []util.UUID{nodeA.ID}})
 	if !errors.Is(err, access.ErrConnectionLimitReached) {
 		t.Fatalf("expected connection limit error, got %v", err)
@@ -237,4 +228,83 @@ func TestCreateConnectionsRetriesSavedEnrollment(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConcurrentSelfServiceRespectsConnectionLimit(t *testing.T) {
+	st, err := store.OpenSQLite(t.TempDir() + "/laz.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	user, err := st.CreateUser(model.User{Username: "limited-user"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := createHysteriaNode(t, st, "node")
+	nodes := []util.UUID{node.ID}
+	tag, err := st.CreatePolicyTag(model.PolicyTag{Slug: "one", Name: "One", AllowedNodeIDs: nodes, ConnectionLimit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AssignPolicyTag(model.UserPolicyTag{UserID: user.ID, TagID: tag.ID}); err != nil {
+		t.Fatal(err)
+	}
+	manager := connections.New(st, enrollment.Adapters(st, func() (string, error) { return "synthetic", nil }))
+	paused := &pausingEnrollment{ConnectionManager: manager, preparing: make(chan struct{}), resume: make(chan struct{})}
+	resume := sync.OnceFunc(func() { close(paused.resume) })
+	service := New(st, paused)
+	create := func(ctx context.Context, name string) error {
+		result, err := service.CreateConnections(ctx, CreateConnectionInput{UserID: user.ID, ConnectionName: name, NodeIDs: nodes})
+		if err == nil && result.Partial {
+			return result.Results[0].Err
+		}
+		return err
+	}
+
+	var firstErr error
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		firstErr = create(t.Context(), "Phone")
+	}()
+	defer func() {
+		resume()
+		<-firstDone
+	}()
+	select {
+	case <-paused.preparing:
+	case <-firstDone:
+		t.Fatalf("first enrollment never reached preparation: %v", firstErr)
+	}
+
+	// The first enrollment holds a slot while it prepares credentials. A
+	// concurrent request can cancel while waiting for the same user's quota.
+	wait, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if err := create(wait, "Tablet"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("concurrent request proceeded before the quota was settled: %v", err)
+	}
+
+	resume()
+	<-firstDone
+	if firstErr != nil {
+		t.Fatal(firstErr)
+	}
+	if err := create(t.Context(), "Tablet"); !errors.Is(err, access.ErrConnectionLimitReached) {
+		t.Fatalf("expected the saved connection to consume quota: %v", err)
+	}
+}
+
+type pausingEnrollment struct {
+	ConnectionManager
+	preparing chan struct{}
+	resume    chan struct{}
+}
+
+func (p *pausingEnrollment) CreateEnrollmentConnection(ctx context.Context, node model.Node, user model.User, name string, groupID util.UUID) (connections.ConnectionResult, error) {
+	if name == "Phone" {
+		close(p.preparing)
+		<-p.resume
+	}
+	return p.ConnectionManager.CreateEnrollmentConnection(ctx, node, user, name, groupID)
 }

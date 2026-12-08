@@ -10,24 +10,9 @@ const (
 	minProtectedPadding = 12
 )
 
-// ParameterRangeError lets each boundary retain its public error wording.
-// Zero is a valid packet parameter, even where legacy messages say "1".
-type ParameterRangeError struct {
-	Field        string
-	BelowMinimum bool
-}
-
-func (e *ParameterRangeError) Error() string {
-	return fmt.Sprintf("%s must be in 0..%d", e.Field, MaxParameterValue)
-}
-
-// ValidatePacketValue checks Jc, Jmin, Jmax and S1-S4. Callers choose the
-// iteration order so their existing validation precedence is preserved.
-func ValidatePacketValue(field string, value int) *ParameterRangeError {
-	if value < 0 || value > MaxParameterValue {
-		return &ParameterRangeError{Field: field, BelowMinimum: value < 0}
-	}
-	return nil
+// ValidPacketValue checks the shared range of Jc, Jmin, Jmax and S1-S4.
+func ValidPacketValue(value int) bool {
+	return value >= 0 && value <= MaxParameterValue
 }
 
 func ValidateJunkRange(minimum, maximum int) error {

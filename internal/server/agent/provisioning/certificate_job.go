@@ -105,7 +105,7 @@ func CertificateJobScript(id util.UUID, script string, retries ...util.UUID) str
 	script = strings.Replace(script, "certbot certonly", "/usr/bin/python3 "+dir+"/observer.py certonly", 1)
 	body := "#!/bin/sh\n" + uninstall.HostLockScript + "set -eu\numask 077\ncd " + dir + "\nexec 9>lock\nflock -n 9 || exit 0\ntest ! -f exit-code || exit 0\ntrap 'code=$?; echo $code >exit-code.next; mv exit-code.next exit-code' EXIT\nexec >output.log 2>&1\n" + script
 	unit := "[Unit]\nDescription=LazGate certificate issuance\nAfter=network-online.target\nWants=network-online.target\n[Service]\nType=oneshot\nExecStart=/bin/sh " + dir + "/run.sh\nTimeoutStartSec=15min\n[Install]\nWantedBy=multi-user.target\n"
-	encode := func(v string) string { return ShellQuote(base64.StdEncoding.EncodeToString([]byte(v))) }
+	encode := func(v string) string { return util.ShellQuote(base64.StdEncoding.EncodeToString([]byte(v))) }
 	return fmt.Sprintf(`set -eu
 umask 077
 install -d -m 700 %s
@@ -143,7 +143,7 @@ fi
 systemctl reset-failed %s.service 2>/dev/null || true
 systemctl start --no-block %s.service
 echo RUNNING
-`, ShellQuote(dir), ShellQuote(dir), encode(body), encode(certbotObserver), encode(unit), name, name, ShellQuote(retry), name, name)
+`, util.ShellQuote(dir), util.ShellQuote(dir), encode(body), encode(certbotObserver), encode(unit), name, name, util.ShellQuote(retry), name, name)
 }
 
 // A cancellation waits for the single active ACME request; it never kills the

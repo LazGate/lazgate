@@ -38,7 +38,7 @@ func (s *Service) checkTunnelEgress(ctx context.Context, p operations.CascadeUpd
 	}
 	addresses := []string{host}
 	if _, err := netip.ParseAddr(host); err != nil {
-		result, err := s.runOperation(ctx, p, "LC_ALL=C getent ahosts "+provisioning.ShellQuote(host))
+		result, err := s.runOperation(ctx, p, "LC_ALL=C getent ahosts "+util.ShellQuote(host))
 		if err != nil {
 			return fmt.Errorf("разрешение адреса выхода каскада %s: %w", host, err)
 		}

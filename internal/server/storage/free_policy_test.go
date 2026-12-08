@@ -31,8 +31,9 @@ func TestFreePolicyIncludesFutureNodes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := service.ValidateNewConnections(u.ID, []util.UUID{node.ID}); err != nil {
-			t.Fatalf("%s: %v", name, err)
+		nodes, err := service.AllowedNodes(service.EffectivePolicy(u.ID), []util.UUID{node.ID})
+		if err != nil || len(nodes) != 1 || nodes[0].ID != node.ID {
+			t.Fatalf("%s: nodes=%v err=%v", name, nodes, err)
 		}
 	}
 	if err := service.CheckConnectionLimit(u.ID, service.EffectivePolicy(u.ID).ConnectionLimit, 100000); err != nil {

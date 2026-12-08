@@ -137,11 +137,11 @@ func interfaceConfigFromProto(content *amneziaproto.ServerConfig) (Configuration
 		"s1": config.S1, "s2": config.S2, "s3": config.S3, "s4": config.S4,
 	}
 	for name, value := range values {
-		if err := awgconfig.ValidatePacketValue(name, value); err != nil {
-			if err.BelowMinimum {
-				return Configuration{}, fmt.Errorf("server_config.%s must be greater than zero", err.Field)
+		if !awgconfig.ValidPacketValue(value) {
+			if value < 0 {
+				return Configuration{}, fmt.Errorf("server_config.%s must be greater than zero", name)
 			}
-			return Configuration{}, fmt.Errorf("server_config.%s must be <= %d", err.Field, awgconfig.MaxParameterValue)
+			return Configuration{}, fmt.Errorf("server_config.%s must be <= %d", name, awgconfig.MaxParameterValue)
 		}
 	}
 	if err := awgconfig.Validate([4]string{config.H1, config.H2, config.H3, config.H4}, [5]string{config.I1, config.I2, config.I3, config.I4, config.I5}, config.ContentPaddingAddition, config.Timings); err != nil {

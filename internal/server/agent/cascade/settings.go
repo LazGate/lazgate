@@ -146,7 +146,7 @@ func (s *Service) PrepareSettings(ctx context.Context, p *operations.SettingsUpd
 
 func cascadeSettingsCommand(job operations.CascadeUpdate, action string) string {
 	path, _ := uninstall.ProcedureVersion.Path(uninstall.Cascade)
-	return "/bin/sh " + provisioning.ShellQuote(path) + " cascade-settings-" + action + " " + job.OperationID.String()
+	return "/bin/sh " + util.ShellQuote(path) + " cascade-settings-" + action + " " + job.OperationID.String()
 }
 
 func (s *Service) RelatedSettingsRecovery(ctx context.Context, p operations.SettingsUpdate, action string) error {
@@ -203,7 +203,7 @@ func (s *Service) runCascadeSettingsRecovery(ctx context.Context, job operations
 	command := cascadeSettingsCommand(job, action)
 	if action == "arm" {
 		restore := base64.StdEncoding.EncodeToString([]byte(restoreScript(job, hysteria)))
-		command = uninstall.PrepareScript(uninstall.Cascade) + "printf '%s' " + provisioning.ShellQuote(restore) + " | base64 -d | " + command
+		command = uninstall.PrepareScript(uninstall.Cascade) + "printf '%s' " + util.ShellQuote(restore) + " | base64 -d | " + command
 	}
 	raw, err := s.run(ctx, job.NodeID, "set -eu\n"+provisioning.SettingsGroupPrefix(ctx)+command+"\n")
 	if err != nil {
@@ -277,7 +277,7 @@ func (s *Service) RelatedSettings(ctx context.Context, p operations.SettingsUpda
 				}
 			}
 		case operations.SettingsCascadeCleanup:
-			_, err = s.run(ctx, job.NodeID, "set -eu\nrm -rf "+provisioning.ShellQuote(backupDir(job))+"\n")
+			_, err = s.run(ctx, job.NodeID, "set -eu\nrm -rf "+util.ShellQuote(backupDir(job))+"\n")
 		}
 		if err != nil {
 			name := job.NodeID.String()

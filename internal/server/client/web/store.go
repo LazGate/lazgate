@@ -27,7 +27,6 @@ type Store interface {
 	CreateAuthRecoveryCode(model.AuthRecoveryCode) (model.AuthRecoveryCode, error)
 	GetActiveAuthSessionByTokenHash(tokenHash digest.SHA256) (model.AuthSession, error)
 	GetAuthSessionByRefreshHashForRotation(refreshHash digest.SHA256, graceWindow time.Duration) (model.AuthSession, error)
-	GetConnectionSubscriptionToken(util.UUID) (model.ConnectionSubscriptionToken, error)
 	ListNodes() []model.Node
 	RotateAuthRefreshToken(oldRefreshHash digest.SHA256, tokenHash digest.SHA256, expiresAt time.Time, refreshHash digest.SHA256, refreshExpiresAt time.Time, graceWindow time.Duration) (model.RefreshTokenRotation, error)
 	TelemetryTimezone() string

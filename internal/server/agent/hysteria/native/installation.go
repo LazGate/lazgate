@@ -2,10 +2,8 @@ package native
 
 import (
 	"context"
-	"errors"
-	"fmt"
+	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning"
-	"strings"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -16,8 +14,8 @@ func (c *Client) InstallHysteria(ctx context.Context, conn *ssh.Client) error {
 			return err
 		}
 		return provisioning.RunStage(ctx, func(ctx context.Context, script string) (string, error) {
-			return c.runSSH(ctx, conn, "sudo -n sh -c "+provisioning.ShellQuote(script))
-		}, provisioning.Stage{ID: "install", Version: 1, Actions: []provisioning.StageAction{{ID: "hysteria", Run: installHysteriaScript + "\nsha256sum /usr/local/bin/hysteria /etc/systemd/system/hysteria-server.service >binary.sha256.next; mv binary.sha256.next binary.sha256\n", Verify: "test -f binary.sha256\nsha256sum -c binary.sha256\n/usr/local/bin/hysteria version | grep -F " + provisioning.ShellQuote(Release) + "\nsystemd-analyze verify /etc/systemd/system/hysteria-server.service"}}})
+			return c.runSSH(ctx, conn, "sudo -n sh -c "+util.ShellQuote(script))
+		}, provisioning.Stage{ID: "install", Version: 1, Actions: []provisioning.StageAction{{ID: "hysteria", Run: installHysteriaScript + "\nsha256sum /usr/local/bin/hysteria /etc/systemd/system/hysteria-server.service >binary.sha256.next; mv binary.sha256.next binary.sha256\n", Verify: "test -f binary.sha256\nsha256sum -c binary.sha256\n/usr/local/bin/hysteria version | grep -F " + util.ShellQuote(Release) + "\nsystemd-analyze verify /etc/systemd/system/hysteria-server.service"}}})
 	}
 	if _, err := c.runSSH(ctx, conn, installHysteriaScript); err != nil {
 
@@ -92,57 +90,3 @@ else ln "$unit" /etc/systemd/system/hysteria-server.service; fi
 systemd-analyze verify /etc/systemd/system/hysteria-server.service
 systemctl daemon-reload
 LAZGATE_HYSTERIA_INSTALL`
-
-func (c *Client) CheckHost(ctx context.Context, conn *ssh.Client) error {
-
-	installGuards := `! command -v hysteria >/dev/null
-test ! -e /etc/hysteria/config.yaml`
-	agentGuards := fmt.Sprintf(`if id %[1]s >/dev/null 2>&1; then exit 24; fi
-test ! -e /etc/sudoers.d/%[1]s
-test ! -e /etc/systemd/system/lazgate-hysteria-agent.service
-test ! -e /usr/local/bin/%[2]s
-test ! -e /etc/lazgate-hysteria-agent
-test ! -e /var/lib/lazgate-hysteria-agent`, AgentUser, AgentBinaryName)
-	script := fmt.Sprintf(`set -eu
-id -u
-test "$(id -u)" = "0"
-test -d /run/systemd/system
-command -v systemctl >/dev/null
-command -v curl >/dev/null
-command -v grep >/dev/null
-command -v awk >/dev/null
-command -v sed >/dev/null
-command -v sha256sum >/dev/null
-command -v mktemp >/dev/null
-command -v sudo >/dev/null
-command -v useradd >/dev/null
-command -v install >/dev/null
-command -v chmod >/dev/null
-command -v chown >/dev/null
-command -v tee >/dev/null
-command -v ss >/dev/null
-test -d /etc/sudoers.d
-test -w /etc/systemd/system
-test -w /usr/local/bin || test -w /usr/local
-arch="$(uname -m)"
-case "$arch" in
-  x86_64|amd64|aarch64|arm64) ;;
-  *) exit 23 ;;
-esac
-. /etc/os-release
-echo "$ID $VERSION_ID"
-%s
-%s`, installGuards, agentGuards)
-	if _, err := c.runSSH(ctx, conn, script); err != nil {
-		if strings.Contains(err.Error(), "Process exited with status 22") {
-			err = errors.New("существующая установка Hysteria2 не найдена")
-		} else if strings.Contains(err.Error(), "Process exited with status 23") {
-			err = errors.New("архитектура CPU не поддерживается LazGate Agent; поддерживаются amd64 и arm64")
-		} else if strings.Contains(err.Error(), "Process exited with status 24") {
-			err = errors.New("пользователь LazGate Agent уже существует; удалите предыдущую установку агента перед добавлением VPS")
-		}
-
-		return c.SafeError(err)
-	}
-	return nil
-}

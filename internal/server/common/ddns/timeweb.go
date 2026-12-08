@@ -15,7 +15,7 @@ type TimewebClient struct {
 }
 
 func NewTimeweb() *TimewebClient {
-	return &TimewebClient{client: NewDynv6().client, base: "https://api.timeweb.cloud/api/v1"}
+	return &TimewebClient{client: newProviderHTTPClient(), base: "https://api.timeweb.cloud/api/v1"}
 }
 
 type twSubdomain struct {

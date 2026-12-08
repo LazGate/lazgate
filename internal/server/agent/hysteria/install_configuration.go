@@ -3,8 +3,6 @@ package hysteria
 import (
 	"context"
 	"fmt"
-	"net"
-	"strings"
 
 	"golang.org/x/crypto/ssh"
 
@@ -39,23 +37,6 @@ type InstallInput struct {
 	ServerURL           string                             `json:"server_url"`
 	AgentGRPCTarget     string                             `json:"agent_grpc_target"`
 	AgentDownloadBase   string                             `json:"agent_download_base"`
-}
-
-func (r *runner) VerifyDomainResolves() error {
-	ips, err := net.LookupHost(r.Input.PublicDomain)
-	if err != nil {
-		return fmt.Errorf("public domain does not resolve: %w", err)
-	}
-	target := net.ParseIP(r.Input.SSHHost)
-	if target == nil {
-		return nil
-	}
-	for _, ip := range ips {
-		if net.ParseIP(ip).Equal(target) {
-			return nil
-		}
-	}
-	return fmt.Errorf("public domain resolves to %s, not %s", strings.Join(ips, ", "), target)
 }
 
 func (r *runner) AgentConfig(nodeID util.UUID, installationID util.UUID, agentType string, serviceName string, statsSecret string) (string, error) {
@@ -96,30 +77,6 @@ func resolvedHysteriaMasquerade(m hy2config.Masquerade, shared bool) hy2config.M
 	return m
 }
 
-func checkHysteriaACMEPort(shared bool, inventory []native.TCPListener) error {
-	address := ":80"
-	if shared {
-		address = hy2web.ACMEAddress
-	}
-	return checkHysteriaWebPorts(hy2config.Masquerade{Type: "string", WebMode: "manual", ListenHTTP: address}, inventory)
-}
-
-// checkHysteriaWebPorts checks the VPS after SSH access is established.
-func checkHysteriaWebPorts(m hy2config.Masquerade, inventory []native.TCPListener) error {
-	httpAddress, httpsAddress, _ := m.WebListeners()
-	for _, requested := range []string{httpAddress, httpsAddress} {
-		if requested == "" {
-			continue
-		}
-		for _, listener := range inventory {
-			if listener.Overlaps(requested) {
-				return fmt.Errorf("TCP-адрес %s уже занят. Автонастройка поддерживает только Caddy, установленный LazGate; проверьте занятой порт или выберите другой адрес", requested)
-			}
-		}
-	}
-	return nil
-}
-
 func (r *runner) prepareWeb(ctx context.Context, conn *ssh.Client) error {
 	shared, err := r.Client.ProbeWeb(ctx, conn)
 	if err != nil {
@@ -131,42 +88,6 @@ func (r *runner) prepareWeb(ctx context.Context, conn *ssh.Client) error {
 	}
 	return nil
 }
-func (r *runner) preflightCommands(ctx context.Context, conn *ssh.Client) error {
-	if err := r.Client.CheckHost(ctx, conn); err != nil {
-		return err
-	}
-	if r.Input.DDNS == nil {
-		if err := r.VerifyDomainResolves(); err != nil {
-			return r.SafeError(err)
-		}
-	}
-	if err := r.prepareWeb(ctx, conn); err != nil {
-
-		return r.SafeError(err)
-	}
-	if err := r.Client.CheckUDPPort(ctx, conn, r.Input.HysteriaPort); err != nil {
-		return err
-	}
-	inventory, err := r.Client.TCPListeners(ctx, conn)
-	if err == nil {
-		err = checkHysteriaACMEPort(r.SharedCaddy, inventory)
-	}
-	if err != nil {
-
-		return r.SafeError(err)
-	}
-	if r.Input.Settings != nil && r.Input.Settings.Masquerade.Type != "off" {
-		m := resolvedHysteriaMasquerade(r.Input.Settings.Masquerade, r.SharedCaddy)
-		err = checkHysteriaWebPorts(m, inventory)
-		if err != nil {
-
-			return r.SafeError(err)
-		}
-	}
-
-	return nil
-}
-
 func (r *runner) writeConfiguration(ctx context.Context, conn *ssh.Client, obfsPassword, statsSecret string, prepareSharedHTTPS func() error) (string, error) {
 	if err := r.prepareWeb(ctx, conn); err != nil {
 		return "", r.SafeError(err)

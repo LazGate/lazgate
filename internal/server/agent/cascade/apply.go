@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 
-	"gopkg.in/yaml.v3"
 	domain "laz/internal/common/protocol/cascade"
 	hyconfig "laz/internal/common/protocol/hysteria/config"
 	"laz/internal/common/util"
@@ -17,6 +16,8 @@ import (
 	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/agent/provisioning/uninstall"
 	"laz/internal/server/common/model"
+
+	"gopkg.in/yaml.v3"
 )
 
 func (s *Service) Apply(ctx context.Context, p operations.CascadeUpdate) error {
@@ -130,20 +131,20 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 				return e
 			}
 			script += writeFile(spec.Target, string(raw))
-			script += "ln -sfn " + provisioning.ShellQuote(spec.Target) + " " + provisioning.ShellQuote(domain.Directory+"/"+spec.Link) + "\n"
+			script += "ln -sfn " + util.ShellQuote(spec.Target) + " " + util.ShellQuote(domain.Directory+"/"+spec.Link) + "\n"
 		}
 		if !found {
 			if spec.Name == "masque" {
 				script += stopMasqueForTransportChange("")
 			}
-			script += "rm -f " + provisioning.ShellQuote(domain.Directory+"/"+spec.Link) + "\n"
+			script += "rm -f " + util.ShellQuote(domain.Directory+"/"+spec.Link) + "\n"
 			service := "awg-quick@awg0"
 			if spec.Name == "masque" {
 				service = "laz-masque"
 			}
 			script += "rm -f /etc/systemd/system/" + service + ".service.d/60-lazgate-cascade.conf\n"
 			script += checkRestartDropIn(service, domain.SourceRestartDependency)
-			script += "rm -f " + provisioning.ShellQuote(restartDropInPath(service)) + "\n"
+			script += "rm -f " + util.ShellQuote(restartDropInPath(service)) + "\n"
 		}
 	}
 	for _, src := range sources {
@@ -344,10 +345,10 @@ fi
 func stopMasqueForTransportChange(target string) string {
 	check := "test -f " + domain.MasqueCascadeDropIn
 	if target != "" {
-		check = "! printf '%s' " + provisioning.ShellQuote(target) + " | cmp -s - " + domain.MasqueCascadeDropIn
+		check = "! printf '%s' " + util.ShellQuote(target) + " | cmp -s - " + domain.MasqueCascadeDropIn
 	}
-	known := "printf '%s' " + provisioning.ShellQuote(domain.SourceDependency) + " | cmp -s - " + domain.MasqueCascadeDropIn
-	marked := "printf '%s' " + provisioning.ShellQuote(domain.MasqueTransportUnit) + " | cmp -s - " + domain.MasqueCascadeDropIn
+	known := "printf '%s' " + util.ShellQuote(domain.SourceDependency) + " | cmp -s - " + domain.MasqueCascadeDropIn
+	marked := "printf '%s' " + util.ShellQuote(domain.MasqueTransportUnit) + " | cmp -s - " + domain.MasqueCascadeDropIn
 	return "if test -L " + domain.MasqueCascadeDropIn + "; then echo 'Unsafe MASQUE cascade override' >&2; exit 1; fi\n" +
 		"if " + check + "; then\n" +
 		" if test -f " + domain.MasqueCascadeDropIn + " && ! { " + known + " || " + marked + "; }; then echo 'Unrecognized MASQUE cascade override' >&2; exit 1; fi\n" +
@@ -369,7 +370,7 @@ sync -f "$tmp"
 mv -fT "$tmp" %s
 sync -f %s
 )
-`, tunnelConfigPath, provisioning.ShellQuote(conf), tunnelConfigPath, tunnelConfigPath)
+`, tunnelConfigPath, util.ShellQuote(conf), tunnelConfigPath, tunnelConfigPath)
 }
 
 // syncconf preserves the device and its routing rules while replacing peers.
@@ -426,7 +427,7 @@ func (s *Service) VerifyRouting(ctx context.Context, p operations.CascadeUpdate)
 		if active {
 			script += "test -s /etc/lazgate-cascade/conf.json\nip -4 rule show | grep -q 'lookup 51823'\niptables -w 10 -t mangle -C PREROUTING -j LZC_IN\n"
 			script += "/usr/local/bin/lazgate-cascade-utils verify-transport\n"
-			script += "masque_before=" + provisioning.ShellQuote(backupDir(p)+"/active-laz-masque") + "\n" + verifyMasqueTransport
+			script += "masque_before=" + util.ShellQuote(backupDir(p)+"/active-laz-masque") + "\n" + verifyMasqueTransport
 		} else {
 			script += "if iptables -w 10 -t mangle -C PREROUTING -j LZC_IN 2>/dev/null; then exit 1; fi\n"
 		}

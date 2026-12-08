@@ -203,7 +203,7 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 				return err
 			}
 			if shared {
-				route, err := managedweb.ACMERoute(managedweb.HysteriaRoute, state.PublicDomain, "127.0.0.1:28263")
+				route, err := managedweb.ACMERoute(managedweb.HysteriaRoute, state.PublicDomain)
 				if err != nil {
 					return err
 				}

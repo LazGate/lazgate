@@ -79,7 +79,7 @@ func ParticipantVPNTransit(ctx context.Context, run RunCommand, iface string, ne
 	if link == "" {
 		return nil, fmt.Errorf("unknown cascade participant interface %s", iface)
 	}
-	qLink, qTarget := ShellQuote(link), ShellQuote(target)
+	qLink, qTarget := util.ShellQuote(link), util.ShellQuote(target)
 	raw, err := run(ObservationContext(ctx), "set -eu\nif test -e "+qLink+" || test -L "+qLink+"; then\n"+
 		"test -L "+qLink+"\ntest \"$(readlink "+qLink+")\" = "+qTarget+"\n"+
 		"test ! -L "+qTarget+"\ntest \"$(stat -c '%u' "+qTarget+")\" = 0\ncat "+qTarget+"\nfi\n")
@@ -153,7 +153,7 @@ func VPNTransitChanged(ctx context.Context, run RunCommand, component uninstall.
 	// The first sweep after a LazGate upgrade may precede delivery of the
 	// current lifecycle script. Skip its inventory until the journaled
 	// reconciliation has installed the version to the host.
-	raw, err := run(ObservationContext(ctx), "if test -x "+ShellQuote(procedure)+"; then\n"+script+"else\nprintf '%s\\n' unavailable\nfi\n")
+	raw, err := run(ObservationContext(ctx), "if test -x "+util.ShellQuote(procedure)+"; then\n"+script+"else\nprintf '%s\\n' unavailable\nfi\n")
 	if err != nil {
 		return false, err
 	}

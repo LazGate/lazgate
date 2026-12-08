@@ -10,9 +10,10 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/crypto/ssh"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning/uninstall"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // RunUninstall uses a root systemd executor, never the removable VPN agent.
@@ -27,7 +28,7 @@ func RunUninstall(ctx context.Context, conn *ssh.Client, component uninstall.Com
 		return err
 	}
 	if marker, ok := ctx.Value(operationMarkerContextKey{}).(operationMarkerContext); ok {
-		script = "export LAZGATE_OPERATION_ID=" + ShellQuote(marker.ID.String()) + "\nexport LAZGATE_OPERATION_KIND=" + ShellQuote(marker.Kind) + "\nexport LAZGATE_OPERATION_MARKER_SOURCE=" + ShellQuote(base64.StdEncoding.EncodeToString([]byte(operationMarkerSource))) + "\n" + script
+		script = "export LAZGATE_OPERATION_ID=" + util.ShellQuote(marker.ID.String()) + "\nexport LAZGATE_OPERATION_KIND=" + util.ShellQuote(marker.Kind) + "\nexport LAZGATE_OPERATION_MARKER_SOURCE=" + util.ShellQuote(base64.StdEncoding.EncodeToString([]byte(operationMarkerSource))) + "\n" + script
 	}
 	if replacement := ReinstallationFromContext(ctx); !replacement.Next.IsZero() {
 		if !replacement.PriorOperation.IsZero() {
@@ -35,20 +36,20 @@ func RunUninstall(ctx context.Context, conn *ssh.Client, component uninstall.Com
 			if e != nil {
 				return e
 			}
-			script = "export LAZGATE_REINSTALL_ANCESTORS=" + ShellQuote(string(ancestors)) + "\n" + script
-			script = "export LAZGATE_REINSTALL_PRIOR_OPERATION=" + ShellQuote(replacement.PriorOperation.String()) + "\nexport LAZGATE_REINSTALL_PRIOR_ID=" + ShellQuote(replacement.PriorReplacement.String()) + "\n" + script
+			script = "export LAZGATE_REINSTALL_ANCESTORS=" + util.ShellQuote(string(ancestors)) + "\n" + script
+			script = "export LAZGATE_REINSTALL_PRIOR_OPERATION=" + util.ShellQuote(replacement.PriorOperation.String()) + "\nexport LAZGATE_REINSTALL_PRIOR_ID=" + util.ShellQuote(replacement.PriorReplacement.String()) + "\n" + script
 		}
-		script = "export LAZGATE_REINSTALL_NEXT=" + ShellQuote(replacement.Next.String()) + "\n" + script
+		script = "export LAZGATE_REINSTALL_NEXT=" + util.ShellQuote(replacement.Next.String()) + "\n" + script
 	}
 	if lineage, ok := ctx.Value(installationCleanupKey{}).([]ReinstallationOwner); ok {
 		raw, e := json.Marshal(lineage)
 		if e != nil {
 			return e
 		}
-		script = "export LAZGATE_CLEANUP_LINEAGE=" + ShellQuote(string(raw)) + "\n" + script
+		script = "export LAZGATE_CLEANUP_LINEAGE=" + util.ShellQuote(string(raw)) + "\n" + script
 	}
 	unit := "lazgate-cleanup-" + installation.String()
-	command := "systemd-run --quiet --wait --pipe --collect --unit=" + ShellQuote(unit) + " --property=TimeoutStartSec=30min /bin/sh -c " + ShellQuote(script)
+	command := "systemd-run --quiet --wait --pipe --collect --unit=" + util.ShellQuote(unit) + " --property=TimeoutStartSec=30min /bin/sh -c " + util.ShellQuote(script)
 	if conn.User() != "root" {
 		command = "sudo -n " + command
 	}

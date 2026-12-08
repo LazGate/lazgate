@@ -61,7 +61,7 @@ func RunVPNSettingsRecovery(ctx context.Context, source any, component uninstall
 	default:
 		return "", fmt.Errorf("unknown VPN settings recovery action %q", action)
 	}
-	script += "/bin/sh " + ShellQuote(path) + " settings-" + action + " " + installation.String() + " " + operation.String() + "\n"
+	script += "/bin/sh " + util.ShellQuote(path) + " settings-" + action + " " + installation.String() + " " + operation.String() + "\n"
 	raw, err := run(ctx, script)
 	if err != nil {
 		return "", err

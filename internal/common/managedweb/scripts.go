@@ -219,7 +219,7 @@ cat >"$tx/next" <<'LAZGATE_HYSTERIA'
 # LazGate route owner: hysteria
 http://` + domain + ` {
   handle /.well-known/acme-challenge/* {
-    reverse_proxy ` + ACMEAddress + `
+    reverse_proxy ` + HysteriaACMEAddress + `
   }
   handle {
     redir https://` + domain + `{uri} permanent

@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	awgconfig "laz/internal/common/protocol/amnezia/config"
-	"laz/internal/common/util"
 	nativeawg "laz/internal/server/agent/amnezia/config"
 	"laz/internal/server/common/model"
 )
@@ -79,16 +78,4 @@ func renderProfile(config model.AmneziaWGNodeConfig, lines []string) string {
 		}
 	}
 	return strings.Join(out, "\n")
-}
-
-func NewAmneziaExport(connectionID util.UUID, name string, conf string) model.ConfigExport {
-	return model.ConfigExport{
-		ConnectionID: connectionID,
-		Kind:         model.ConfigAmneziaConf,
-		Slug:         "awg-conf",
-		Name:         nativeawg.DefaultString(name, "AmneziaWG .conf"),
-		Client:       "amneziawg",
-		ContentType:  "text/plain; charset=utf-8",
-		Config:       conf,
-	}
 }

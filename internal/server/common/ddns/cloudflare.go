@@ -16,7 +16,7 @@ type CloudflareClient struct {
 }
 
 func NewCloudflare() *CloudflareClient {
-	return &CloudflareClient{client: NewDynv6().client, base: "https://api.cloudflare.com/client/v4"}
+	return &CloudflareClient{client: newProviderHTTPClient(), base: "https://api.cloudflare.com/client/v4"}
 }
 
 type cfZone struct {

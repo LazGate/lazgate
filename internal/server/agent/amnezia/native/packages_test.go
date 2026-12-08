@@ -3,13 +3,12 @@ package native
 import (
 	"context"
 	"fmt"
+	"laz/internal/common/util"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
-
-	agentprovisioning "laz/internal/server/agent/provisioning"
 )
 
 func TestAWGPackageProfiles(t *testing.T) {
@@ -23,7 +22,7 @@ func TestAWGPackageProfiles(t *testing.T) {
 			if pkg.SHA256.IsZero() {
 				t.Fatal("invalid SHA256")
 			}
-			if !strings.Contains(awgSelectPlatformScript(), agentprovisioning.ShellQuote(pkg.SHA256.String())) {
+			if !strings.Contains(awgSelectPlatformScript(), util.ShellQuote(pkg.SHA256.String())) {
 				t.Fatal("package checksum missing from shell script")
 			}
 			if !strings.HasPrefix(pkg.URL, "https://ppa.launchpadcontent.net/amnezia/ppa/ubuntu/pool/") || !strings.Contains(pkg.URL, pkg.Version) || !strings.Contains(pkg.Version, "ubuntu"+platform.Release+".1") {

@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	MasqueServerRelease = "v0.2.0+masque.0.15.0"
+	MasqueServerRelease = "v0.1.1+masque.0.15.0"
 	MasqueServerPath    = "/usr/local/bin/laz-masque-server"
 	MasqueConfigPath    = "/etc/masque/masque.toml"
 	MasqueCascadeDropIn = "/etc/systemd/system/laz-masque.service.d/60-lazgate-cascade.conf"

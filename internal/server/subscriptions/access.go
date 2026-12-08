@@ -2,7 +2,6 @@ package subscriptions
 
 import (
 	"crypto/subtle"
-	"errors"
 	"time"
 
 	digest "laz/internal/common/digest"
@@ -10,11 +9,9 @@ import (
 	"laz/internal/common/util"
 	"laz/internal/server/common/apperrors"
 	"laz/internal/server/common/model"
-	"laz/internal/server/common/storageerrors"
 )
 
 type AccessStore interface {
-	GetConnectionSubscriptionToken(util.UUID) (model.ConnectionSubscriptionToken, error)
 	GetConnectionSubscriptionTokenByHash(digest.SHA256) (model.ConnectionSubscriptionToken, error)
 	GetConnection(util.UUID) (model.Connection, error)
 	GetUser(util.UUID) (model.User, error)
@@ -23,32 +20,6 @@ type AccessStore interface {
 type Access struct{ store AccessStore }
 
 func NewAccess(st AccessStore) *Access { return &Access{store: st} }
-func (a *Access) TokenByID(id util.UUID) (model.ConnectionSubscriptionToken, bool, error) {
-	token, err := a.store.GetConnectionSubscriptionToken(id)
-	if errors.Is(err, storageerrors.ErrNotFound) {
-		return model.ConnectionSubscriptionToken{}, false, nil
-	}
-	if err != nil {
-		return model.ConnectionSubscriptionToken{}, false, err
-	}
-	if token.Status != model.StatusActive {
-		return model.ConnectionSubscriptionToken{}, false, nil
-	}
-	if !token.ExpiresAt.IsZero() && time.Now().UTC().After(token.ExpiresAt) {
-		return model.ConnectionSubscriptionToken{}, false, nil
-	}
-	connection, err := a.store.GetConnection(token.ConnectionID)
-	if err != nil || connection.DesiredStatus != model.ConnectionStatusActive {
-		return model.ConnectionSubscriptionToken{}, false, nil
-	}
-	user, err := a.store.GetUser(connection.UserID)
-	if err != nil || user.Status != model.UserStatusActive {
-		return model.ConnectionSubscriptionToken{}, false, nil
-	}
-	_ = a.store.TouchConnectionSubscriptionToken(token.ID)
-	return token, true, nil
-}
-
 func (a *Access) Authenticate(raw string) (model.ConnectionSubscriptionToken, error) {
 	if raw == "" {
 		return model.ConnectionSubscriptionToken{}, apperrors.Failure{Kind: apperrors.Unauthenticated, Message: "token is required"}

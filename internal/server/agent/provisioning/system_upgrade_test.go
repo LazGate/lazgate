@@ -42,7 +42,7 @@ exit 0`,
 					t.Fatal(err)
 				}
 			}
-			body := strings.ReplaceAll(upgradeJob("test-upgrade", ShellQuote(dir)), uninstall.HostLockScript, "exec 7>"+ShellQuote(filepath.Join(dir, "execution.lock"))+"\nflock 7\n")
+			body := strings.ReplaceAll(upgradeJob("test-upgrade", util.ShellQuote(dir)), uninstall.HostLockScript, "exec 7>"+util.ShellQuote(filepath.Join(dir, "execution.lock"))+"\nflock 7\n")
 			body = strings.NewReplacer("/proc/sys/kernel/random/boot_id", filepath.Join(dir, "boot"), "/var/run/reboot-required", filepath.Join(dir, "reboot-required")).Replace(body)
 			write("job", body)
 			run := func() error {

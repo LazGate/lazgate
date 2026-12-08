@@ -32,9 +32,9 @@ func OperationMarkerScript(action, kind string, id util.UUID, previous ...util.U
 	if len(previous) > 1 || len(previous) == 1 && ((action != "claim" && action != "replace") || previous[0].IsZero()) {
 		return "", errors.New("invalid operation marker transfer")
 	}
-	args := ShellQuote(action) + " " + ShellQuote(kind) + " " + ShellQuote(id.String())
+	args := util.ShellQuote(action) + " " + util.ShellQuote(kind) + " " + util.ShellQuote(id.String())
 	if len(previous) == 1 {
-		args += " " + ShellQuote(previous[0].String())
+		args += " " + util.ShellQuote(previous[0].String())
 	}
 	lock := hostlock.Script
 	if action == "check" {
@@ -73,5 +73,5 @@ func OperationMarkerClaimScript(action, kind string, id, previous util.UUID, bas
 	if previous.IsZero() {
 		args = " ''"
 	}
-	return strings.Replace(script, " <<'LAZGATE_OPERATION_MARKER'", args+" "+ShellQuote(baseline.String())+" <<'LAZGATE_OPERATION_MARKER'", 1), nil
+	return strings.Replace(script, " <<'LAZGATE_OPERATION_MARKER'", args+" "+util.ShellQuote(baseline.String())+" <<'LAZGATE_OPERATION_MARKER'", 1), nil
 }

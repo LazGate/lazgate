@@ -72,25 +72,25 @@ systemctl restart "$timer.timer"
 `
 	for _, scenario := range []string{"partial delivery", "decision unavailable", "no commit before deadline"} {
 		group, link := util.New().String(), util.New().String()
-		vpnGroup := "/bin/sh " + quote(vpnPath) + " settings-group-"
-		peerGroup := "/bin/sh " + quote(cascadePath) + " settings-group-"
-		vpnSettings := "/bin/sh " + quote(vpnPath) + " settings-"
-		cascadeSettings := "/bin/sh " + quote(cascadePath) + " cascade-settings-"
+		vpnGroup := "/bin/sh " + util.ShellQuote(vpnPath) + " settings-group-"
+		peerGroup := "/bin/sh " + util.ShellQuote(cascadePath) + " settings-group-"
+		vpnSettings := "/bin/sh " + util.ShellQuote(vpnPath) + " settings-"
+		cascadeSettings := "/bin/sh " + util.ShellQuote(cascadePath) + " cascade-settings-"
 		installation := owner.String() + " " + group
 		run(vpn, vpnGroup+"init "+group+" | grep -Fx 'LAZGATE_DECISION pending'\n")
 		public := strings.Split(run(cascade, peerGroup+"key "+group+"\n"), "\n")
 		readerKey := strings.TrimPrefix(public[len(public)-1], "LAZGATE_GROUP_KEY ")
-		run(vpn, vpnGroup+"authorize "+group+" lazgate-hysteria-agent "+quote(readerKey)+"\n")
-		run(cascade, peerGroup+"endpoint "+group+" "+quote(address)+" 22 lazgate-hysteria-agent "+quote(hostKey)+" | grep -Fx 'LAZGATE_DECISION pending'\n")
+		run(vpn, vpnGroup+"authorize "+group+" lazgate-hysteria-agent "+util.ShellQuote(readerKey)+"\n")
+		run(cascade, peerGroup+"endpoint "+group+" "+util.ShellQuote(address)+" 22 lazgate-hysteria-agent "+util.ShellQuote(hostKey)+" | grep -Fx 'LAZGATE_DECISION pending'\n")
 		peerFiles := "/var/lib/lazgate/settings-groups/" + group
 		run(cascade, "ssh -F /dev/null -n -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "+
-			"-o HostKeyAlias=lazgate-settings-authority -o UserKnownHostsFile="+quote(peerFiles+"/known-hosts")+" -i "+quote(peerFiles+"/read-key")+
-			" "+quote("lazgate-hysteria-agent@"+address)+" 'printf unexpected-command' | grep -Fx 'LAZGATE_DECISION pending'\n")
+			"-o HostKeyAlias=lazgate-settings-authority -o UserKnownHostsFile="+util.ShellQuote(peerFiles+"/known-hosts")+" -i "+util.ShellQuote(peerFiles+"/read-key")+
+			" "+util.ShellQuote("lazgate-hysteria-agent@"+address)+" 'printf unexpected-command' | grep -Fx 'LAZGATE_DECISION pending'\n")
 		run(vpn, "printf 'old VPN port\n' >/etc/hysteria/config.yaml\nexport LAZGATE_SETTINGS_GROUP="+group+"\n"+
 			vpnSettings+"begin-group "+installation+"\nprintf 'new VPN port\n' >/etc/hysteria/config.yaml\n")
 		run(cascade, "export LAZGATE_SETTINGS_GROUP="+group+"\ninstall -d -m 700 /var/lib/lazgate-cascade/operations/"+link+"\n"+
 			"touch /var/lib/lazgate-cascade/operations/"+link+"/ready\nprintf 'new cascade endpoint\n' >/tmp/group-endpoint\n"+
-			"printf '%s\n' "+quote("printf 'old cascade endpoint\n' >/tmp/group-endpoint")+" | "+cascadeSettings+"arm "+link+"\n"+
+			"printf '%s\n' "+util.ShellQuote("printf 'old cascade endpoint\n' >/tmp/group-endpoint")+" | "+cascadeSettings+"arm "+link+"\n"+
 			cascadeSettings+"vote "+link+" | grep -Fx 'LAZGATE_SETTINGS prepared'\n")
 		expected, vpnContent, cascadeContent := "rolled-back", "old VPN port", "old cascade endpoint"
 		if scenario != "no commit before deadline" {
@@ -116,9 +116,9 @@ systemctl restart "$timer.timer"
 		}
 		run(vpn, "timer=lazgate-settings-hysteria-"+group+"\n"+startTimer)
 		run(vpn, "for i in $(seq 1 60); do if "+vpnSettings+"status "+installation+" | grep -Fx 'LAZGATE_SETTINGS "+expected+"'; then break; fi; sleep .2; done\n"+
-			vpnSettings+"status "+installation+" | grep -Fx 'LAZGATE_SETTINGS "+expected+"'\ngrep -Fx "+quote(vpnContent)+" /etc/hysteria/config.yaml\n")
+			vpnSettings+"status "+installation+" | grep -Fx 'LAZGATE_SETTINGS "+expected+"'\ngrep -Fx "+util.ShellQuote(vpnContent)+" /etc/hysteria/config.yaml\n")
 		run(cascade, "for i in $(seq 1 110); do if "+cascadeSettings+"check "+link+" | grep -Fx 'LAZGATE_SETTINGS "+expected+"'; then break; fi; sleep .2; done\n"+
-			cascadeSettings+"check "+link+" | grep -Fx 'LAZGATE_SETTINGS "+expected+"'\ngrep -Fx "+quote(cascadeContent)+" /tmp/group-endpoint\n")
+			cascadeSettings+"check "+link+" | grep -Fx 'LAZGATE_SETTINGS "+expected+"'\ngrep -Fx "+util.ShellQuote(cascadeContent)+" /tmp/group-endpoint\n")
 		run(vpn, vpnGroup+"revoke "+group+" lazgate-hysteria-agent\ncmp /tmp/group-admin-key.pub /home/lazgate-hysteria-agent/.ssh/authorized_keys\n")
 		t.Logf("%s — %s: VPN %q and cascade %q", scenario, expected, vpnContent, cascadeContent)
 	}

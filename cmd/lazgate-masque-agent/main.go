@@ -11,6 +11,7 @@ import (
 
 	"laz/internal/agent/masque"
 	"laz/internal/agent/masque/config"
+	"laz/internal/common/agentlayout"
 	"laz/internal/common/diagnostics"
 )
 
@@ -18,7 +19,7 @@ var version = "dev"
 
 func main() {
 	diagnostics.ConfigureLogging()
-	path := flag.String("config", "/etc/lazgate-masque-agent/config.yaml", "path to MASQUE agent configuration")
+	path := flag.String("config", agentlayout.Masque.Config(), "path to MASQUE agent configuration")
 	showVersion := flag.Bool("version", false, "print version")
 	flag.Parse()
 	if *showVersion {

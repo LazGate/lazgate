@@ -12,7 +12,6 @@ import (
 	domain "laz/internal/common/protocol/cascade"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/operations"
-	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/agent/provisioning/uninstall"
 )
 
@@ -47,7 +46,7 @@ systemctl start hysteria-server
 `
 	restore := base64.StdEncoding.EncodeToString([]byte(restoreScript(job, true)))
 	body := setup + backupScript(job, true) + uninstall.PrepareScript(uninstall.Cascade) +
-		"printf '%s' " + provisioning.ShellQuote(restore) + " | base64 -d | " + cascadeSettingsCommand(job, "arm") + "\n" +
+		"printf '%s' " + util.ShellQuote(restore) + " | base64 -d | " + cascadeSettingsCommand(job, "arm") + "\n" +
 		"unit=lazgate-settings-cascade-" + job.OperationID.String() + "\n" +
 		`systemctl is-enabled --quiet "$unit.timer"
 systemctl is-active --quiet "$unit.timer"

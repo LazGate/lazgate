@@ -213,3 +213,20 @@ func TestCertificateCancellationWaitsForQueuedSystemdJob(t *testing.T) {
 		})
 	}
 }
+
+func TestCertificateScriptPreservesRequestedDomain(t *testing.T) {
+	const domain = "lazgate-masque.example"
+	for _, profile := range []string{"hysteria", "masque"} {
+		t.Run(profile, func(t *testing.T) {
+			for _, shared := range []bool{false, true} {
+				script, err := CertificateScript(profile, domain, shared)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(script, " -d '"+domain+"'\n") || !strings.Contains(script, "--cert-name lazgate-"+profile+"-") {
+					t.Fatalf("wrong Certbot domain or certificate profile (shared Caddy: %t)", shared)
+				}
+			}
+		})
+	}
+}

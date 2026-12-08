@@ -52,7 +52,13 @@ test:
 vet:
 	go vet ./...
 
-check: frontend frontend-test generate test vet updates-check
+check:
+	$(MAKE) frontend
+	$(MAKE) frontend-test
+	$(MAKE) generate
+	$(MAKE) test
+	$(MAKE) vet
+	$(MAKE) updates-check
 
 .PHONY: installer installer-check
 installer:

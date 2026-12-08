@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"strings"
+	"sync"
 
 	"laz/internal/common/util"
 	"laz/internal/server/common/access"
@@ -12,8 +13,10 @@ import (
 
 type Service struct {
 	*access.Service
-	store   Store
-	manager ConnectionManager
+	store      Store
+	manager    ConnectionManager
+	creationMu sync.Mutex
+	creating   map[util.UUID]chan struct{}
 }
 
 type Store interface {
@@ -56,7 +59,45 @@ type ConnectionResult struct {
 	Err        error
 }
 
+// beginCreation serializes self-service enrollment for each user in the server
+// process. The quota and existing group membership are read after acquiring it.
+func (s *Service) beginCreation(ctx context.Context, userID util.UUID) (func(), error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		s.creationMu.Lock()
+		done := s.creating[userID]
+		if done == nil {
+			done = make(chan struct{})
+			if s.creating == nil {
+				s.creating = make(map[util.UUID]chan struct{})
+			}
+			s.creating[userID] = done
+			s.creationMu.Unlock()
+			return func() {
+				s.creationMu.Lock()
+				delete(s.creating, userID)
+				close(done)
+				s.creationMu.Unlock()
+			}, nil
+		}
+		s.creationMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-done:
+		}
+	}
+}
+
 func (s *Service) CreateConnections(ctx context.Context, input CreateConnectionInput) (CreateConnectionResult, error) {
+	release, err := s.beginCreation(ctx, input.UserID)
+	if err != nil {
+		return CreateConnectionResult{}, err
+	}
+	defer release()
+
 	user, err := s.store.GetUser(input.UserID)
 	if err != nil {
 		return CreateConnectionResult{}, err

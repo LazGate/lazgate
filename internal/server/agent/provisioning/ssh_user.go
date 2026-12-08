@@ -3,11 +3,12 @@ package provisioning
 import (
 	"errors"
 	"fmt"
-	"golang.org/x/crypto/ssh"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning/uninstall"
 	"regexp"
 	"strings"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // SSHUserScript provisions the persistent management identity after host trust
@@ -30,7 +31,7 @@ chmod 600 /home/%[1]s/.ssh/authorized_keys
 printf '%%s\n' '%[1]s ALL=(root) NOPASSWD:ALL' >/etc/sudoers.d/%[1]s
 chmod 440 /etc/sudoers.d/%[1]s
 visudo -cf /etc/sudoers.d/%[1]s
-`, user, ShellQuote(publicKey)), nil
+`, user, util.ShellQuote(publicKey)), nil
 }
 
 // OwnBootstrap serializes claims across protocols on a host. The owner marker is
@@ -58,7 +59,7 @@ else
 %s
 fi
 %s
-`, namespace, ShellQuote(owner.String()), guard, uninstall.PrepareInstallationScript(component, owner)+uninstall.PrepareScript(uninstall.Caddy)+body), nil
+`, namespace, util.ShellQuote(owner.String()), guard, uninstall.PrepareInstallationScript(component, owner)+uninstall.PrepareScript(uninstall.Caddy)+body), nil
 }
 
 func SSHPublicKey(privateKey string) (string, error) {

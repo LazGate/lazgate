@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"laz/internal/common/diagnostics"
+	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/common/model"
 	"strings"
@@ -81,6 +82,6 @@ func (c *Client) InstallerRunning(ctx context.Context) (bool, error) {
 
 func (c *Client) CancelStages(ctx context.Context) (bool, error) {
 	return provisioning.CancelStages(ctx, func(ctx context.Context, script string) (string, error) {
-		return c.runSSH(ctx, "sudo -n sh -c "+provisioning.ShellQuote(script))
+		return c.runSSH(ctx, "sudo -n sh -c "+util.ShellQuote(script))
 	})
 }

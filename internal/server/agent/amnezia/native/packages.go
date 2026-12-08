@@ -2,6 +2,7 @@ package native
 
 import (
 	"fmt"
+	"laz/internal/common/util"
 	"strings"
 
 	digest "laz/internal/common/digest"
@@ -59,7 +60,7 @@ func awgSelectPlatformScript() string {
 			name string
 			pkg  awgPackage
 		}{{"tools", platform.Tools}, {"dkms", platform.DKMS}} {
-			fmt.Fprintf(&out, "%s_version=%s\n%s_url=%s\n%s_sha256=%s\n", entry.name, agentprovisioning.ShellQuote(entry.pkg.Version), entry.name, agentprovisioning.ShellQuote(entry.pkg.URL), entry.name, agentprovisioning.ShellQuote(entry.pkg.SHA256.String()))
+			fmt.Fprintf(&out, "%s_version=%s\n%s_url=%s\n%s_sha256=%s\n", entry.name, util.ShellQuote(entry.pkg.Version), entry.name, util.ShellQuote(entry.pkg.URL), entry.name, util.ShellQuote(entry.pkg.SHA256.String()))
 		}
 		out.WriteString(";;\n")
 	}

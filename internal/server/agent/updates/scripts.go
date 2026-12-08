@@ -15,7 +15,6 @@ import (
 //go:embed executor.py
 var executorSource string
 
-func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 func pythonSource() string {
 	source, _ := json.Marshal(uninstall.PythonSource())
 	executor, _ := json.Marshal(executorSource)
@@ -31,7 +30,7 @@ func pythonScript(source string, args ...string) string {
 	}
 	command := "python3 -"
 	for _, arg := range args {
-		command += " " + quote(arg)
+		command += " " + util.ShellQuote(arg)
 	}
 	return command + " <<'" + delimiter + "'\n" + source + "\n" + delimiter + "\n"
 }

@@ -8,11 +8,6 @@ import (
 	"laz/internal/common/util"
 )
 
-// UFWListenerProcedure invokes the versioned lifecycle under its host lock.
-func UFWListenerProcedure(installation util.UUID, family firewall.Family, action string, port uint16, digest [32]byte, marker util.UUID) (string, error) {
-	return ProtocolUFWListenerProcedure(Hysteria, installation, family, firewall.UDP, action, port, digest, marker)
-}
-
 func ProtocolUFWListenerProcedure(component Component, installation util.UUID, family firewall.Family, transport firewall.Transport, action string, port uint16, digest [32]byte, marker util.UUID) (string, error) {
 	if transport != firewall.UDP && transport != firewall.TCP {
 		return "", fmt.Errorf("invalid UFW listener transport")
@@ -30,7 +25,7 @@ func OpenPlannedUFWRule(component Component, installation util.UUID, flow firewa
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSuffix(script, "\n") + " " + quote(string(mode)) + "\n", nil
+	return strings.TrimSuffix(script, "\n") + " " + util.ShellQuote(string(mode)) + "\n", nil
 }
 
 // OpenSettingsUFWListener permits a verified listener of the same installation
@@ -46,34 +41,16 @@ func OpenSettingsUFWListener(component Component, installation util.UUID, flow f
 	return strings.TrimSuffix(line, "\n") + " settings\n", nil
 }
 
-// HysteriaWebUFWProcedure admits a socket of a verified managed service or
-// retires a wildcard rule after the replacement addresses were planned.
-func HysteriaWebUFWProcedure(installation util.UUID, flow firewall.Flow, action string, digest [32]byte, mode firewall.UFWMode, scope string, binds []string) (string, error) {
+// OpenHysteriaWebUFW admits a verified managed Hysteria web listener.
+func OpenHysteriaWebUFW(installation util.UUID, flow firewall.Flow, digest [32]byte, mode firewall.UFWMode, scope string) (string, error) {
 	if flow.Transport != firewall.TCP || flow.Direction != firewall.Incoming {
 		return "", fmt.Errorf("invalid Hysteria web flow")
 	}
-	switch action {
-	case "open":
-		line, err := OpenPlannedUFWRule(Hysteria, installation, flow, digest, mode)
-		if err != nil {
-			return "", err
-		}
-		return strings.TrimSuffix(line, "\n") + " " + quote(scope) + "\n", nil
-	case "retire-rebound":
-		if digest == [32]byte{} || mode != firewall.UFWActive && mode != firewall.UFWInactive {
-			return "", fmt.Errorf("invalid Hysteria web retirement")
-		}
-		line, err := UFWFlowProcedure(Hysteria, installation, flow, action, digest, util.UUID{})
-		if err != nil {
-			return "", err
-		}
-		line = strings.TrimSuffix(line, "\n") + fmt.Sprintf(" %x %s", digest, quote(string(mode)))
-		for _, bind := range binds {
-			line += " " + quote(bind)
-		}
-		return line + "\n", nil
+	line, err := OpenPlannedUFWRule(Hysteria, installation, flow, digest, mode)
+	if err != nil {
+		return "", err
 	}
-	return "", fmt.Errorf("invalid Hysteria web UFW action")
+	return strings.TrimSuffix(line, "\n") + " " + util.ShellQuote(scope) + "\n", nil
 }
 
 func UFWFlowProcedure(component Component, installation util.UUID, flow firewall.Flow, action string, digest [32]byte, marker util.UUID) (string, error) {
@@ -115,13 +92,13 @@ func ufwRetireRoutesProcedure(component Component, installation util.UUID, retai
 	if err != nil {
 		return "", err
 	}
-	args := []string{"/bin/sh", quote(path), action, quote(installation.String())}
+	args := []string{"/bin/sh", util.ShellQuote(path), action, util.ShellQuote(installation.String())}
 	for _, flow := range retain {
 		scope, err := UFWRouteScope(flow)
 		if err != nil {
 			return "", err
 		}
-		args = append(args, quote(scope))
+		args = append(args, util.ShellQuote(scope))
 	}
 	return strings.Join(args, " ") + "\n", nil
 }
@@ -144,14 +121,14 @@ func scopedUFWProcedure(component Component, installation util.UUID, family fire
 	if err != nil {
 		return "", err
 	}
-	args := []string{"/bin/sh", quote(path), "ufw-" + action, quote(installation.String()), fmt.Sprint(family), fmt.Sprint(port)}
+	args := []string{"/bin/sh", util.ShellQuote(path), "ufw-" + action, util.ShellQuote(installation.String()), fmt.Sprint(family), fmt.Sprint(port)}
 	switch action {
-	case "inspect", "inspect-established", "retire", "retire-unused", "retire-rebound", "retire-switch":
+	case "inspect", "inspect-established", "retire", "retire-unused", "retire-switch":
 	case "confirm":
 		if marker.IsZero() {
 			return "", fmt.Errorf("missing UFW confirmation receipt")
 		}
-		args = append(args, quote(marker.String()))
+		args = append(args, util.ShellQuote(marker.String()))
 	case "open":
 		if digest == [32]byte{} {
 			return "", fmt.Errorf("invalid UFW listener plan")
@@ -160,7 +137,7 @@ func scopedUFWProcedure(component Component, installation util.UUID, family fire
 	default:
 		return "", fmt.Errorf("unknown UFW listener lifecycle action")
 	}
-	return strings.Join(append(args, quote(scope)), " ") + "\n", nil
+	return strings.Join(append(args, util.ShellQuote(scope)), " ") + "\n", nil
 }
 
 func ListUFWRouteRecords(component Component, installation util.UUID) (string, error) {
@@ -171,5 +148,5 @@ func ListUFWRouteRecords(component Component, installation util.UUID) (string, e
 	if err != nil {
 		return "", err
 	}
-	return "/bin/sh " + quote(path) + " ufw-list-routes " + quote(installation.String()) + "\n", nil
+	return "/bin/sh " + util.ShellQuote(path) + " ufw-list-routes " + util.ShellQuote(installation.String()) + "\n", nil
 }

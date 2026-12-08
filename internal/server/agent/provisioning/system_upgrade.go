@@ -63,7 +63,7 @@ else
  systemctl start --no-block %[4]s.service
  echo RUNNING
 fi
-`, ShellQuote(dir), ShellQuote(base64.StdEncoding.EncodeToString([]byte(body))), ShellQuote(base64.StdEncoding.EncodeToString([]byte(unit))), name)
+`, util.ShellQuote(dir), util.ShellQuote(base64.StdEncoding.EncodeToString([]byte(body))), util.ShellQuote(base64.StdEncoding.EncodeToString([]byte(unit))), name)
 }
 
 func upgradeJob(name, dir string) string {
@@ -131,11 +131,11 @@ exit 1
 // Cancellation never kills dpkg. The remote job stops at the next safe boundary.
 func CancelUpgradeScript(id util.UUID) string {
 	dir := "/var/lib/lazgate-provisioning/" + id.String()
-	return "set -eu\nif test -d " + ShellQuote(dir) + "; then touch " + ShellQuote(dir+"/cancel-request") + "; fi\nif systemctl is-active --quiet lazgate-upgrade-" + id.String() + ".service || systemctl show -p ActiveState --value lazgate-upgrade-" + id.String() + ".service 2>/dev/null | grep -qx activating; then echo RUNNING; else echo STOPPED; fi\n"
+	return "set -eu\nif test -d " + util.ShellQuote(dir) + "; then touch " + util.ShellQuote(dir+"/cancel-request") + "; fi\nif systemctl is-active --quiet lazgate-upgrade-" + id.String() + ".service || systemctl show -p ActiveState --value lazgate-upgrade-" + id.String() + ".service 2>/dev/null | grep -qx activating; then echo RUNNING; else echo STOPPED; fi\n"
 }
 
 func ResetUpgradeScript(id util.UUID) string {
-	dir := ShellQuote("/var/lib/lazgate-provisioning/" + id.String())
+	dir := util.ShellQuote("/var/lib/lazgate-provisioning/" + id.String())
 	return `set -eu
 if test -d ` + dir + `; then
  exec 8>` + dir + `/lock

@@ -3,6 +3,7 @@ package provisioning
 import (
 	_ "embed"
 	"encoding/json"
+	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning/uninstall"
 )
 
@@ -31,6 +32,6 @@ func AgentBaselineScript(binary string) string {
 // MigrationBaselineScript transports the embedded executor on stdin. The
 // lifecycle source can exceed execve's per-argument size limit.
 func MigrationBaselineScript(component, manifest, binary string) string {
-	return "python3 - " + ShellQuote(component) + " " + ShellQuote(manifest) + " " + ShellQuote(binary) +
+	return "python3 - " + util.ShellQuote(component) + " " + util.ShellQuote(manifest) + " " + util.ShellQuote(binary) +
 		" <<'LAZGATE_BASELINE_PYTHON'\n" + BaselinePython() + "\nLAZGATE_BASELINE_PYTHON\n"
 }

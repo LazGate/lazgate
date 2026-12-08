@@ -13,6 +13,7 @@ import (
 	amneziaagent "laz/internal/agent/amnezia"
 	amneziaconfig "laz/internal/agent/amnezia/config"
 	"laz/internal/agent/amnezia/native"
+	"laz/internal/common/agentlayout"
 	"laz/internal/common/diagnostics"
 )
 
@@ -20,7 +21,7 @@ var version = "dev"
 
 func main() {
 	diagnostics.ConfigureLogging()
-	configPath := flag.String("config", "/etc/lazgate-amnezia-agent/config.yaml", "path to lazgate-amnezia-agent config")
+	configPath := flag.String("config", agentlayout.Amnezia.Config(), "path to lazgate-amnezia-agent config")
 	showVersion := flag.Bool("version", false, "print version")
 	restoreFirewall := flag.String("restore-firewall", "", "restore local GeoIP snapshot without contacting LazGate")
 	firewallInterface := flag.String("firewall-interface", "awg0", "VPN interface for firewall restore")

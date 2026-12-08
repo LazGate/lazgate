@@ -4,7 +4,6 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"fmt"
-	"strings"
 
 	"laz/internal/common/firewall"
 	"laz/internal/common/hostlock"
@@ -14,7 +13,7 @@ import (
 
 // ProcedureVersion is the version of the installation/removal contract, not
 // the upstream VPN release. Changing any embedded procedure requires a bump.
-const ProcedureVersion Version = "1.3.19"
+const ProcedureVersion Version = "1.3.20"
 
 //go:embed host.py
 var embeddedHostSource string
@@ -44,8 +43,6 @@ var hostSource = "UFW_CHANGE_SOURCE = __import__('base64').b64decode('" +
 // PythonSource exposes the existing lifecycle primitives to the host update executor.
 func PythonSource() string { return hostSource }
 
-func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-
 // HostLockScript uses a stable system inode, outside all removable state. FD 7
 // is inherited by nested installer scripts; reacquiring that descriptor is safe.
 const HostLockScript = hostlock.Script
@@ -54,7 +51,7 @@ func Script(component Component) (string, error) {
 	if !component.Valid() {
 		return "", fmt.Errorf("invalid component")
 	}
-	return "#!/bin/sh\nset -eu\nLAZGATE_PROCEDURE_PATH=$0\nexport LAZGATE_PROCEDURE_PATH\nexec python3 - " + quote(string(component)) + " \"$@\" 3<&0 <<'LAZGATE_UNINSTALL_PYTHON'\n" + hostSource + "\nLAZGATE_UNINSTALL_PYTHON\n", nil
+	return "#!/bin/sh\nset -eu\nLAZGATE_PROCEDURE_PATH=$0\nexport LAZGATE_PROCEDURE_PATH\nexec python3 - " + util.ShellQuote(string(component)) + " \"$@\" 3<&0 <<'LAZGATE_UNINSTALL_PYTHON'\n" + hostSource + "\nLAZGATE_UNINSTALL_PYTHON\n", nil
 }
 
 // PrepareScript transports the exact embedded release procedure over trusted
@@ -78,9 +75,9 @@ func prepareScript(component Component, owner string) string {
 	encoded := base64.StdEncoding.EncodeToString([]byte(script))
 	return "(\n" + HostLockScript + `procedure=$(mktemp /run/lazgate-uninstaller.XXXXXX)
 trap 'rm -f "$procedure"' EXIT
-printf '%s' ` + quote(encoded) + ` | base64 -d >"$procedure"
+printf '%s' ` + util.ShellQuote(encoded) + ` | base64 -d >"$procedure"
 chmod 700 "$procedure"
-/bin/sh "$procedure" prepare "$procedure" ` + quote(owner) + `
+/bin/sh "$procedure" prepare "$procedure" ` + util.ShellQuote(owner) + `
 rm -f "$procedure"
 trap - EXIT
 )
@@ -92,7 +89,7 @@ func FinishScript(component Component) string {
 	if err != nil {
 		panic(err)
 	}
-	return "/bin/sh " + quote(path) + " finish-install\n"
+	return "/bin/sh " + util.ShellQuote(path) + " finish-install\n"
 }
 
 func CleanupScript(component Component, installation util.UUID) (string, error) {
@@ -142,7 +139,7 @@ if hashlib.sha256(open(path,'rb').read()).hexdigest()!=expected: raise RuntimeEr
 os.execv('/bin/sh',['/bin/sh',path,'cleanup',installation])
 `
 	dispatcher = "import base64,types\nlife=types.ModuleType('lifecycle')\nexec(base64.b64decode('" + base64.StdEncoding.EncodeToString([]byte(hostSource)) + "'),life.__dict__)\nlife.recover_update_preparations()\n" + dispatcher
-	return "LAZGATE_ALLOW_UPDATE_CLEANUP=1\nexport LAZGATE_ALLOW_UPDATE_CLEANUP\n" + HostLockScript + "python3 -c 'exec(open(3).read())' " + quote(string(component)) + " " + quote(installation.String()) + " 3<<'LAZGATE_CLEANUP_DISPATCH'\n" + dispatcher + "\nLAZGATE_CLEANUP_DISPATCH\n", nil
+	return "LAZGATE_ALLOW_UPDATE_CLEANUP=1\nexport LAZGATE_ALLOW_UPDATE_CLEANUP\n" + HostLockScript + "python3 -c 'exec(open(3).read())' " + util.ShellQuote(string(component)) + " " + util.ShellQuote(installation.String()) + " 3<<'LAZGATE_CLEANUP_DISPATCH'\n" + dispatcher + "\nLAZGATE_CLEANUP_DISPATCH\n", nil
 }
 
 // AdoptScript is an explicit action. Normal installation never upgrades an
@@ -155,12 +152,12 @@ func AdoptScript(component Component, installation util.UUID) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return PrepareScript(component) + "/bin/sh " + quote(path) + " adopt " + quote(installation.String()) + "\n", nil
+	return PrepareScript(component) + "/bin/sh " + util.ShellQuote(path) + " adopt " + util.ShellQuote(installation.String()) + "\n", nil
 }
 
 func CollectSharedScript() string {
 	path, _ := ProcedureVersion.Path(Cascade)
-	return "/bin/sh " + quote(path) + " collect-shared\n"
+	return "/bin/sh " + util.ShellQuote(path) + " collect-shared\n"
 }
 
 func DetachScript(component Component) (string, error) {
@@ -168,5 +165,5 @@ func DetachScript(component Component) (string, error) {
 		return "", fmt.Errorf("invalid Linux cascade participant")
 	}
 	path, _ := ProcedureVersion.Path(Cascade)
-	return "/bin/sh " + quote(path) + " detach " + quote(string(component)) + "\n", nil
+	return "/bin/sh " + util.ShellQuote(path) + " detach " + util.ShellQuote(string(component)) + "\n", nil
 }

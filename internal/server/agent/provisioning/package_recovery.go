@@ -1,6 +1,9 @@
 package provisioning
 
-import "strings"
+import (
+	"laz/internal/common/util"
+	"strings"
+)
 
 // PackageRecovery waits for foreign package work without deleting locks or
 // killing processes. dpkg itself remains authoritative for locking. Unknown
@@ -62,14 +65,14 @@ func DependencyStage(deps []Dependency) Stage {
 	args.WriteString("packages=''\n")
 	verify.WriteString("test -f dependencies-installed\ntest \"$(cat dependency-kernel)\" = \"$(uname -r)\"\n")
 	for _, d := range deps {
-		p := ShellQuote(d.Package)
+		p := util.ShellQuote(d.Package)
 		if d.Package == RunningKernelHeaders {
 			p = "\"linux-headers-$(uname -r)\""
 		}
 		args.WriteString("package=" + p + "\npackages=\"$packages $package\"\n")
 		verify.WriteString("dpkg-query -W -f='${Status}' " + p + " | grep -qx 'install ok installed'\n")
 		for _, cmd := range d.Commands {
-			verify.WriteString("command -v " + ShellQuote(cmd) + " >/dev/null\n")
+			verify.WriteString("command -v " + util.ShellQuote(cmd) + " >/dev/null\n")
 			if cmd == "python3" {
 				verify.WriteString(VerifyPythonRuntime + "\n")
 			}

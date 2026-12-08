@@ -36,7 +36,7 @@ done`},
 test ! -e /etc/lazgate-amnezia-agent
 ! id ` + awgAdmin + ` >/dev/null 2>&1`},
 		{"port", fmt.Sprintf(`test -z "$(ss -H -lun 'sport = :%d')"`, in.ListenPort)},
-		{"subnet", "! ip -4 route show | grep -F " + agentprovisioning.ShellQuote(in.Subnet)},
+		{"subnet", "! ip -4 route show | grep -F " + util.ShellQuote(in.Subnet)},
 	}
 }
 func awgPreflight(in InterfaceOptions) string {

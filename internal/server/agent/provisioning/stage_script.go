@@ -19,8 +19,8 @@ func stageUnit(id util.UUID, stage string) string {
 }
 func stageObserveScript(id util.UUID, stage string) string {
 	return `set -eu
- dir=` + ShellQuote(stageDirectory(id, stage)) + `
- unit=` + ShellQuote(stageUnit(id, stage)) + `
+ dir=` + util.ShellQuote(stageDirectory(id, stage)) + `
+ unit=` + util.ShellQuote(stageUnit(id, stage)) + `
  state=absent
  active=$(systemctl show -p ActiveState --value "$unit" 2>/dev/null || true)
  case "$active" in active|activating|deactivating) state=running;; esac
@@ -56,7 +56,7 @@ else echo unknown; fi
 `
 }
 func encodedFile(path, body string) string {
-	return "printf '%s' " + ShellQuote(base64.StdEncoding.EncodeToString([]byte(body))) + " | base64 -d >" + ShellQuote(path) + "\n"
+	return "printf '%s' " + util.ShellQuote(base64.StdEncoding.EncodeToString([]byte(body))) + " | base64 -d >" + util.ShellQuote(path) + "\n"
 }
 func stageStartScript(id, retry util.UUID, p Stage) string {
 	dir := stageDirectory(id, p.ID)
@@ -77,32 +77,32 @@ func stageStartScript(id, retry util.UUID, p Stage) string {
 	unitBody := "[Unit]\nDescription=LazGate stage " + p.ID + "\nAfter=network-online.target\n[Service]\nType=oneshot\nExecStart=/bin/sh " + dir + "/run.sh\nTimeoutStartSec=2h\nKillMode=control-group\n"
 	return `set -eu
 umask 077
-parent=` + ShellQuote(stageRoot+"/"+id.String()+"/stages") + `
+parent=` + util.ShellQuote(stageRoot+"/"+id.String()+"/stages") + `
 while :; do test ! -L "$parent" || exit 78; test "$parent" != / || break; parent=$(dirname "$parent"); done
-install -d -m 700 ` + ShellQuote(stageRoot) + ` ` + ShellQuote(stageRoot+"/"+id.String()) + ` ` + ShellQuote(stageRoot+"/"+id.String()+"/stages") + `
-exec 8>` + ShellQuote(stageRoot+"/"+id.String()+"/stages/control.lock") + `
+install -d -m 700 ` + util.ShellQuote(stageRoot) + ` ` + util.ShellQuote(stageRoot+"/"+id.String()) + ` ` + util.ShellQuote(stageRoot+"/"+id.String()+"/stages") + `
+exec 8>` + util.ShellQuote(stageRoot+"/"+id.String()+"/stages/control.lock") + `
 flock -w 10 8
-cancel=` + ShellQuote(stageRoot+"/"+id.String()+"/cancel-request") + `
+cancel=` + util.ShellQuote(stageRoot+"/"+id.String()+"/cancel-request") + `
 if test -f "$cancel"; then
  cancelled_attempt=$(cat "$cancel")
- if test "$cancelled_attempt" = all || test "$cancelled_attempt" = ` + ShellQuote(retry.String()) + `; then echo 'Operation cancellation already requested' >&2; exit 78; fi
+ if test "$cancelled_attempt" = all || test "$cancelled_attempt" = ` + util.ShellQuote(retry.String()) + `; then echo 'Operation cancellation already requested' >&2; exit 78; fi
  rm -f "$cancel"
 fi
-active=$(systemctl show -p ActiveState --value ` + ShellQuote(unit) + ` 2>/dev/null || true)
+active=$(systemctl show -p ActiveState --value ` + util.ShellQuote(unit) + ` 2>/dev/null || true)
 case "$active" in active|activating|deactivating) exit 0;; esac
-if ! test -d ` + ShellQuote(dir) + `; then
- rm -rf ` + ShellQuote(dir+".next") + `
- mkdir -m 700 ` + ShellQuote(dir+".next") + `
+if ! test -d ` + util.ShellQuote(dir) + `; then
+ rm -rf ` + util.ShellQuote(dir+".next") + `
+ mkdir -m 700 ` + util.ShellQuote(dir+".next") + `
 ` + install.String() + encodedFile(dir+".next/plan", hash+"\n") + `
- date +%s >` + ShellQuote(dir+".next/created") + `
- mv ` + ShellQuote(dir+".next") + ` ` + ShellQuote(dir) + `
+ date +%s >` + util.ShellQuote(dir+".next/created") + `
+ mv ` + util.ShellQuote(dir+".next") + ` ` + util.ShellQuote(dir) + `
  sync
 fi
-cd ` + ShellQuote(dir) + `
-test "$(cat plan)" = ` + ShellQuote(hash) + ` || { echo 'Saved stage plan differs; intervention required; no commands replaced' >&2; exit 78; }
+cd ` + util.ShellQuote(dir) + `
+test "$(cat plan)" = ` + util.ShellQuote(hash) + ` || { echo 'Saved stage plan differs; intervention required; no commands replaced' >&2; exit 78; }
 ` + encodedFile("/etc/systemd/system/"+unit+".next", unitBody) + `
-mv ` + ShellQuote("/etc/systemd/system/"+unit+".next") + ` ` + ShellQuote("/etc/systemd/system/"+unit) + `
-retry=` + ShellQuote(retry.String()) + `
+mv ` + util.ShellQuote("/etc/systemd/system/"+unit+".next") + ` ` + util.ShellQuote("/etc/systemd/system/"+unit) + `
+retry=` + util.ShellQuote(retry.String()) + `
 if test "$retry" != '00000000-0000-0000-0000-000000000000' && { ! test -f retry || test "$(cat retry)" != "$retry"; }; then
  printf '%s\n' "$retry" >retry.next; mv retry.next retry
  rm -f cancel-request
@@ -121,22 +121,22 @@ test "$n" -lt "$limit" || { echo 'Stage recovery attempt limit reached' >&2; exi
 remaining=$(($(cat created) + 21600 - $(date +%s)))
 test "$remaining" -gt 0 || { echo 'Stage time budget exhausted' >&2; exit 78; }
 if test "$remaining" -gt 7200; then remaining=7200; fi
-sed -i "s/TimeoutStartSec=2h/TimeoutStartSec=$remaining/" ` + ShellQuote("/etc/systemd/system/"+unit) + `
+sed -i "s/TimeoutStartSec=2h/TimeoutStartSec=$remaining/" ` + util.ShellQuote("/etc/systemd/system/"+unit) + `
 systemctl daemon-reload
-systemctl reset-failed ` + ShellQuote(unit) + ` 2>/dev/null || true
-systemctl start --no-block ` + ShellQuote(unit) + `
+systemctl reset-failed ` + util.ShellQuote(unit) + ` 2>/dev/null || true
+systemctl start --no-block ` + util.ShellQuote(unit) + `
 `
 }
 
 func stageJob(dir string, p Stage) string {
 	var actions strings.Builder
 	for _, a := range p.Actions {
-		fmt.Fprintf(&actions, "perform %s\n", ShellQuote(a.ID))
+		fmt.Fprintf(&actions, "perform %s\n", util.ShellQuote(a.ID))
 	}
 	return `#!/bin/sh
 set -eu
 umask 077
-cd ` + ShellQuote(dir) + `
+cd ` + util.ShellQuote(dir) + `
 atomic() {
  printf '%s\n' "$2" >"$1.next"; mv "$1.next" "$1"
  if test -n "${history:-}"; then cp "$1" "$history/$1.next"; mv "$history/$1.next" "$history/$1"; fi
@@ -210,9 +210,6 @@ test "$current_inputs" = "$(cat inputs)" || { echo 'Stage inputs changed during 
 atomic state done
 `
 }
-func CancelAllStagesScript(id util.UUID) string {
-	return stageCancelScript(id)
-}
 func stageCancelScript(id util.UUID, attempt ...string) string {
 	token := util.UUID{}.String()
 	if len(attempt) > 0 {
@@ -220,13 +217,13 @@ func stageCancelScript(id util.UUID, attempt ...string) string {
 	}
 	return `set -eu
 umask 077
-root=` + ShellQuote(stageRoot+"/"+id.String()) + `
+root=` + util.ShellQuote(stageRoot+"/"+id.String()) + `
 parent="$root/stages"
 while :; do test ! -L "$parent" || exit 78; test "$parent" != / || break; parent=$(dirname "$parent"); done
 install -d -m 700 "$root" "$root/stages"
 exec 8>"$root/stages/control.lock"
 flock -w 10 8
-printf '%s\n' ` + ShellQuote(token) + ` >"$root/cancel-request.next"
+printf '%s\n' ` + util.ShellQuote(token) + ` >"$root/cancel-request.next"
 mv "$root/cancel-request.next" "$root/cancel-request"
 running=0
 inspect_unit() {
@@ -276,11 +273,11 @@ func stageObservePlanScript(id util.UUID, p Stage) string {
 fi
 `
 	}
-	guard += `if test "$active" != active && test "$active" != activating && test "$active" != deactivating && test -f "$dir/plan" && test "$(cat "$dir/plan")" != ` + ShellQuote(stageFingerprint(stageDirectory(id, p.ID), p)) + `; then state=plan_mismatch; fi
+	guard += `if test "$active" != active && test "$active" != activating && test "$active" != deactivating && test -f "$dir/plan" && test "$(cat "$dir/plan")" != ` + util.ShellQuote(stageFingerprint(stageDirectory(id, p.ID), p)) + `; then state=plan_mismatch; fi
 `
 	var actions strings.Builder
 	for _, a := range p.Actions {
-		actions.WriteString("action=" + ShellQuote(a.ID) + `
+		actions.WriteString("action=" + util.ShellQuote(a.ID) + `
 if test -f "$dir/attempt"; then
  history="$dir/attempt-$(cat "$dir/attempt")"
  if test -f "$history/$action.confirmed" || test -f "$history/$action.intent"; then

@@ -13,7 +13,7 @@ type DesecClient struct {
 }
 
 func NewDesec() *DesecClient {
-	return &DesecClient{client: NewDynv6().client, base: "https://desec.io/api/v1"}
+	return &DesecClient{client: newProviderHTTPClient(), base: "https://desec.io/api/v1"}
 }
 func (c *DesecClient) Connect(ctx context.Context, e Entry, create bool) (ZoneRef, error) {
 	var found struct {

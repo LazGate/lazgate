@@ -932,14 +932,6 @@ func nodeOnlineViews(items []model.NodeOnlineConnection, names map[util.UUID]str
 	return out
 }
 
-func onlineCount(items []model.NodeOnlineConnection) int {
-	var total int
-	for _, item := range items {
-		total += item.Count
-	}
-	return total
-}
-
 func (a *App) activeInstallation(instanceID util.UUID) model.AgentInstallation {
 	installation, _ := a.store.GetActiveAgentInstallation(instanceID)
 	return installation

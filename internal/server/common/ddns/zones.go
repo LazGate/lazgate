@@ -67,22 +67,3 @@ func (s *Service) Zones(ctx context.Context, provider Provider, token Token) ([]
 	}
 	return lister.Zones(ctx, token)
 }
-
-// InspectInstallation is read-only and returns only the selected host's records.
-func (s *Service) InspectInstallation(ctx context.Context, in *Installation) ([]Record, error) {
-	if _, err := s.InstallationName(ctx, in); err != nil {
-		return nil, err
-	}
-	if in == nil {
-		return nil, errors.New("DDNS: a connection is required")
-	}
-	e, err := s.store.GetDDNS(ctx, in.EntryID)
-	if err != nil {
-		return nil, err
-	}
-	provider, ok := s.providers[e.Provider].(RecordProvider)
-	if !ok {
-		return nil, errors.New("DDNS: provider cannot inspect records")
-	}
-	return provider.Records(ctx, e, in.Subdomain)
-}

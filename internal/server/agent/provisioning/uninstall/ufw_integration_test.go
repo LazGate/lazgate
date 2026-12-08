@@ -358,7 +358,8 @@ ssh-keygen -q -t ed25519 -N '' -f /root/crash-host
 install -d /run/sshd
 /usr/sbin/sshd -f /dev/null -h /root/crash-host \
   -o ListenAddress=192.0.2.1:2222 -o PermitRootLogin=prohibit-password \
-  -o AuthorizedKeysFile=/root/crash-management.pub -o StrictModes=no
+  -o AuthorizedKeysFile=/root/crash-management.pub -o StrictModes=no \
+  -o PidFile=/run/lazgate-crash-sshd.pid
 printf '[192.0.2.1]:2222 %s\n' "$(cat /root/crash-host.pub)" >/root/crash-known-hosts
 check_ssh() {
     ip netns exec crash-ssh ssh -F /dev/null -n -b 192.0.2.2 -p 2222 -o BatchMode=yes \
@@ -442,6 +443,12 @@ iptables -C ufw-user-input -p udp --dport 9457 -j ACCEPT
 test "$before" = "$(digest)"
 check_ssh
 printf 'Rollback reopened a port after an interrupted switch removal\n'
+kill "$(cat /run/lazgate-crash-sshd.pid)"
+for i in $(seq 1 50); do
+    test -n "$(ss -H -ltn 'sport = :2222')" || break
+    sleep .1
+done
+test -z "$(ss -H -ltn 'sport = :2222')"
 ip netns del crash-ssh
 `
 	cmd := exec.CommandContext(ctx, "docker", "exec", "-i", container, "/bin/bash", "-s")
@@ -468,7 +475,7 @@ ssh-keygen -q -t ed25519 -N '' -f /tmp/lazgate-reinstall-identity
 install -m 600 -o "$user" -g "$user" /tmp/lazgate-reinstall-identity.pub "/home/$user/.ssh/authorized_keys"
 printf '%s ALL=(root) NOPASSWD:ALL\n' "$user" > "/etc/sudoers.d/$user"
 chmod 440 "/etc/sudoers.d/$user"
-ssh-keygen -A
+ssh-keygen -q -t ed25519 -N '' -f /tmp/lazgate-reinstall-host-key
 install -d /run/sshd
 ip netns add reinstall-ssh
 ip link add reinstall0 type veth peer name ssh-peer
@@ -478,8 +485,8 @@ ip link set reinstall0 up
 ip -n reinstall-ssh addr add 192.0.2.2/29 dev ssh-peer
 ip -n reinstall-ssh link set ssh-peer up
 ip -n reinstall-ssh link set lo up
-/usr/sbin/sshd -p 2222 -o ListenAddress=192.0.2.1 -o UsePAM=yes -o PasswordAuthentication=no
-printf '[192.0.2.1]:2222 %s\n' "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" > /tmp/lazgate-reinstall-known-hosts
+/usr/sbin/sshd -f /dev/null -h /tmp/lazgate-reinstall-host-key -p 2222 -o ListenAddress=192.0.2.1 -o UsePAM=yes -o PasswordAuthentication=no
+printf '[192.0.2.1]:2222 %s\n' "$(cut -d' ' -f1,2 /tmp/lazgate-reinstall-host-key.pub)" > /tmp/lazgate-reinstall-known-hosts
 fresh_ssh() {
     ip netns exec reinstall-ssh ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=3 -o IdentitiesOnly=yes \
       -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/lazgate-reinstall-known-hosts \

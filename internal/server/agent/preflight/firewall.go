@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"laz/internal/common/util"
 	"net"
 	"net/netip"
 	"strconv"
@@ -163,7 +164,7 @@ func checkUFW(ctx context.Context, r *Report, p Installation, outgoingIPv6 bool,
 				command := "ufw --dry-run " + strings.Join(args, " ")
 				check.Detail += ". Кандидат для проверки: " + command
 				verification.WriteString("if " + command + " >/dev/null 2>&1; then :; else code=$?; printf '%s\\n' " +
-					provisioning.ShellQuote("UFW rejected candidate for "+entry.Flow.String()) + " >&2; exit \"$code\"; fi\n")
+					util.ShellQuote("UFW rejected candidate for "+entry.Flow.String()) + " >&2; exit \"$code\"; fi\n")
 			}
 			if entry.Blocked() {
 				add(check, errors.New(check.Detail))

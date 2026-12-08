@@ -61,11 +61,8 @@ func (a *App) checkHysteriaInstallation(w http.ResponseWriter, r *http.Request, 
 	p.Domain = in.InstallationDomain()
 	p.Dependencies = append(p.Dependencies, provisioning.CertificateDependencies...)
 	p.Commands = append(p.Commands, preflight.Command{ID: "artifacts", Title: "VPN and agent artifacts", Script: provisioning.ArtifactSources(hynative.ArtifactURL, hynative.ReleaseURL+"/hashes.txt", strings.TrimRight(a.agentDownloadBase, "/")+"/lazgate-hysteria-agent-linux-{arch}"), Recommendation: "Publish the matching LazGate companion artifacts and check HTTPS access; curl is required."})
-	p.Ports = preflight.HysteriaPorts(in.Settings, in.HysteriaPort)
-	listenPort := in.HysteriaPort
-	if listenPort == 0 && in.Settings != nil {
-		listenPort = in.Settings.ListenPort
-	}
+	listenPort := in.EffectiveListenPort()
+	p.Ports = preflight.HysteriaPorts(in.Settings, listenPort)
 	requirements := preflight.HysteriaFirewallRequirements(in.Settings, listenPort, in.MasqueradeURL)
 	p.Firewall = &requirements
 	validate := func(in hysteria.Hysteria2Request) error {

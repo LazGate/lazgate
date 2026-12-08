@@ -7,7 +7,6 @@ import (
 )
 
 type Store interface {
-	GetUser(util.UUID) (model.User, error)
 	ListPolicyTags() []model.PolicyTag
 	ListUserPolicyTags(util.UUID) []model.UserPolicyTag
 	CountActiveConnectionsForUser(util.UUID) (int, error)
@@ -32,25 +31,6 @@ func (s *Service) EffectivePolicy(userID util.UUID) model.EffectiveConnectionPol
 		tags = append(tags, tag)
 	}
 	return model.MergeConnectionPolicies(tags)
-}
-
-func (s *Service) ValidateNewConnections(userID util.UUID, nodeIDs []util.UUID) error {
-	user, err := s.store.GetUser(userID)
-	if err != nil {
-		return err
-	}
-	if user.Status != model.UserStatusActive {
-		return ErrForbidden
-	}
-	policy := s.EffectivePolicy(userID)
-	if policy.ConnectionLimit == 0 {
-		return ErrForbidden
-	}
-	nodes, err := s.AllowedNodes(policy, nodeIDs)
-	if err != nil {
-		return err
-	}
-	return s.CheckConnectionLimit(userID, policy.ConnectionLimit, len(nodes))
 }
 
 func (s *Service) CheckConnectionLimit(userID util.UUID, limit, requested int) error {

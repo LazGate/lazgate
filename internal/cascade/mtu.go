@@ -59,7 +59,7 @@ func parseTunnelMTU(raw []byte, ipv6 bool) (tunnelMTUConfig, error) {
 		switch strings.TrimSpace(key) {
 		case "S4":
 			n, err := strconv.Atoi(value)
-			if err != nil || awgconfig.ValidatePacketValue("S4", n) != nil {
+			if err != nil || !awgconfig.ValidPacketValue(n) {
 				return cfg, errors.New("invalid S4 in lz-awg-out configuration")
 			}
 			cfg.s4 = n

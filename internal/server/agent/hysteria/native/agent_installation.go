@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"laz/internal/common/util"
 
 	"golang.org/x/crypto/ssh"
 
@@ -15,7 +16,7 @@ const (
 )
 
 func RenderAgentInstallScript(input agentprovisioning.AgentInstallScriptInput) string {
-	return "set -eu\nsudo usermod -a -G hysteria " + AgentUser + "\nsudo install -d -o root -g root -m 755 " + agentprovisioning.ShellQuote(hy2masquerade.ManagedDirectory) + "\n" + agentprovisioning.RenderAgentInstallScript(input, AgentUser, AgentBinaryName, AgentUnit())
+	return "set -eu\nsudo usermod -a -G hysteria " + AgentUser + "\nsudo install -d -o root -g root -m 755 " + util.ShellQuote(hy2masquerade.ManagedDirectory) + "\n" + agentprovisioning.RenderAgentInstallScript(input, AgentUser, AgentBinaryName, AgentUnit())
 }
 
 func AgentUnit() string {

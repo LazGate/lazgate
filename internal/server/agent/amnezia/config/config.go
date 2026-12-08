@@ -92,7 +92,7 @@ func validateAmneziaWGParameters(config model.AmneziaWGNodeConfig) error {
 		{"s1", config.S1}, {"s2", config.S2}, {"s3", config.S3}, {"s4", config.S4},
 	}
 	for _, item := range values {
-		if err := awgconfig.ValidatePacketValue(item.name, item.value); err != nil {
+		if !awgconfig.ValidPacketValue(item.value) {
 			return fmt.Errorf("amneziawg %s must be between 1 and %d", item.name, awgconfig.MaxParameterValue)
 		}
 	}

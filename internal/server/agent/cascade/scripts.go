@@ -3,8 +3,8 @@ package cascade
 import (
 	"fmt"
 	contract "laz/internal/common/protocol/cascade"
+	"laz/internal/common/util"
 	"laz/internal/server/agent/operations"
-	"laz/internal/server/agent/provisioning"
 	"slices"
 	"strings"
 )
@@ -31,10 +31,10 @@ func restartDropInPath(service string) string {
 
 func checkRestartDropIn(service, content string) string {
 	path := restartDropInPath(service)
-	quoted := provisioning.ShellQuote(path)
-	dir := provisioning.ShellQuote(path[:strings.LastIndex(path, "/")])
+	quoted := util.ShellQuote(path)
+	dir := util.ShellQuote(path[:strings.LastIndex(path, "/")])
 	return "if test -L " + dir + " || test -L " + quoted +
-		" || { test -e " + quoted + " && ! printf '%s' " + provisioning.ShellQuote(content) + " | cmp -s - " + quoted +
+		" || { test -e " + quoted + " && ! printf '%s' " + util.ShellQuote(content) + " | cmp -s - " + quoted +
 		"; }; then echo 'Unrecognized cascade restart dependency' >&2; exit 1; fi\n"
 }
 
@@ -45,7 +45,7 @@ func writeRestartDropIn(service, content string) string {
 const cascadeLock = "install -d -m 700 /etc/lazgate-cascade\nexec 9>/etc/lazgate-cascade/.lock\nflock -x 9\n"
 
 func backupScript(p operations.CascadeUpdate, hy bool) string {
-	b := "set -eu\numask 077\nbackup=" + provisioning.ShellQuote(backupDir(p)) + "\ninstall -d -m 700 \"$backup\"\nif test -f \"$backup/ready\"; then exit 0; fi\n"
+	b := "set -eu\numask 077\nbackup=" + util.ShellQuote(backupDir(p)) + "\ninstall -d -m 700 \"$backup\"\nif test -f \"$backup/ready\"; then exit 0; fi\n"
 	if !hy {
 		b += cascadeLock
 	}
@@ -69,7 +69,7 @@ fi
 `, path, path, i, path)
 			continue
 		}
-		b += fmt.Sprintf("if test -e %s || test -L %s; then cp -Pp %s \"$backup/%d\"; fi\n", provisioning.ShellQuote(path), provisioning.ShellQuote(path), provisioning.ShellQuote(path), i)
+		b += fmt.Sprintf("if test -e %s || test -L %s; then cp -Pp %s \"$backup/%d\"; fi\n", util.ShellQuote(path), util.ShellQuote(path), util.ShellQuote(path), i)
 	}
 	if !hy {
 		services := p.ActiveServices
@@ -82,7 +82,7 @@ fi
 }
 
 func resumeSources(p operations.CascadeUpdate) string {
-	return "flock -u 7\nfor service in awg-quick@awg0 laz-masque; do\n if test -f " + provisioning.ShellQuote(backupDir(p)) + "/active-$service; then systemctl start \"$service\"; systemctl is-active --quiet \"$service\"; fi\ndone\n"
+	return "flock -u 7\nfor service in awg-quick@awg0 laz-masque; do\n if test -f " + util.ShellQuote(backupDir(p)) + "/active-$service; then systemctl start \"$service\"; systemctl is-active --quiet \"$service\"; fi\ndone\n"
 }
 
 const linuxRoutingTeardown = `set -eu
@@ -150,7 +150,7 @@ func ownsFile(p operations.CascadeUpdate, hy bool, path string) bool {
 }
 
 func restoreScript(p operations.CascadeUpdate, hy bool) string {
-	b := "set -eu\nbackup=" + provisioning.ShellQuote(backupDir(p)) + "\nif test -f \"$backup/restored\"; then exit 0; fi\ntest -f \"$backup/ready\"\n"
+	b := "set -eu\nbackup=" + util.ShellQuote(backupDir(p)) + "\nif test -f \"$backup/restored\"; then exit 0; fi\ntest -f \"$backup/ready\"\n"
 	if !p.UpdateTunnel && !p.UpdateRouting {
 		return b + "touch \"$backup/restored\"\n"
 	}
@@ -165,7 +165,7 @@ func restoreScript(p operations.CascadeUpdate, hy bool) string {
 			b += fmt.Sprintf(`if ! cmp -s "$backup/%d" %s && { test -f "$backup/%d" || test -f %s; }; then
  if systemctl is-active --quiet laz-masque; then systemctl stop laz-masque; fi
 fi
-`, i, provisioning.ShellQuote(path), i, provisioning.ShellQuote(path))
+`, i, util.ShellQuote(path), i, util.ShellQuote(path))
 		}
 	}
 	if !hy && p.UpdateTunnel {
@@ -183,7 +183,7 @@ fi
 		if !ownsFile(p, hy, path) {
 			continue
 		}
-		b += fmt.Sprintf("rm -f %s\nif test -e \"$backup/%d\" || test -L \"$backup/%d\"; then mkdir -p %s; cp -Pp \"$backup/%d\" %s; fi\n", provisioning.ShellQuote(path), i, i, provisioning.ShellQuote(path[:strings.LastIndex(path, "/")]), i, provisioning.ShellQuote(path))
+		b += fmt.Sprintf("rm -f %s\nif test -e \"$backup/%d\" || test -L \"$backup/%d\"; then mkdir -p %s; cp -Pp \"$backup/%d\" %s; fi\n", util.ShellQuote(path), i, i, util.ShellQuote(path[:strings.LastIndex(path, "/")]), i, util.ShellQuote(path))
 	}
 	b += "systemctl daemon-reload\n"
 	if hy {

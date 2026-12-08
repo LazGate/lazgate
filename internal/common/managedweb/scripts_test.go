@@ -71,7 +71,7 @@ func TestDomainsAndShellSyntax(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(script, "http://hy.example.com") || !strings.Contains(script, ACMEAddress) {
+		if !strings.Contains(script, "http://hy.example.com") || !strings.Contains(script, HysteriaACMEAddress) {
 			t.Fatal("missing HTTP challenge route")
 		}
 		scripts = append(scripts, script)
@@ -231,11 +231,7 @@ echo 'real Caddy validation, migration, route rollback, removal and safety check
 
 func mustACMERoute(t *testing.T, owner RouteOwner, domain string) string {
 	t.Helper()
-	address := ACMEAddress
-	if owner == MasqueRoute {
-		address = "127.0.0.1:28265"
-	}
-	script, err := ACMERoute(owner, domain, address)
+	script, err := ACMERoute(owner, domain)
 	if err != nil {
 		t.Fatal(err)
 	}

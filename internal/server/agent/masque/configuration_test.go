@@ -7,7 +7,6 @@ import (
 	cfg "laz/internal/common/protocol/masque/config"
 	"laz/internal/common/util"
 	agentprotocol "laz/internal/server/agent/common"
-	"laz/internal/server/agent/masque/native"
 	"laz/internal/server/agent/masque/settings"
 	"laz/internal/server/agent/operations"
 	"laz/internal/server/common/model"
@@ -166,7 +165,7 @@ func TestReinstallationPublishesObservedIPv6AndKeepsCA(t *testing.T) {
 }
 
 func TestAuthorizationPortDoesNotConflictWithManagedWeb(t *testing.T) {
-	for _, address := range []string{managedweb.ACMEAddress, managedweb.HTTPAddress, native.ACMEAddress} {
+	for _, address := range []string{managedweb.HysteriaACMEAddress, managedweb.HTTPAddress, managedweb.MasqueACMEAddress} {
 		if cfg.DefaultAuthorizationAddress == address {
 			t.Fatalf("authorization conflicts with web endpoint %s", address)
 		}

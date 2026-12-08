@@ -1,9 +1,8 @@
 package cascade
 
 import (
+	"laz/internal/common/util"
 	"strings"
-
-	"laz/internal/server/agent/provisioning"
 )
 
 func installBinaryScript(base string) string {
@@ -22,7 +21,7 @@ esac
 cascade_asset="lazgate-cascade-utils-linux-$cascade_arch"
 cascade_tmp=$(mktemp -d)
 trap 'rm -rf "$cascade_tmp"' EXIT
-` + "cascade_base=" + provisioning.ShellQuote(strings.TrimRight(base, "/")) + `
+` + "cascade_base=" + util.ShellQuote(strings.TrimRight(base, "/")) + `
 curl --connect-timeout 15 --max-time 180 -fsSL "$cascade_base/$cascade_asset" -o "$cascade_tmp/$cascade_asset"
 curl --connect-timeout 15 --max-time 60 -fsSL "$cascade_base/checksums.txt" -o "$cascade_tmp/checksums.txt"
 awk -v asset="$cascade_asset" '$2 == asset {print; count++} END {if(count != 1) exit 1}' "$cascade_tmp/checksums.txt" > "$cascade_tmp/verify.txt"

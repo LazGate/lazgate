@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"laz/internal/common/util"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,7 +37,7 @@ func newModuleFixture(t *testing.T) *moduleFixture {
 	if err != nil {
 		t.Fatal("SHA-256 tool unavailable", err)
 	}
-	f.write("bin/sha256sum", "#!/bin/sh\nexec "+provisioning.ShellQuote(hashTool)+hashArgs+" \"$@\"\n")
+	f.write("bin/sha256sum", "#!/bin/sh\nexec "+util.ShellQuote(hashTool)+hashArgs+" \"$@\"\n")
 	return f
 }
 func (f *moduleFixture) write(name, value string) {
@@ -65,6 +66,40 @@ func (f *moduleFixture) headers(kernel string) {
 }
 func (f *moduleFixture) artifact(kernel string) {
 	f.write("dkms/amneziawg/1.0.0/"+kernel+"/x86_64/module/amneziawg.ko", "fixture module")
+}
+
+func TestAWGArchiveContainsEachBuiltKernel(t *testing.T) {
+	f := newModuleFixture(t)
+	f.write("kernels", "6.8.0-147-generic\n6.8.0-155-generic\n")
+	f.write("bin/uname", "#!/bin/sh\necho x86_64\n")
+	f.write("bin/dkms", `#!/bin/sh
+set -eu
+# DKMS 3.0.11 cannot reliably include multiple kernels in one export.
+test "$#" -eq 9
+test "$1:$6:$8" = 'mktarball:-k:--archive'
+kernel=$7
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+artifact="$dir/dkms_main_tree/$kernel/x86_64/module"
+mkdir -p "$artifact" "$dir/dkms_source_tree"
+printf '%s\n' "$kernel" > "$artifact/amneziawg.ko"
+printf '%s\n' 'module source' > "$dir/dkms_source_tree/dkms.conf"
+tar -czf "$9" -C "$dir" dkms_main_tree dkms_source_tree
+`)
+	if out, err := f.run(archiveAWGModules); err != nil {
+		t.Fatalf("packaging failed: %v\n%s", err, out)
+	}
+	archive := filepath.Join(f.work, "package/usr/share/amneziawg-dkms/amneziawg-1.0.0.dkms.tar.gz")
+	for member, want := range map[string]string{
+		"dkms_main_tree/6.8.0-147-generic/x86_64/module/amneziawg.ko": "6.8.0-147-generic\n",
+		"dkms_main_tree/6.8.0-155-generic/x86_64/module/amneziawg.ko": "6.8.0-155-generic\n",
+		"dkms_source_tree/dkms.conf":                                  "module source\n",
+	} {
+		out, err := exec.Command("tar", "-xOzf", archive, member).CombinedOutput()
+		if err != nil || string(out) != want {
+			t.Errorf("unexpected archived member %s: %v\n%s", member, err, out)
+		}
+	}
 }
 
 func TestBuildVerificationRejectsChangedKernelInventory(t *testing.T) {
@@ -154,13 +189,13 @@ printf 'copy\n' >>"$FIXTURE/copies"
 if test -f "$FIXTURE/interrupt"; then
  rm "$FIXTURE/interrupt"
  mkdir "$3"
- `+provisioning.ShellQuote(cp)+` "$2/first.c" "$3/first.c"
+ `+util.ShellQuote(cp)+` "$2/first.c" "$3/first.c"
  exit 99
 fi
-exec `+provisioning.ShellQuote(cp)+` "$@"
+exec `+util.ShellQuote(cp)+` "$@"
 `)
 	f.write("bin/sync", "#!/bin/sh\nexit 0\n")
-	script := "src=" + provisioning.ShellQuote(filepath.Join(f.work, "extracted")) + "\n" + publishModuleSources(f.work)
+	script := "src=" + util.ShellQuote(filepath.Join(f.work, "extracted")) + "\n" + publishModuleSources(f.work)
 	target := filepath.Join(f.work, "source/amneziawg-1.0.0")
 	if _, err := f.run(script); err == nil {
 		t.Fatal("expected interrupted copy")

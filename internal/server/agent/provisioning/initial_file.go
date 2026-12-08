@@ -3,6 +3,7 @@ package provisioning
 import (
 	"encoding/base64"
 	"fmt"
+	"laz/internal/common/util"
 	"path/filepath"
 )
 
@@ -34,5 +35,5 @@ else
  ln "$staged" "$target" || { echo 'Installation target appeared during write' >&2; exit 1; }
 fi
 )
-`, ShellQuote(path), ShellQuote(filepath.Join(filepath.Dir(path), ".lazgate-initial-XXXXXX")), ShellQuote(base64.StdEncoding.EncodeToString([]byte(content))), ShellQuote(mode), ShellQuote(owner+":"+group), ShellQuote(mode+":"+owner+":"+group))
+`, util.ShellQuote(path), util.ShellQuote(filepath.Join(filepath.Dir(path), ".lazgate-initial-XXXXXX")), util.ShellQuote(base64.StdEncoding.EncodeToString([]byte(content))), util.ShellQuote(mode), util.ShellQuote(owner+":"+group), util.ShellQuote(mode+":"+owner+":"+group))
 }

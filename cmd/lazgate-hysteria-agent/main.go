@@ -11,6 +11,7 @@ import (
 
 	hysteriaagent "laz/internal/agent/hysteria"
 	hysteriaconfig "laz/internal/agent/hysteria/config"
+	"laz/internal/common/agentlayout"
 	"laz/internal/common/diagnostics"
 )
 
@@ -18,7 +19,7 @@ var version = "dev"
 
 func main() {
 	diagnostics.ConfigureLogging()
-	configPath := flag.String("config", "/etc/lazgate-hysteria-agent/config.yaml", "path to lazgate-hysteria-agent config")
+	configPath := flag.String("config", agentlayout.Hysteria.Config(), "path to lazgate-hysteria-agent config")
 	showVersion := flag.Bool("version", false, "print version")
 	flag.Parse()
 	if *showVersion {

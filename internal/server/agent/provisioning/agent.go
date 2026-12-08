@@ -102,7 +102,7 @@ sudo install -m 600 "$tmp/release.json" /var/lib/lazgate/release-baselines/%[10]
 sudo install -m 755 "$tmp/%[9]s" /usr/local/bin/%[9]s
 %[3]s
 sudo chown -R %[1]s:%[1]s /var/lib/%[9]s
-`, user, ShellQuote(input.AgentDownloadBase), initialAgentFiles(input, user, binary, unit), "", "", "", "", "", binary, strings.TrimPrefix(binary, "lazgate-"))
+`, user, util.ShellQuote(input.AgentDownloadBase), initialAgentFiles(input, user, binary, unit), "", "", "", "", "", binary, strings.TrimPrefix(binary, "lazgate-"))
 }
 
 // Activation contains no secret material and is executed as a separate action.
@@ -123,7 +123,7 @@ func initialAgentFiles(input AgentInstallScriptInput, user, binary, unit string)
 		script += InitialFile("/etc/"+binary+"/"+file.name, file.content+"\n", file.mode, user, user)
 	}
 	script += InitialFile("/etc/systemd/system/"+binary+".service", unit+"\n", "644", "root", "root")
-	return "sudo -n sh -c " + ShellQuote(script)
+	return "sudo -n sh -c " + util.ShellQuote(script)
 }
 
 type SSHConfig struct {
@@ -214,7 +214,7 @@ func RunSSH(ctx context.Context, conn *ssh.Client, script string) (output string
 	session.Stdin = strings.NewReader(script)
 	command := "sh -s"
 	if ctx.Value(observationOnlyKey{}) != true && ctx.Value(hostLockBypassKey{}) != true {
-		command = "sh -c " + ShellQuote(uninstall.HostLockScript+"exec sh -s")
+		command = "sh -c " + util.ShellQuote(uninstall.HostLockScript+"exec sh -s")
 		if conn.User() != "root" {
 			command = "sudo -n " + command
 		}
@@ -337,11 +337,4 @@ func RandomSecret() (string, error) {
 		return "", err
 	}
 	return strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + fmt.Sprintf("%x", raw[:]), nil
-}
-
-func ShellQuote(s string) string {
-	if s == "" {
-		return "''"
-	}
-	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
 }

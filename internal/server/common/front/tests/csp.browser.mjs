@@ -9,8 +9,9 @@ const token = Buffer.alloc(32, 1).toString('base64url');
 const preview = `<style>body { color: rgb(12, 34, 56) }</style><p>Preview</p><img src="https://example.com/preview.png"><script>parent.previewEscaped = true</script>`;
 const summary = {
   user: { id: 'user-1', username: 'test', display_name: 'CSP user' },
-  connections: [{ connection: { id: 'conn-1', node_id: 'node-1', name: 'VPN', protocol: 'amnezia', desired_status: 'active', applied_status: 'active' }, node: { id: 'node-1', name: 'Node' } }],
-  configs: ['blob', 'data'].map(id => ({ id, connection_id: 'conn-1', name: `QR ${id}`, kind: 'amnezia_conf', client: 'amnezia', config: 'test', import_url: 'vpn://test' })),
+  connections: [{ connection: { id: 'conn-1', node_id: 'node-1', name: 'VPN', protocol: 'amneziawg', desired_status: 'active', applied_status: 'active' }, node: { id: 'node-1', name: 'Node' } }],
+  connection_groups: [{ id: 'group-1', name: 'VPN', connection_ids: ['conn-1'] }],
+  representations: { 'conn-1': [{ id: 'amnezia-vpn', name: 'AmneziaVPN', client: 'amnezia', kind: 'amnezia_vpn', qr: true, import_scheme: 'vpn' }] },
   profiles: [], nodes: [], policy: { connection_limit: 2, allowed_node_ids: [] }, pin_enabled: true,
 };
 try {
@@ -20,7 +21,7 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
     const errors = [], violations = [], styleReports = [];
-    let geoRequests = 0, proofs = 0;
+    let geoRequests = 0, proofs = 0, qrKind = 'blob';
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => {
       // Scripts cannot run in the sandbox, including a DOM event listener.
@@ -78,8 +79,13 @@ try {
         }
         return route.fulfill({ json: { challenge: { start: 0, length: 8, signature: 'fixture', expires_at: Math.floor(Date.now() / 1000) + 300 }, pow_difficulty: 1 } });
       }
-      if (path === '/client/v1/qr') {
-        return request.postDataJSON().id === 'blob'
+      if (path === '/client/v1/representation' || path === '/client/v1/representation/qr') {
+        assert.equal(request.postDataJSON().connection_id, 'conn-1');
+        assert.equal(request.postDataJSON().representation, 'amnezia-vpn');
+        if (path === '/client/v1/representation') {
+          return route.fulfill({ json: { body: 'vpn://test', content_type: 'text/plain', import_url: 'vpn://test' } });
+        }
+        return qrKind === 'blob'
           ? route.fulfill({ contentType: 'image/png', body: png })
           : route.fulfill({ json: { items: [`data:image/png;base64,${png.toString('base64')}`] } });
       }
@@ -119,13 +125,17 @@ try {
     await page.getByRole('button', { name: 'Открыть', exact: true }).click();
     await page.getByRole('heading', { name: 'Пользователь CSP user' }).waitFor();
     assert.equal(proofs, 1);
+    const vpnFormat = page.getByRole('button', { name: '.vpn', exact: true });
     for (const kind of ['blob', 'data']) {
-      await page.getByRole('button', { name: `QR ${kind}`, exact: true }).click();
+      qrKind = kind;
+      await vpnFormat.click();
       const img = page.locator('.client-qr');
       await img.waitFor();
       await img.evaluate(image => image.decode());
       assert.ok((await img.getAttribute('src')).startsWith(`${kind}:`));
       assert.equal(await page.getByRole('link', { name: 'Открыть', exact: true }).getAttribute('href'), 'vpn://test');
+      await vpnFormat.click();
+      await img.waitFor({ state: 'detached' });
     }
     await page.waitForTimeout(100);
     assert.deepEqual(errors, []);

@@ -57,3 +57,26 @@ func TestCommandValidationAppliesInstallationDefaults(t *testing.T) {
 		t.Fatal("explicit public stats listener must still be rejected")
 	}
 }
+
+func TestEffectiveListenPortAgreesWithInstallation(t *testing.T) {
+	settings := hy2config.Config{ListenPort: 8443}
+	for _, tc := range []struct {
+		name  string
+		input Hysteria2Request
+		port  int
+	}{
+		{name: "default", port: 443},
+		{name: "from settings", input: Hysteria2Request{Settings: &settings}, port: 8443},
+		{name: "explicit override", input: Hysteria2Request{HysteriaPort: 9443, Settings: &settings}, port: 9443},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.input.EffectiveListenPort(); got != tc.port {
+				t.Fatalf("preflight uses UDP %d, want %d", got, tc.port)
+			}
+			normalized := normalize(tc.input)
+			if normalized.HysteriaPort != tc.port || normalized.Settings != nil && normalized.Settings.ListenPort != tc.port {
+				t.Fatalf("installation port differs from preflight: %d", normalized.HysteriaPort)
+			}
+		})
+	}
+}

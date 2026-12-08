@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"laz/internal/common/util"
 	"net"
 	"net/netip"
 	"net/url"
@@ -131,7 +132,7 @@ func endpointFlows(ctx context.Context, run RunCommand, endpoint FirewallEndpoin
 	}
 	addresses := []string{host}
 	if _, err := netip.ParseAddr(host); err != nil {
-		raw, err := run(ObservationContext(ctx), "LC_ALL=C timeout 6s getent ahosts "+ShellQuote(host))
+		raw, err := run(ObservationContext(ctx), "LC_ALL=C timeout 6s getent ahosts "+util.ShellQuote(host))
 		if err != nil {
 			return nil, fmt.Errorf("исходящее соединение %s (%s): DNS с VPS недоступен: %w", endpoint.Reason, host, err)
 		}

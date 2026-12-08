@@ -384,7 +384,7 @@ func (s *Service) Cleanup(ctx context.Context, p operations.CascadeUpdate) error
 			return e
 		}
 	}
-	_, err = s.runOperation(ctx, p, "set -eu\nrm -rf "+provisioning.ShellQuote(backupDir(p))+"\n")
+	_, err = s.runOperation(ctx, p, "set -eu\nrm -rf "+util.ShellQuote(backupDir(p))+"\n")
 	return err
 }
 func (s *Service) Rollback(ctx context.Context, p operations.CascadeUpdate) error {
@@ -441,7 +441,7 @@ func (s *Service) Rollback(ctx context.Context, p operations.CascadeUpdate) erro
 		}
 	}
 	// Keep only the replay marker; old private configuration need not survive.
-	_, err = s.runOperation(ctx, p, "set -eu\nfind "+provisioning.ShellQuote(backupDir(p))+" -maxdepth 1 -type f ! -name restored ! -name ready -delete\n")
+	_, err = s.runOperation(ctx, p, "set -eu\nfind "+util.ShellQuote(backupDir(p))+" -maxdepth 1 -type f ! -name restored ! -name ready -delete\n")
 	return err
 }
 func (s *Service) Verify(ctx context.Context, p operations.CascadeUpdate) error {
@@ -481,7 +481,7 @@ func (s *Service) Verify(ctx context.Context, p operations.CascadeUpdate) error 
 		if !p.UpdateRouting {
 			script += "/usr/local/bin/lazgate-cascade-utils verify-transport\n"
 		}
-		script += "curl --interface lz-awg-out --connect-timeout 2 --max-time 2 " + provisioning.ShellQuote("http://"+address.String()+":9") + " >/dev/null 2>&1 || true\n"
+		script += "curl --interface lz-awg-out --connect-timeout 2 --max-time 2 " + util.ShellQuote("http://"+address.String()+":9") + " >/dev/null 2>&1 || true\n"
 		script += `for i in $(seq 1 20); do
  if awg show lz-awg-out latest-handshakes | awk '{if ($2 > 0) ok=1} END {exit !ok}'; then exit 0; fi
  sleep 1
@@ -502,6 +502,6 @@ func backupDir(p operations.CascadeUpdate) string {
 	return "/var/lib/lazgate-cascade/operations/" + p.OperationID.String()
 }
 func writeFile(path, content string) string {
-	dir := provisioning.ShellQuote(path[:strings.LastIndex(path, "/")])
-	return fmt.Sprintf("test -d %s || install -d -m 755 %s\nprintf '%%s' %s > %s\nchmod 600 %s\n", dir, dir, provisioning.ShellQuote(content), provisioning.ShellQuote(path), provisioning.ShellQuote(path))
+	dir := util.ShellQuote(path[:strings.LastIndex(path, "/")])
+	return fmt.Sprintf("test -d %s || install -d -m 755 %s\nprintf '%%s' %s > %s\nchmod 600 %s\n", dir, dir, util.ShellQuote(content), util.ShellQuote(path), util.ShellQuote(path))
 }

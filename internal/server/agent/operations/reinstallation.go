@@ -139,7 +139,7 @@ func (h ReinstallationHandler) Handle(ctx context.Context, m queue.Message) (Res
 		if !ok {
 			return Result{}, errors.New("unsupported reinstallation protocol")
 		}
-		script, e := provisioning.OwnBootstrap(p.Target.InstallationID, user, guard+"\n! id "+provisioning.ShellQuote(user)+" >/dev/null 2>&1\ntest ! -e /etc/"+user, body)
+		script, e := provisioning.OwnBootstrap(p.Target.InstallationID, user, guard+"\n! id "+util.ShellQuote(user)+" >/dev/null 2>&1\ntest ! -e /etc/"+user, body)
 		if e != nil {
 			return Result{}, e
 		}

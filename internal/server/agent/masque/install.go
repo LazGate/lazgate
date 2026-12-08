@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
 	"laz/internal/common/diagnostics"
 	"laz/internal/common/managedweb"
 	"laz/internal/common/networkprobe"
@@ -26,6 +25,8 @@ import (
 	"laz/internal/server/common/ddns"
 	"laz/internal/server/common/model"
 	"laz/internal/server/common/pki"
+
+	"gopkg.in/yaml.v3"
 )
 
 var InstallSteps = []string{"masque.install.addresses", "masque.install.dns", "masque.install.binary", "masque.install.dns_wait", "masque.install.certificate", "masque.install.config", "masque.install.register", "masque.install.agent", "masque.install.start", "masque.install.verify", "masque.install.wait_agent"}
@@ -377,7 +378,7 @@ func (i *Installer) execute(ctx context.Context, step string, s *installState) e
 				if _, err := run(ctx, managedweb.PrepareScript); err != nil {
 					return err
 				}
-				route, err := managedweb.ACMERoute(managedweb.MasqueRoute, s.Input.PublicDomain, native.ACMEAddress)
+				route, err := managedweb.ACMERoute(managedweb.MasqueRoute, s.Input.PublicDomain)
 				if err != nil {
 					return err
 				}

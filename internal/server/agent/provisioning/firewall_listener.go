@@ -97,7 +97,7 @@ func ensureUFWRules(ctx context.Context, run, fresh RunCommand, component uninst
 					return uninstall.OpenSettingsUFWListener(component, installation, entry.Flow, digest, policy.Mode)
 				}
 				if webScope != "" {
-					return uninstall.HysteriaWebUFWProcedure(installation, entry.Flow, action, digest, policy.Mode, webScope, nil)
+					return uninstall.OpenHysteriaWebUFW(installation, entry.Flow, digest, policy.Mode, webScope)
 				}
 				return uninstall.OpenPlannedUFWRule(component, installation, entry.Flow, digest, policy.Mode)
 			}

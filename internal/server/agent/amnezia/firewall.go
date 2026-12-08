@@ -59,7 +59,7 @@ func (i *Installer) prepareInstallUFW(ctx context.Context, s AWGState, run provi
 	if err := prepareAWGUFW(ctx, run, fresh, s.Input.SSHHost, s.Identity.InstallationID, s.Input.ListenPort, []netip.Prefix{network}); err != nil {
 		return err
 	}
-	path := provisioning.ShellQuote(firewall.AmneziaUFWMarker)
+	path := util.ShellQuote(firewall.AmneziaUFWMarker)
 	_, err = run(ctx, "set -eu\n"+uninstall.HostLockScript+fmt.Sprintf("test ! -L %[1]s\nif ! test -e %[1]s; then install -m 644 /dev/null %[1]s; fi\ntest \"$(stat -c '%%u:%%a' %[1]s)\" = 0:644\n", path))
 	return err
 }

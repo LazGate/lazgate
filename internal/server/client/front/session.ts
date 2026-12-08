@@ -1,6 +1,6 @@
 import { applyPreferences, browserPreferences, type LanguagePreference, type ThemePreference, type UserPreferences } from '@shared/preferences';
 import { computed, ref } from 'vue';
-import { APIError, type RequestOptions } from '@shared/api';
+import { APIError, createHTTPClient, type RequestOptions } from '@shared/api';
 import type { Challenge, ClientEvent, ClientSummary } from './model';
 
 interface AuthResult { csrf_token?: string; refresh_after?: string; user?: ClientSummary['user']; recovery_code?: string; sessions_revoked?: boolean }
@@ -23,20 +23,22 @@ export function createClientSession(token: string) {
   let liteCSRF = '', strongCSRF = '', marker = '', refreshAt = 0, source: EventSource | undefined, timer: ReturnType<typeof setTimeout> | undefined, reloadTimer: ReturnType<typeof setTimeout> | undefined;
   let worker: Worker | undefined, refreshing: Promise<void> | undefined, expiring: Promise<void> | undefined, stopped = false, proofCancel: (() => void) | undefined;
   const controller = new AbortController();
+  const http = {
+    lite: createHTTPClient('/client/v1', () => liteCSRF),
+    strong: createHTTPClient('/client/v1', () => strongCSRF),
+  };
   async function response(path: string, options: RequestOptions = {}, level: 'lite' | 'strong' = strong.value ? 'strong' : 'lite') {
     const authenticated = !!summary.value || strong.value;
-    const csrf = level === 'strong' ? strongCSRF : liteCSRF;
-    const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-LazGate-Request':'1' }; if (csrf) headers['X-CSRF-Token'] = csrf;
-    const r = await fetch(`/client/v1${path}`, { method: options.method || 'GET', credentials: 'same-origin', headers, signal: options.signal || controller.signal, body: options.body === undefined ? undefined : JSON.stringify(options.body) });
-    if (!r.ok) {
-      const payload = await r.json().catch(() => ({}));
-      const detail = typeof payload.error === 'string' ? payload.error : '';
-      const authForm = ['/configs', '/login', '/recover'].includes(path);
-      const expired = r.status === 401 || r.status === 403 && ['csrf token required', 'strong session and csrf required', 'lite cookie token mismatch'].includes(detail);
-      if (authenticated && !authForm && expired) await expire();
-      throw new APIError(r.status, typeof payload.error_id === 'string' ? payload.error_id : '', detail);
+    const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+    try {
+      return await http[level].response(path, { ...options, signal });
+    } catch (reason) {
+      if (reason instanceof APIError && authenticated && !stopped && !['/configs', '/login', '/recover'].includes(path)) {
+        const expired = reason.status === 401 || reason.status === 403 && ['csrf token required', 'strong session and csrf required', 'lite cookie token mismatch'].includes(reason.detail);
+        if (expired) await expire();
+      }
+      throw reason;
     }
-    return r;
   }
   const json = async <T>(path: string, options?: RequestOptions, level?: 'lite' | 'strong') => (await response(path, options, level)).json() as Promise<T>;
   function stopLive() { source?.close(); source = undefined; clearTimeout(timer); clearTimeout(reloadTimer) }

@@ -10,9 +10,8 @@ import (
 )
 
 const (
-	Release     = contract.MasqueServerRelease
-	AgentUser   = "lazgate-masque-agent"
-	ACMEAddress = "127.0.0.1:28265"
+	Release   = contract.MasqueServerRelease
+	AgentUser = "lazgate-masque-agent"
 )
 
 const SystemRequirements = `set -eu

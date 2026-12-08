@@ -34,7 +34,7 @@ func (i *Installer) prepareUFWListeners(ctx context.Context, state installState,
 	}
 	// The native agent reads this installation choice whenever it regenerates
 	// the network script. Do not write the marker before the rules are ready.
-	marker := provisioning.ShellQuote(masqueconfig.UFWListenerMarker)
+	marker := util.ShellQuote(masqueconfig.UFWListenerMarker)
 	_, err = run(ctx, "set -eu\n"+uninstall.HostLockScript+"install -d -m 750 /etc/masque\n"+
 		"test ! -L "+marker+"\n"+
 		"if ! test -e "+marker+"; then install -m 600 /dev/null "+marker+"; fi\n")
@@ -115,7 +115,7 @@ func masqueListenerChanges(p operations.SettingsUpdate, rollback bool) (retired,
 }
 
 func managedMasqueUFW(ctx context.Context, run provisioning.RunCommand) (bool, error) {
-	marker := provisioning.ShellQuote(masqueconfig.UFWListenerMarker)
+	marker := util.ShellQuote(masqueconfig.UFWListenerMarker)
 	out, err := run(provisioning.ObservationContext(ctx), "set -eu\n"+
 		"if test -e "+marker+" || test -L "+marker+"; then\n"+
 		" test ! -L "+marker+"\n test \"$(stat -c '%u:%a' "+marker+")\" = 0:600\n echo managed\nelse\n echo native\nfi\n")

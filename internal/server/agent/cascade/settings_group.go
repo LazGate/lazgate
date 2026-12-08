@@ -38,9 +38,9 @@ func (s *Service) settingsGroupCommand(ctx context.Context, node, group util.UUI
 	if prepare {
 		script += uninstall.PrepareScript(component)
 	}
-	script += "/bin/sh " + provisioning.ShellQuote(path) + " settings-group-" + action + " " + group.String()
+	script += "/bin/sh " + util.ShellQuote(path) + " settings-group-" + action + " " + group.String()
 	for _, arg := range args {
-		script += " " + provisioning.ShellQuote(arg)
+		script += " " + util.ShellQuote(arg)
 	}
 	raw, err := s.run(ctx, node, script+"\n")
 	if err != nil {

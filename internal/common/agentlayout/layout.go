@@ -10,13 +10,12 @@ const (
 	Masque   Layout = "lazgate-masque-agent"
 )
 
-func (l Layout) Name() string       { return string(l) }
-func (l Layout) ConfigDir() string  { return "/etc/" + l.Name() }
-func (l Layout) Config() string     { return l.ConfigDir() + "/config.yaml" }
-func (l Layout) StateDir() string   { return "/var/lib/" + l.Name() }
-func (l Layout) RuntimeDir() string { return "/run/" + l.Name() }
-func (l Layout) Unit() string       { return l.Name() + ".service" }
-func (l Layout) Binary() string     { return "/usr/local/bin/" + l.Name() }
+func (l Layout) Name() string      { return string(l) }
+func (l Layout) ConfigDir() string { return "/etc/" + l.Name() }
+func (l Layout) Config() string    { return l.ConfigDir() + "/config.yaml" }
+func (l Layout) StateDir() string  { return "/var/lib/" + l.Name() }
+func (l Layout) Unit() string      { return l.Name() + ".service" }
+func (l Layout) Binary() string    { return "/usr/local/bin/" + l.Name() }
 
 func ForType(kind string) (Layout, bool) {
 	switch kind {

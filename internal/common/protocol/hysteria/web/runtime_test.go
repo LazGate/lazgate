@@ -30,7 +30,7 @@ func TestRuntime(t *testing.T) {
 			m := runtime["masquerade"].(map[string]any)
 			http, https, force := c.Masquerade.WebListeners()
 			if managed && mode == "auto" {
-				http, https, force = HTTPAddress, "", false
+				http, https, force = "127.0.0.1:28264", "", false
 			}
 			if m["listenHTTP"] != http || m["listenHTTPS"] != https || m["forceHTTPS"] != force {
 				t.Fatal(m)

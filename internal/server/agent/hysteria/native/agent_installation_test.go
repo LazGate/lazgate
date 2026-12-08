@@ -1,6 +1,7 @@
 package native
 
 import (
+	"laz/internal/common/util"
 	"strings"
 	"testing"
 
@@ -39,7 +40,7 @@ func TestHysteriaAgentUnitSupportsManagedFiles(t *testing.T) {
 		t.Fatal("agent sandbox blocks privileged file/runtime operations")
 	}
 	script := RenderAgentInstallScript(agentprovisioning.AgentInstallScriptInput{})
-	if !strings.Contains(script, "sudo install -d -o root -g root -m 755 "+agentprovisioning.ShellQuote(hy2masquerade.ManagedDirectory)) {
+	if !strings.Contains(script, "sudo install -d -o root -g root -m 755 "+util.ShellQuote(hy2masquerade.ManagedDirectory)) {
 		t.Fatal("managed root is not created before systemd starts")
 	}
 }

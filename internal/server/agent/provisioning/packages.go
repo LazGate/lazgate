@@ -3,6 +3,7 @@ package provisioning
 import (
 	"context"
 	"fmt"
+	"laz/internal/common/util"
 	"strings"
 	"time"
 )
@@ -74,9 +75,9 @@ func PlanPackages(ctx context.Context, run RunCommand, dependencies []Dependency
 		if dep.Package == RunningKernelHeaders {
 			dep.Package = "linux-headers-" + plan.Platform.Kernel
 		}
-		script := "set -eu\ndpkg-query -W -f='${Status}' " + ShellQuote(dep.Package) + " 2>/dev/null | grep -qx 'install ok installed'\n"
+		script := "set -eu\ndpkg-query -W -f='${Status}' " + util.ShellQuote(dep.Package) + " 2>/dev/null | grep -qx 'install ok installed'\n"
 		for _, cmd := range dep.Commands {
-			script += "command -v " + ShellQuote(cmd) + " >/dev/null\n"
+			script += "command -v " + util.ShellQuote(cmd) + " >/dev/null\n"
 		}
 		if _, err = run(withActionName(ctx, "Check installed dependency"), script); err == nil {
 			continue
@@ -84,7 +85,7 @@ func PlanPackages(ctx context.Context, run RunCommand, dependencies []Dependency
 		if ctx.Err() != nil {
 			return plan, ctx.Err()
 		}
-		script = "set -eu\ncandidate=$(LC_ALL=C apt-cache policy " + ShellQuote(dep.Package) + " | awk '/Candidate:/ {print $2}')\ntest -n \"$candidate\" && test \"$candidate\" != '(none)'\n"
+		script = "set -eu\ncandidate=$(LC_ALL=C apt-cache policy " + util.ShellQuote(dep.Package) + " | awk '/Candidate:/ {print $2}')\ntest -n \"$candidate\" && test \"$candidate\" != '(none)'\n"
 		if out, err = run(withActionName(ctx, "Check dependency candidate"), script); err != nil {
 			return plan, fmt.Errorf("package %s has no installable candidate: %s: %w", dep.Package, out, err)
 		}
@@ -114,7 +115,7 @@ func PreparePackages(ctx context.Context, run RunCommand, dependencies []Depende
 	if len(plan.Missing) > 0 {
 		args := make([]string, len(plan.Missing))
 		for i, p := range plan.Missing {
-			args[i] = ShellQuote(p)
+			args[i] = util.ShellQuote(p)
 		}
 		out, err := run(withActionName(ctx, "Install dependencies"), "set -eu\nDEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "+strings.Join(args, " "))
 		if err != nil {
@@ -128,7 +129,7 @@ func PreparePackages(ctx context.Context, run RunCommand, dependencies []Depende
 					return fmt.Errorf("verify Python runtime: %s: %w", out, err)
 				}
 			}
-			if out, err := run(withActionName(ctx, "Verify dependency"), "command -v "+ShellQuote(cmd)); err != nil {
+			if out, err := run(withActionName(ctx, "Verify dependency"), "command -v "+util.ShellQuote(cmd)); err != nil {
 				return fmt.Errorf("verify %s: %s: %w", cmd, out, err)
 			}
 		}

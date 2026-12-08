@@ -4,7 +4,6 @@ import (
 	"errors"
 	"laz/internal/common/domainname"
 	"laz/internal/common/util"
-	"net/netip"
 	"strings"
 )
 
@@ -15,9 +14,22 @@ const (
 	MasqueRoute   RouteOwner = "masque"
 )
 
+// ACMEAddress returns the local HTTP-01 listener for a supported route owner.
+func (owner RouteOwner) ACMEAddress() string {
+	switch owner {
+	case HysteriaRoute:
+		return HysteriaACMEAddress
+	case MasqueRoute:
+		return MasqueACMEAddress
+	default:
+		return ""
+	}
+}
+
 // ACMERoute serves only HTTP-01, leaving TLS and VPN ports to the VPN service.
-func ACMERoute(owner RouteOwner, domain, address string) (string, error) {
-	if owner != HysteriaRoute && owner != MasqueRoute {
+func ACMERoute(owner RouteOwner, domain string) (string, error) {
+	address := owner.ACMEAddress()
+	if address == "" {
 		return "", errors.New("invalid ACME route owner")
 	}
 	name, nameErr := domainname.Domain(domain)
@@ -25,9 +37,8 @@ func ACMERoute(owner RouteOwner, domain, address string) (string, error) {
 		return "", errors.New("invalid ACME domain")
 	}
 	domain = name
-	a, err := netip.ParseAddrPort(address)
-	if !util.PublicDomain(domain) || err != nil || !a.Addr().IsLoopback() || a.Port() == 0 {
-		return "", errors.New("invalid ACME domain or local listener")
+	if !util.PublicDomain(domain) {
+		return "", errors.New("invalid ACME domain")
 	}
 	domain = strings.ToLower(domain)
 	return common + routeOwnership + strings.ReplaceAll(strings.TrimPrefix(routeStart, common+routeOwnership), "hysteria", string(owner)) + `

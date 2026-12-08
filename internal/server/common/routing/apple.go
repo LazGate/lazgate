@@ -64,26 +64,3 @@ func appleDomainsOverlap(a, b model.RoutingRule) bool {
 	x, y := strings.ToLower(a.Value), strings.ToLower(b.Value)
 	return x == y || a.Match == model.MatchSuffix && strings.HasSuffix(y, "."+x) || b.Match == model.MatchSuffix && strings.HasSuffix(x, "."+y)
 }
-
-// Seed an independent domain-only variant once, never discard rules during export.
-func AppleRelayVariant(config model.RoutingConfig) (model.RoutingConfig, error) {
-	out := model.RoutingConfig{Version: config.Version, Default: config.Default}
-	for _, r := range config.Rules {
-		if r.Match == model.MatchDomain || r.Match == model.MatchSuffix {
-			out.Rules = append(out.Rules, r)
-		} else if r.Action == model.RouteBlock {
-			return out, fmt.Errorf("cannot convert IP blocking to Apple Relay")
-		}
-	}
-	if config.Default == model.RouteVPN {
-		for _, domain := range []string{"localhost", "local", "home.arpa"} {
-			out.Rules = append([]model.RoutingRule{{Match: model.MatchSuffix, Value: domain, Action: model.RouteDirect}}, out.Rules...)
-		}
-	}
-	normalized, err := out.Normalized()
-	if err != nil {
-		return out, err
-	}
-	_, err = AppleRelay(normalized)
-	return normalized, err
-}
