@@ -2,6 +2,46 @@
 
 [English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
 
+## 0.1.3
+
+### Breaking Changes
+
+- The VPN installation API requires an explicit `allow_package_upgrade`
+  value and a fresh `X-Lazgate-Installation-Check` token before starting
+  Hysteria2, AmneziaWG or MASQUE installation.
+- Legacy V2Box URI subscriptions must be reimported using the single-server
+  V2Box JSON export or a client that supports grouped subscriptions. The
+  `amnezia-conf` export is replaced by AmneziaVPN `.vpn` and native AmneziaWG
+  `.conf` exports. Grouped configurations are delivered through subscription URLs.
+
+### Added
+
+- Managed updates for LazGate and VPN components on a VPS, with a plan review,
+  release artifact checks, versioned migrations and a persistent operation log.
+  The minimum supported source version is 0.1.2. An existing panel without the
+  privileged updater needs an initial upgrade with root access.
+- Resumable VPN installation stages, an explicit choice about system package
+  upgrades, and versioned cleanup of completed or interrupted installations.
+- UFW support for VPN services and cascades, including recovery after interrupted
+  firewall changes and preservation of unrelated rules.
+- DDNS plans for reviewing and confirming changes to existing names and
+  continuing after an interrupted DNS update.
+- Adding servers to existing connections, multi-server subscriptions and
+  separate AmneziaVPN and AmneziaWG exports.
+
+### Fixed
+
+- Domain normalization and routing, VPN transport bypass routing in Linux
+  cascades, and MTU/MSS handling and PMTUD diagnostics.
+- AmneziaWG DKMS packages now include modules for every kernel built during
+  installation.
+- Direct navigation and reload on the administration Updates page.
+
+### Changed
+
+- Updated dependencies and refreshed the bilingual guides, screenshots and
+  architecture diagram.
+
 ## 0.1.2
 
 ### Changed
