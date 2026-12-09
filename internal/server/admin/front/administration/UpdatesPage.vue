@@ -72,7 +72,7 @@ onMounted(load);
       <ElTableColumn prop="target.version" :label="uiText('Target version')" />
       <ElTableColumn :label="uiText('Services to stop')"><template #default="{row}">{{ row.stops.join(', ') || uiText('Not required') }}</template></ElTableColumn>
     </ElTable>
-    <p>{{ uiText('Related nodes:') }} {{ plan.node_ids.map(id => nodes.find(n => n.id === id)?.name || id).join(', ') || uiText('None') }}</p>
+    <p>{{ uiText('Related nodes:') }} {{ (plan.node_ids || []).map(id => nodes.find(n => n.id === id)?.name || id).join(', ') || uiText('None') }}</p>
     <p>{{ uiText('VPN may be interrupted. Steps, commands and results will appear in the operation log.') }}</p>
     <ElButton type="primary" :loading="busy" @click="start">{{ uiText('Start update') }}</ElButton>
   </template>
