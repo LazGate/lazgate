@@ -82,11 +82,22 @@ def marker(action, kind, identity, previous=None, expected=None):
     safe(ROOT, directory=True)
     active = ROOT + '/' + kind
     safe(active)
-    if action not in ('claim', 'check', 'finish', 'remove', 'retire', 'replace', 'inspect'):
+    if action not in ('claim', 'check', 'finish', 'remove', 'retire', 'replace', 'inspect', 'probe'):
         raise RuntimeError('Invalid marker action')
     if action == 'inspect':
         print(generation(kind))
         return
+    if action == 'probe':
+        if not os.path.exists(active):
+            if completed_cleanup(kind, identity):
+                return
+            print('LAZGATE_MARKER_ABSENT')
+            return
+        owner = str(uuid.UUID(pathlib.Path(active).read_text().strip()))
+        if owner != identity:
+            print('LAZGATE_MARKER_DIFFERENT')
+            return
+        action = 'check'
     if action == 'check' and not os.path.exists(active) and completed_cleanup(kind, identity):
         return  # Only replay the durable result, never authorize new cleanup.
     if not os.path.isdir(ROOT):
@@ -148,7 +159,7 @@ def marker(action, kind, identity, previous=None, expected=None):
             destination = active + '_finished_' + str(time.time_ns())
         os.rename(active, destination)
         sync_directory()
-    elif action in ('remove', 'retire', 'replace', 'inspect'):
+    elif action in ('remove', 'retire', 'replace', 'inspect', 'probe'):
         os.unlink(active)
         sync_directory()
 

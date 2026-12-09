@@ -48,6 +48,7 @@ const statuses = { success: "Done", active: "In progress", error: "Error", pendi
       <span class="elapsed"><Clock aria-hidden="true" />{{ active ? uiText("Elapsed") : uiText("Duration") }} {{ duration }}</span>
     </div>
     <ElAlert v-if="active && operation.wait_reason" :title="operationReason(operation.wait_reason)" type="info" :closable="false" />
+    <ElAlert v-if="!active && operation.actions?.some(action => action.state === 'running')" title="Наблюдение за операцией остановлено. Результат незавершённых действий на сервере неизвестен; он будет уточнён при продолжении." type="warning" :closable="false" />
     <p v-if="active && operation.retry_at_ms" class="muted">{{uiText('Next attempt')}}: {{formatDateTime(operation.retry_at_ms, uiLanguage)}}</p>
     <section v-for="(group, index) in groups" :key="index" class="operation-group">
     <h3 v-if="group.title">{{ group.title }}</h3>

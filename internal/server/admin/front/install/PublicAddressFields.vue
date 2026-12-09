@@ -13,20 +13,27 @@ const session=inject(adminContext);
 interface DNSPlan {id:string;name:string;initial:{Type:string;Value:string}[];desired:{Type:string;Value:string}[];preserved_types:string[];actions:{before:{Type:string;Value:string}[];after:{Type:string;Value:string}[]}[]}
 const plan=ref<DNSPlan>();let inspection=0;
 const records=ref<{Type:string;Value:string}[]>([]),recordsLoaded=ref(false),recordsBusy=ref(false),recordsError=ref('');
-const props=defineProps<{identity?:Identity;model:PublicAddress;choices:DDNSChoice[];endpoint:string;errors:Record<string,string>;endpointError?:string;loadError:boolean;loading:boolean;allowAutomatic?:boolean}>();
+const props=defineProps<{identity?:Identity;ensureSshTrust?:(target:{host:string;port:number})=>Promise<boolean>;model:PublicAddress;choices:DDNSChoice[];endpoint:string;errors:Record<string,string>;endpointError?:string;loadError:boolean;loading:boolean;allowAutomatic?:boolean}>();
 async function inspectRecords(){
- if(!session)return;const id=++inspection;recordsBusy.value=true;recordsError.value='';props.model.adopt_existing=false;
- const body={...ddnsPayload(props.model),...(props.identity?{ssh:{host:props.identity.ssh_host,port:props.identity.ssh_port,user:props.identity.bootstrap_user,password:props.identity.bootstrap_password}}:{})};
+ if(!session || recordsBusy.value)return;
+ const id=++inspection;recordsBusy.value=true;recordsError.value='';props.model.adopt_existing=false;
  try{
+  const body={...ddnsPayload(props.model),...(props.identity?{ssh:{host:props.identity.ssh_host,port:props.identity.ssh_port,user:props.identity.bootstrap_user,password:props.identity.bootstrap_password}}:{})};
+  if((body.ipv4==='auto' || body.ipv6==='auto') && body.ssh && props.ensureSshTrust){
+   if(!await props.ensureSshTrust({host:body.ssh.host,port:body.ssh.port}) || id!==inspection)return;
+  }
   const result=await session.json<{plan:DNSPlan;resolved:{ipv4:string;ipv6:string}}>('/nodes/install-dns-records',{method:'POST',body});
   if(id!==inspection)return;
   props.model.ipv4=result.resolved.ipv4;props.model.ipv6=result.resolved.ipv6;
   const revision=inspection;await nextTick();if(revision!==inspection)return;
   plan.value=result.plan;records.value=result.plan.initial || [];recordsLoaded.value=true;props.model.plan_id=result.plan.id;
- }catch(e){if(id===inspection)recordsError.value=e instanceof APIError?e.detail:uiText('Could not inspect DNS records')}
+ }catch(e){if(id===inspection){
+  const detail=e instanceof APIError && e.detail ? uiText(e.detail) : uiText('Could not inspect DNS records');
+  recordsError.value=e instanceof APIError && e.errorID ? `${detail} ${uiText('Error ID: {id}', {id:e.errorID})}` : detail;
+ }}
  finally{if(id===inspection || recordsLoaded.value)recordsBusy.value=false}
 }
-watch(()=>[props.model.mode,props.model.entry_id,props.model.subdomain,props.model.ipv4,props.model.ipv6,props.model.ip_mode,props.identity?.ssh_host,props.identity?.ssh_port,props.identity?.bootstrap_user],()=>{inspection++;recordsBusy.value=false;recordsError.value='';recordsLoaded.value=false;records.value=[];plan.value=undefined;props.model.adopt_existing=false;props.model.expected_records=undefined;props.model.plan_id=undefined},{flush:'sync'});
+watch(()=>[props.model.mode,props.model.entry_id,props.model.subdomain,props.model.ipv4,props.model.ipv6,props.model.ip_mode,props.identity?.ssh_host,props.identity?.ssh_port,props.identity?.bootstrap_user,props.identity?.bootstrap_password],()=>{inspection++;recordsBusy.value=false;recordsError.value='';recordsLoaded.value=false;records.value=[];plan.value=undefined;props.model.adopt_existing=false;props.model.expected_records=undefined;props.model.plan_id=undefined},{flush:'sync'});
 defineEmits<{reload:[]}>();
 const generating=ref(false),generationError=ref(false);let request:AbortController|undefined;
 function cancel(){request?.abort();request=undefined;generating.value=false}

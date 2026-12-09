@@ -3,6 +3,7 @@ import { createApp, h, nextTick, reactive } from 'vue';
 import { createAppI18n } from '@shared/i18n';
 import { uiLanguage } from '@shared/uiText';
 import { uiText } from '@shared/uiText';
+import { APIError } from '@shared/api';
 import { addressErrors, ddnsPayload, publicIP, type PublicAddress } from './publicAddress';
 import PublicAddressFields from './PublicAddressFields.vue';
 import { adminContext } from '../context';
@@ -71,4 +72,36 @@ it('discards late plan responses after parameter changes and clears confirmation
   inspect().click();await nextTick();resolve(result);await vi.waitFor(()=>expect(d.plan_id).toBe('plan-1'));
   d.adopt_existing=true;d.ipv4='9.9.9.9';await nextTick();expect(d.plan_id).toBeUndefined();expect(d.adopt_existing).toBe(false);
  }finally{app.unmount();host.remove()}
+});
+
+it('waits for SSH trust before inspecting automatic addresses and shows the error ID', async () => {
+ vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+ let confirm: (trusted: boolean) => void = () => {};
+ const ensureSshTrust = vi.fn(() => new Promise<boolean>(resolve => { confirm = resolve }));
+ const json = vi.fn(async () => { throw new APIError(502, 'err_test', 'Could not connect to the server over SSH. Check the IP address, port and credentials.') });
+ const model = reactive(draft());
+ const identity = { node_name: 'vpn', region: '', ssh_host: '192.0.2.10', ssh_port: 22, bootstrap_user: 'root', bootstrap_password: 'fixture' };
+ const host = document.createElement('div');
+ document.body.append(host);
+ const app = createApp(() => h(PublicAddressFields, { model, identity, ensureSshTrust, choices, endpoint: 'vpn.example', errors: {}, loading: false, loadError: false }));
+ app.use(createAppI18n('en'));
+ app.provide(adminContext, { json } as unknown as AdminSession);
+ app.mount(host);
+ const inspect = () => [...host.querySelectorAll('button')].find(button => button.textContent?.includes('Inspect existing DNS records'))!.click();
+ try {
+  inspect();
+  expect(ensureSshTrust).toHaveBeenCalledWith({ host: identity.ssh_host, port: identity.ssh_port });
+  expect(json).not.toHaveBeenCalled();
+  confirm(false);
+  await Promise.resolve();
+  await nextTick();
+  expect(json).not.toHaveBeenCalled();
+  inspect();
+  confirm(true);
+  await vi.waitFor(() => expect(host.textContent).toContain('Error ID: err_test'));
+  expect(json).toHaveBeenCalledTimes(1);
+ } finally {
+  app.unmount();
+  host.remove();
+ }
 });

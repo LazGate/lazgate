@@ -35,6 +35,13 @@ import PreflightReport, {type CheckReport} from '../settings/PreflightReport.vue
 
 const route = useRoute(), session = inject(adminContext)!;
 const sshTrust = ref<InstanceType<typeof SSHTrustDialog>>();
+let checkingSSHTrust = false;
+async function ensureSSHTrust(target: { host: string; port: number }) {
+  if (checkingSSHTrust || !sshTrust.value) return false;
+  checkingSSHTrust = true;
+  try { return await sshTrust.value.ensure(target) }
+  finally { checkingSSHTrust = false }
+}
 const router = useRouter();
 const { t, locale } = useI18n();
 const installationID = typeof route.query.installation === 'string' ? route.query.installation : '';
@@ -163,7 +170,7 @@ async function install(check=false) {
   if (invalidPath) { step.value = 1 + settingStages.findIndex(stage => stage.sections.includes(sectionForPath(sections, invalidPath))); await nextTick(); await validate(step.value, true); return }
   pending.value = true; error.value = '';
   try {
-    if (!await sshTrust.value!.ensure({ host: identity.ssh_host, port: identity.ssh_port })) return;
+    if (!await ensureSSHTrust({ host: identity.ssh_host, port: identity.ssh_port })) return;
     await geo.lookup(); identity.region = geo.region.value;
     const body = {...installPayload(protocol, identity, draft.value, allowUpgrade.value),ddns:ddnsPayload(address.value)};
     const path=masque ? '/nodes/install-masque' : awg ? '/nodes/install-amneziawg' : '/nodes/install-hysteria2';
@@ -211,7 +218,7 @@ async function leave() { leaving.value = true; await router.push(leaveTarget) }
       <SectionSteps :sections="sections.map(section => ({ ...section, title: uiText(section.title) }))" :active="active" :errors="sectionErrors" :disabled="busy || pending" @select="selectSection" />
       <component :is="masque ? MasqueSettings : SettingsEditor" :active="active" :awg="awg" :model="draft" :errors="errors" :attempted="attempted" install @busy="busy = $event">
         <template #main-endpoint>
-          <PublicAddressFields :identity="identity" :model="address.value" :choices="address.choices.value" :endpoint="address.endpoint.value" :errors="attempted?address.errors.value:{}" :endpoint-error="attempted?errors.endpoint_host:undefined" :loading="address.loading.value" :load-error="address.loadError.value" @reload="address.load" />
+          <PublicAddressFields :identity="identity" :ensure-ssh-trust="ensureSSHTrust" :model="address.value" :choices="address.choices.value" :endpoint="address.endpoint.value" :errors="attempted?address.errors.value:{}" :endpoint-error="attempted?errors.endpoint_host:undefined" :loading="address.loading.value" :load-error="address.loadError.value" @reload="address.load" />
           <ElFormItem :label="uiText('Allow outbound IPv6')" required>
             <template #label><span class="field-label-text">{{ uiText("Allow outbound IPv6") }}</span><FieldHelp :label="uiText('Allow outbound IPv6')" :text="uiText('Allows access to IPv6 destinations through the VPN alongside IPv4. Automatic checks the server IPv6 address, route and HTTPS connectivity. Yes allows IPv6 without a connectivity check. The VPN connection address is configured separately.')" /></template>
             <ElSelect v-model="draft.outgoing_ipv6"><ElOption value="off" :label="uiText('No')"/><ElOption value="on" :label="uiText('Yes')"/><ElOption value="auto" :label="uiText('Automatic')"/></ElSelect>

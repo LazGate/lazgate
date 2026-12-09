@@ -48,3 +48,20 @@ func TestEarlyInstallFailuresAreTyped(t *testing.T) {
 		}
 	}
 }
+
+func TestPrepareFailureDoesNotInventDownloadError(t *testing.T) {
+	for _, tc := range []struct {
+		reason string
+		code   InstallFailureCode
+	}{
+		{"sh: sudo: Argument list too long", "INSTALLER_FAILED"},
+		{"permission denied", "INSTALLER_FAILED"},
+		{"INSTALLER_DOWNLOAD_FAILED: curl exit 22", "INSTALLER_DOWNLOAD_FAILED"},
+		{"INSTALLER_CHECKSUM_FAILED", "INSTALLER_CHECKSUM_FAILED"},
+		{"DKMS_BUILD_FAILED", "DKMS_BUILD_FAILED"},
+	} {
+		if got := awgFailureCode("awg.install.prepare", errors.New(tc.reason)); got != tc.code {
+			t.Fatalf("%s: %s", tc.reason, got)
+		}
+	}
+}

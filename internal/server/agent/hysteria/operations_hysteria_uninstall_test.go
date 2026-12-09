@@ -3,6 +3,7 @@ package hysteria
 import (
 	"context"
 	"errors"
+	"laz/internal/server/agent/provisioning"
 	"testing"
 
 	transportstore "laz/internal/common/queue"
@@ -48,5 +49,13 @@ func TestUninstallPreservesRegistration(t *testing.T) {
 				t.Fatal("successful cleanup not applied")
 			}
 		})
+	}
+}
+
+func TestCleanupArgumentLimitDoesNotRetry(t *testing.T) {
+	stub := &cleanupOnlyStub{err: provisioning.ErrScriptArgumentLimit}
+	result, err := (HysteriaUninstallHandler{Uninstaller: stub}).Handle(context.Background(), NewHysteriaUninstallMessage(util.New(), UninstallState{NodeID: util.New()}))
+	if err != nil || result.Status != transportstore.StatusFailed || !result.RetryAt.IsZero() || !stub.called {
+		t.Fatalf("unexpected retry: %+v %v", result, err)
 	}
 }

@@ -30,11 +30,17 @@ func RunNodeScript(ctx context.Context, st NodeSSHStore, id util.UUID, script st
 // RunSSH transports this wrapper on stdin. Its nested privileged shell must
 // also receive the payload on stdin, never through an exec argument.
 func nodeScriptInput(script string) string {
+	return ShellInput("sudo -n sh -s", script)
+}
+
+// ShellInput sends a nested shell body on stdin. command is a trusted, fixed
+// executable invocation, never an interpolated script or user-provided value.
+func ShellInput(command, script string) string {
 	delimiter := "LAZGATE_NODE_SCRIPT"
 	for strings.Contains("\n"+script+"\n", "\n"+delimiter+"\n") {
 		delimiter += "_"
 	}
-	return "sudo -n sh -s <<'" + delimiter + "'\n" + script + "\n" + delimiter + "\n"
+	return command + " <<'" + delimiter + "'\n" + script + "\n" + delimiter + "\n"
 }
 
 // RunPrivilegedSSH supports both initial root access and the retained management

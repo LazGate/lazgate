@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"laz/internal/common/util"
+	agentprovisioning "laz/internal/server/agent/provisioning"
 
 	"golang.org/x/crypto/ssh"
 	yaml "gopkg.in/yaml.v3"
@@ -64,6 +65,6 @@ cert=$(openssl x509 -in /etc/hysteria/certs/server.crt -pubkey -noout | sha256su
 key=$(openssl pkey -in /etc/hysteria/certs/server.key -pubout | sha256sum)
 test "$cert" = "$key"
 `
-	_, err := c.runSSH(ctx, conn, "sudo -n -u hysteria sh -c "+util.ShellQuote(script))
+	_, err := c.runSSH(ctx, conn, agentprovisioning.ShellInput("sudo -n -u hysteria sh -s", script))
 	return c.SafeError(err)
 }

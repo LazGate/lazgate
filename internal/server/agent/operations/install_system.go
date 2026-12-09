@@ -81,7 +81,7 @@ func (h InstallSystemHandler) Handle(ctx context.Context, m queue.Message) (Resu
 				return "", err
 			}
 		}
-		return provisioning.RunSSH(ctx, conn, "sudo -n sh -c "+util.ShellQuote(script))
+		return provisioning.RunPrivilegedSSH(ctx, conn, script)
 	}
 	if !s.Upgrade {
 		if err := provisioning.MarkStage(ctx, "system", "not_applicable", "System package upgrade declined by the user"); err != nil {
@@ -185,7 +185,7 @@ func (h InstallSystemHandler) HandleCancellation(ctx context.Context, m queue.Me
 					return "", err
 				}
 			}
-			return provisioning.RunSSH(ctx, conn, "sudo -n sh -c "+util.ShellQuote(script))
+			return provisioning.RunPrivilegedSSH(ctx, conn, script)
 		}
 		var running bool
 		var err error

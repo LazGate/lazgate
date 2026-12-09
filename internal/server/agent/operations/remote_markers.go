@@ -140,6 +140,25 @@ func (r *RemoteMarkers) targets(op MarkerOperation, m queue.Message) ([]provisio
 	return targets, nil
 }
 
+var errMarkerAbsent = errors.New("VPS operation marker is absent before initial claim")
+var errMarkerDifferent = errors.New("VPS belongs to another operation")
+
+func markerProbeResult(action, output string, err error) error {
+	if err != nil || action != "probe" {
+		return err
+	}
+	switch strings.TrimSpace(output) {
+	case "LAZGATE_MARKER_ABSENT":
+		return errMarkerAbsent
+	case "LAZGATE_MARKER_DIFFERENT":
+		return errMarkerDifferent
+	case "":
+		return nil
+	default:
+		return errors.New("invalid VPS marker probe result")
+	}
+}
+
 func (r *RemoteMarkers) control(ctx context.Context, op MarkerOperation, m queue.Message, action string) error {
 	if op.Kind == "release.lazgate" {
 		if r.Local != nil {
@@ -171,14 +190,17 @@ func (r *RemoteMarkers) control(ctx context.Context, op MarkerOperation, m queue
 				return err
 			}
 		}
-		_, err := updates.LocalMarker(ctx, action, op.ID)
-		return err
+		output, err := updates.LocalMarker(ctx, action, op.ID)
+		return markerProbeResult(action, output, err)
 	}
 	targets, err := r.targets(op, m)
 	if err != nil {
 		return err
 	}
 	script, err := provisioning.OperationMarkerScript(action, op.Kind, op.ID)
+	if action == "probe" && (strings.HasSuffix(m.Type, ".bootstrap") || m.Type == ReinstallAccess) {
+		script = "if command -v python3 >/dev/null; then\n" + script + "else\necho LAZGATE_MARKER_ABSENT\nfi\n"
+	}
 	if action == "claim" && m.Type == ReinstallAccess {
 		var p Reinstallation
 		if e := json.Unmarshal(m.Payload, &p); e != nil {
@@ -268,6 +290,7 @@ func (r *RemoteMarkers) control(ctx context.Context, op MarkerOperation, m queue
 					}
 					if err == nil {
 						output, err = run(provisioning.DetachedControlContext(ctx), script)
+						err = markerProbeResult(action, output, err)
 					}
 					if err != nil {
 						err = fmt.Errorf("%s: %w", strings.TrimSpace(output), err)
@@ -309,7 +332,7 @@ func (r *RemoteMarkers) Before(ctx context.Context, m queue.Message) (context.Co
 	if op.CanClaim {
 		// Lost initial delivery ACK: observing our existing marker does not wait
 		// behind the detached executor's long-lived host mutation lock.
-		if err = r.control(ctx, op, m, "check"); err == nil {
+		if err = r.control(ctx, op, m, "probe"); err == nil {
 			if journal, ok := r.Journal.(interface {
 				StartMarkerClaim(context.Context, util.UUID) error
 			}); ok {
@@ -319,6 +342,9 @@ func (r *RemoteMarkers) Before(ctx context.Context, m queue.Message) (context.Co
 				return ctx, r.confirm(ctx, m.ID)
 			}
 			return ctx, nil
+		}
+		if !errors.Is(err, errMarkerAbsent) && !errors.Is(err, errMarkerDifferent) {
+			return ctx, err
 		}
 		action = "claim"
 	}

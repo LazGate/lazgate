@@ -123,7 +123,7 @@ func initialAgentFiles(input AgentInstallScriptInput, user, binary, unit string)
 		script += InitialFile("/etc/"+binary+"/"+file.name, file.content+"\n", file.mode, user, user)
 	}
 	script += InitialFile("/etc/systemd/system/"+binary+".service", unit+"\n", "644", "root", "root")
-	return "sudo -n sh -c " + util.ShellQuote(script)
+	return script
 }
 
 type SSHConfig struct {
@@ -159,13 +159,20 @@ func DialSSH(ctx context.Context, cfg SSHConfig) (*ssh.Client, error) {
 		stage.Host = net.JoinHostPort(host, strconv.Itoa(port))
 	}
 	client, err := connectSSH(ctx, net.JoinHostPort(temporarySSHHost(ctx, host, port), strconv.Itoa(port)), &ssh.ClientConfig{User: cfg.User, Auth: auth, HostKeyCallback: verifier})
-	if err != nil && HasStages(ctx) && !errors.Is(err, ErrSSHTrust) {
-		var netErr net.Error
-		if errors.As(err, &netErr) || errors.Is(err, io.EOF) || errors.Is(err, context.DeadlineExceeded) {
-			_ = WaitForStage(ctx, "Связь потеряна, результат удалённого этапа уточняется")
-		}
+	if HasStages(ctx) && IsTransientSSHError(err) {
+		_ = WaitForStage(ctx, "Связь потеряна, результат удалённого этапа уточняется")
 	}
 	return client, err
+}
+
+// ErrScriptArgumentLimit cannot be repaired by retrying the same command.
+var ErrScriptArgumentLimit = errors.New("remote command exceeds the operating system argument limit")
+
+func classifyCommandFailure(err error, output string) error {
+	if err != nil && strings.Contains(output, "Argument list too long") {
+		return errors.Join(ErrScriptArgumentLimit, err)
+	}
+	return err
 }
 
 const maxSSHOutput = 4 << 20
@@ -242,7 +249,7 @@ func RunSSH(ctx context.Context, conn *ssh.Client, script string) (output string
 		if msg == "" {
 			msg = err.Error()
 		}
-		return stdout.String(), fmt.Errorf("%w: %s", err, executionDiagnostics(ctx, msg))
+		return stdout.String(), fmt.Errorf("%w: %s", classifyCommandFailure(err, msg), executionDiagnostics(ctx, msg))
 	}
 	return stdout.String(), nil
 }
@@ -337,4 +344,18 @@ func RandomSecret() (string, error) {
 		return "", err
 	}
 	return strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + fmt.Sprintf("%x", raw[:]), nil
+}
+
+// IsTransientSSHError classifies availability failures, never remote command
+// failures, authentication failures or changes to the trusted host key.
+func IsTransientSSHError(err error) bool {
+	if err == nil || errors.Is(err, ErrSSHTrust) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var exit *ssh.ExitError
+	if errors.As(err, &exit) {
+		return false
+	}
+	var network net.Error
+	return errors.As(err, &network) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, context.DeadlineExceeded)
 }

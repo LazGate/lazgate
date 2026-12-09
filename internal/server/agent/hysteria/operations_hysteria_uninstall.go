@@ -3,6 +3,8 @@ package hysteria
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"laz/internal/server/agent/provisioning"
 	"strings"
 	"time"
 
@@ -63,6 +65,9 @@ func (h HysteriaUninstallHandler) Handle(ctx context.Context, msg transportstore
 	}
 
 	if err := h.Uninstaller.ExecuteHysteriaUninstallStep(ctx, msg.Type, payload.State); err != nil {
+		if errors.Is(err, provisioning.ErrScriptArgumentLimit) {
+			return agentoperations.Result{Status: transportstore.StatusFailed, PublicReason: "Команда очистки превышает ограничение ОС на размер аргументов. Требуется исправление исполнителя; автоматический повтор той же команды не поможет."}, nil
+		}
 		return agentoperations.Result{
 			Events:  []model.Event{hysteriaUninstallEvent(payload.OperationID, payload.State, eventPrefix+".failed", failure)},
 			RetryAt: time.Now().UTC().Add(30 * time.Second),

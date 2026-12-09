@@ -32,6 +32,15 @@ const visibleOperation = computed(() => {
  return {...op, actions: op.actions?.filter(a => a.attempt_id === attempt || first && !a.attempt_id), steps,
    ...(historical ? {state: steps?.at(-1)?.state === 'applied' ? 'done' : 'failed', current_step: steps?.at(-1)?.type || op.attempts?.find(a => a.id === attempt)?.step || op.current_step} : {})};
 });
+const actionSubject = computed(() => {
+ const kind = operation.value?.kind || '';
+ if (kind.endsWith('.install') || kind.endsWith('.reinstall')) return 'установку';
+ if (kind === 'vpn.cleanup' || kind.endsWith('.uninstall')) return 'удаление';
+ if (kind.endsWith('.restart')) return 'перезапуск';
+ if (kind.startsWith('release.') || kind.endsWith('.update')) return 'обновление';
+ return 'операцию';
+});
+const settingsLabel = computed(() => ({установку: 'Настройки установки', обновление: 'Настройки обновления', удаление: 'Настройки удаления', перезапуск: 'Настройки перезапуска', операцию: 'Настройки операции'}[actionSubject.value]));
 const loading = ref(false);
 let request: AbortController | undefined;
 let reloadPending = false;
@@ -98,22 +107,25 @@ const editingAddresses = ref(false);
     <OperationProgress v-if="visibleOperation" :operation="visibleOperation" />
     <ElAlert v-if="operation.cleanup_operation_id" :closable="false" type="info" :title="uiText('Cleanup was requested. This installation cannot be resumed; start a new installation after cleanup.')" />
     <RouterLink v-if="operation.cleanup_operation_id" :to="`/nodes/operations/${encodeURIComponent(operation.cleanup_operation_id)}`"><ElButton>{{ uiText('View cleanup operation') }}</ElButton></RouterLink>
+    <div class="operation-controls">
     <template v-if="session.can('nodes:write') && (!operation.kind.startsWith('release.') || session.can('settings:write'))">
-      <ElButton v-if="operation.continuation?.available" :loading="retrying" @click="controlInstallation('continue')">Продолжить</ElButton>
-      <p v-if="operation.continuation?.available">Продолжение начнётся с остановившегося этапа. Изменения настроек завершённых этапов не применятся повторно.</p>
-      <ElAlert v-else-if="['failed','expired','cancelled'].includes(operation.state) && operation.continuation?.reason" :title="operation.continuation.reason" type="info" :closable="false" />
+      <ElButton v-if="operation.continuation?.available" :loading="retrying" aria-describedby="operation-continue-note" @click="controlInstallation('continue')">Продолжить {{ actionSubject }} *</ElButton>
+      <ElAlert v-if="!operation.continuation?.available && ['failed','expired','cancelled'].includes(operation.state) && operation.continuation?.reason" :title="operation.continuation.reason" type="info" :closable="false" />
     </template>
     <ElButton v-if="operation.reinstallation?.available && session.can('nodes:write')" @click="reinstallConfirmation = { id: operation.id, kind: operation.kind }">Очистить и установить заново</ElButton>
-    <RouterLink v-if="operation.input_settings_url && session.can('nodes:write')" :to="operation.input_settings_url"><ElButton>Настройки операции</ElButton></RouterLink>
-    <ElButton v-if="operation.kind.includes('.addresses.') && ['settings.check','settings.network','settings.dns'].includes(operation.current_step) && operation.continuation?.available && session.can('nodes:write')" @click="editingAddresses=true">Настройки операции</ElButton>
+    <RouterLink v-if="operation.input_settings_url && session.can('nodes:write')" :to="operation.input_settings_url"><ElButton>{{ settingsLabel }}</ElButton></RouterLink>
+    <ElButton v-if="operation.kind.includes('.addresses.') && ['settings.check','settings.network','settings.dns'].includes(operation.current_step) && operation.continuation?.available && session.can('nodes:write')" @click="editingAddresses=true">{{ settingsLabel }}</ElButton>
     <AddressChangeDialog v-if="editingAddresses" :node-id="operation.node_id" :continuation="operation.id" @close="editingAddresses=false"/>
-    <RouterLink v-if="!operation.kind.includes('.addresses.') && operation.current_step.startsWith('settings.') && operation.continuation?.available && session.can('nodes:write')" :to="{path: `/nodes/${encodeURIComponent(operation.node_id)}/settings`, query: {continuation: operation.id}}"><ElButton>Настройки операции</ElButton></RouterLink>
-    <details v-if="operation.attempts?.length"><summary>Попытки операции</summary><p v-for="attempt in operation.attempts" :key="attempt.id"><ElButton @click="selectedAttempt = attempt.id">{{ attempt.number }} · {{ date(attempt.started_at_ms) }} · {{ attempt.step }}</ElButton></p></details>
+    <RouterLink v-if="!operation.kind.includes('.addresses.') && operation.current_step.startsWith('settings.') && operation.continuation?.available && session.can('nodes:write')" :to="{path: `/nodes/${encodeURIComponent(operation.node_id)}/settings`, query: {continuation: operation.id}}"><ElButton>{{ settingsLabel }}</ElButton></RouterLink>
+
     <template v-if="(operation.kind.endsWith('.install') || operation.kind.endsWith('.reinstall')) && session.can('nodes:write')">
-      <ElButton v-if="operation.kind !== 'cascade.reinstall' && !operation.cleanup_operation_id && ['failed','expired','cancelled'].includes(operation.state)" :disabled="retrying" @click="cleanupConfirmation = true">{{ uiText('Clean VPS') }}</ElButton>
-      <ElButton v-if="['running','waiting'].includes(operation.state)" :disabled="operation.cancel_requested" :loading="retrying" @click="controlInstallation('cancel-install')">{{ uiText('Cancel installation') }}</ElButton>
+      <ElButton v-if="operation.kind !== 'cascade.reinstall' && !operation.cleanup_operation_id && ['failed','expired','cancelled'].includes(operation.state)" :disabled="retrying" type="danger" plain @click="cleanupConfirmation = true">Отменить установку</ElButton>
+      <ElButton v-if="['running','waiting'].includes(operation.state)" :disabled="operation.cancel_requested" :loading="retrying" @click="controlInstallation('cancel-install')">Остановить установку</ElButton>
       <ElAlert v-if="operation.cancel_requested && ['running','waiting'].includes(operation.state)" :closable="false" type="info" :title="uiText('Cancellation requested. Waiting for the current action to finish safely.')" />
     </template>
+    </div>
+    <p id="operation-continue-note" v-if="operation.continuation?.available && session.can('nodes:write') && (!operation.kind.startsWith('release.') || session.can('settings:write'))">* Продолжение начнётся с остановившегося этапа. Изменения настроек завершённых этапов не применятся повторно.</p>
+    <details class="operation-attempts" v-if="operation.attempts?.length"><summary>Попытки операции</summary><p v-for="attempt in operation.attempts" :key="attempt.id"><ElButton @click="selectedAttempt = attempt.id">{{ attempt.number }} · {{ date(attempt.started_at_ms) }} · {{ attempt.step }}</ElButton></p></details>
     <RouterLink v-if="operation.state === 'done' && operation.kind !== 'vpn.cleanup' && !/\.uninstall$/.test(operation.kind)" :to="operation.kind==='cascade.update' ? (operation.cascade_id?`/cascades/${operation.cascade_id}`:'/cascades') : `/nodes/${encodeURIComponent(operation.node_id)}`"><ElButton>{{ uiText(operation.kind==='cascade.update'?"Cascades":"Go to server") }}</ElButton></RouterLink>
     <RouterLink v-if="(!operation.kind.includes('.addresses.') || !operation.continuation?.available) && (operation.state === 'restored' || ['failed', 'expired'].includes(operation.state) && ['settings.check','settings.cascade_prepare'].includes(operation.current_step) || ['failed','expired'].includes(operation.state) && (operation.kind.includes('.addresses.') || operation.kind==='cascade.update')) && session.can('nodes:write')" :to="operation.kind==='cascade.update' ? {path:operation.cascade_id?`/cascades/${operation.cascade_id}/edit`:'/cascades/new',query:{retry:operation.id,node_id:operation.node_id}} : operation.kind.includes('.addresses.') ? {path:`/nodes/${encodeURIComponent(operation.node_id)}`,query:{addresses:operation.id}} : { path: `/nodes/${encodeURIComponent(operation.node_id)}/settings`, query: { retry: operation.id } }"><ElButton type="primary">{{ uiText("Fix and retry") }}</ElButton></RouterLink>
     <ElButton v-if="operation.state === 'restore_failed' && session.can('nodes:write')" :loading="retrying" @click="retryRollback">{{ uiText(['cascade.cleanup','settings.cascade_cleanup'].includes(operation.current_step) ? "Retry finalization" : "Retry restore") }}</ElButton>
@@ -125,5 +137,11 @@ const editingAddresses = ref(false);
     <ElTableColumn :label="uiText('Start time')" min-width="160"><template #default="{ row }">{{ date(row.started_at_ms) }}</template></ElTableColumn>
   </AppTable>
   <ConfirmDialog v-if="reinstallConfirmation" title="Очистить и установить заново?" :message="reinstallConfirmation.kind.startsWith('cascade.') ? 'Каскад будет очищен и настроен заново с сохранением карточек и связей. Прежнюю операцию продолжить будет нельзя.' : 'Очистка сохранит управляющий SSH-доступ, карточку и связи. Затем установка начнётся сначала с новой идентичностью агента. Прежнюю операцию продолжить будет нельзя.'" confirm="Очистить и установить заново" :action="reinstallOperation" @close="reinstallConfirmation = undefined" />
-  <ConfirmDialog v-if="cleanupConfirmation" :title="uiText('Clean VPN installation from VPS?')" :message="uiText('Remove resources left by this installation using its saved SSH access. The operation history and any node registration will be kept.')" :confirm="uiText('Clean VPS')" :action="cleanupInstallation" @close="cleanupConfirmation = false" />
+  <ConfirmDialog v-if="cleanupConfirmation" title="Отменить установку?" message="Установка будет отменена. Созданные ею компоненты будут удалены с сервера. Установленные системные пакеты сохранятся. SSH-доступ сохранится. История операции и регистрация сервера сохранятся." confirm="Отменить установку" :action="cleanupInstallation" @close="cleanupConfirmation = false" />
 </template>
+
+<style scoped>
+.operation-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+.operation-controls :deep(.el-button + .el-button) { margin-left: 0; }
+.operation-attempts { margin-top: 24px; margin-bottom: 16px; }
+</style>

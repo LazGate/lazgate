@@ -20,8 +20,8 @@ modprobe ip_set_hash_net
 modprobe xt_set
 ` + awgSelectPlatformScript() + `
 fetch() {
- curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 2 --max-time 120 "$1" -o "$2.tmp"
- printf '%s  %s\n' "$3" "$2.tmp" | sha256sum -c - >/dev/null
+ curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 2 --max-time 120 "$1" -o "$2.tmp" || { rc=$?; echo INSTALLER_DOWNLOAD_FAILED >&2; return "$rc"; }
+ printf '%s  %s\n' "$3" "$2.tmp" | sha256sum -c - >/dev/null || { rc=$?; echo INSTALLER_CHECKSUM_FAILED >&2; return "$rc"; }
  chmod 600 "$2.tmp"
  mv "$2.tmp" "$2"
 }

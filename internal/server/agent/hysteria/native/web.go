@@ -3,7 +3,6 @@ package native
 import (
 	"context"
 	"fmt"
-	"laz/internal/common/util"
 
 	"golang.org/x/crypto/ssh"
 
@@ -11,7 +10,7 @@ import (
 )
 
 func (c *Client) ProbeWeb(ctx context.Context, conn *ssh.Client) (bool, error) {
-	out, err := c.runSSH(ctx, conn, "sudo sh -c "+util.ShellQuote(hy2web.ProbeScript))
+	out, err := c.runSSH(ctx, conn, hy2web.ProbeScript)
 	if err != nil {
 		return false, fmt.Errorf("проверка совместной установки Caddy: %w", err)
 	}
@@ -23,7 +22,7 @@ func (c *Client) ProbeWeb(ctx context.Context, conn *ssh.Client) (bool, error) {
 }
 
 func (c *Client) PrepareWeb(ctx context.Context, conn *ssh.Client) error {
-	_, err := c.runSSH(ctx, conn, "sudo sh -c "+util.ShellQuote(hy2web.PrepareScript))
+	_, err := c.runSSH(ctx, conn, hy2web.PrepareScript)
 	if err != nil {
 		return fmt.Errorf("подготовка общего Caddy: %w", err)
 	}
@@ -35,6 +34,6 @@ func (c *Client) ApplyWeb(ctx context.Context, conn *ssh.Client, domain string, 
 	if err != nil {
 		return err
 	}
-	_, err = c.runSSH(ctx, conn, "sudo sh -c "+util.ShellQuote(script))
+	_, err = c.runSSH(ctx, conn, script)
 	return err
 }

@@ -16,5 +16,5 @@ func (c *Client) runSSH(ctx context.Context, conn *ssh.Client, script string) (s
 	if c.options.Execute != nil {
 		return c.options.Execute(ctx, conn, script)
 	}
-	return agentprovisioning.RunSSH(ctx, conn, script)
+	return agentprovisioning.RunPrivilegedSSH(ctx, conn, script)
 }

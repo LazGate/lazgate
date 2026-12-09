@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"laz/internal/common/util"
 	"strings"
 	"testing"
@@ -364,5 +365,67 @@ func TestRecoveryRequiresFreshSnapshotAndExplicitApproval(t *testing.T) {
 	}
 	if err = s.Publish(ctx, node, in); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPreviewRefreshPreservesConsentAcrossAgeAndRecordOrder(t *testing.T) {
+	for _, admission := range []bool{false, true} {
+		t.Run(fmt.Sprint(admission), func(t *testing.T) {
+			s, st, r, in := planFixture()
+			r.rows = []Record{{"A", "1.1.1.1"}, {"AAAA", "2001:4860::2"}}
+			p := confirm(t, s, in)
+			p.Target = "fixture-server"
+			p.ObservedAt = time.Now().Add(-24 * time.Hour)
+			if err := st.SaveDDNSPlan(context.Background(), p); err != nil {
+				t.Fatal(err)
+			}
+			r.rows = []Record{r.rows[1], r.rows[0]}
+			check := s.CheckPreview
+			if admission {
+				check = s.AcceptPreview
+			}
+			if err := check(context.Background(), in, p.Target); err != nil {
+				t.Fatal(err)
+			}
+			updated, err := st.GetDDNSPlan(context.Background(), p.ID)
+			if err != nil || !updated.ObservedAt.After(p.ObservedAt) || updated.Accepted != admission {
+				t.Fatalf("refresh failed: %+v %v", updated, err)
+			}
+			// A later provider change must not inherit the earlier confirmation.
+			r.rows = []Record{{"A", "9.9.9.9"}}
+			if err := check(context.Background(), in, p.Target); !errors.Is(err, ErrPlanChanged) {
+				t.Fatalf("changed records accepted: %v", err)
+			}
+			after, _ := st.GetDDNSPlan(context.Background(), p.ID)
+			if !after.ObservedAt.Equal(updated.ObservedAt) {
+				t.Fatal("failed observation refreshed freshness")
+			}
+		})
+	}
+}
+
+func TestPreviewRefreshRejectsChangedIdentityAndStartedPlans(t *testing.T) {
+	for _, change := range []string{"target", "desired", "provider", "started", "confirmation"} {
+		t.Run(change, func(t *testing.T) {
+			s, st, _, in := planFixture()
+			p := confirm(t, s, in)
+			target := ""
+			switch change {
+			case "target":
+				target = "another-server"
+			case "desired":
+				in.IPv4 = "9.9.9.9"
+			case "provider":
+				p.Provider = Provider("different")
+			case "started":
+				p.Started = true
+			case "confirmation":
+				in.AdoptExisting = false
+			}
+			st.SaveDDNSPlan(context.Background(), p)
+			if err := s.AcceptPreview(context.Background(), in, target); err == nil {
+				t.Fatal("changed or unconfirmed plan accepted")
+			}
+		})
 	}
 }

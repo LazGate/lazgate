@@ -207,6 +207,11 @@ func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
 		workCtx, markerErr = w.Markers.Before(workCtx, msg)
 		if markerErr != nil {
 			r := Result{Status: transportstore.StatusFailed, PublicReason: diagnostics.Text(markerErr.Error())}
+			if provisioning.IsTransientSSHError(markerErr) {
+				r.Status = transportstore.StatusPending
+				r.RetryAt = time.Now().UTC().Add(10 * time.Second)
+				r.PublicReason = "Связь с VPS недоступна; проверка маркера будет повторена через 10 секунд. Результат удалённого этапа пока неизвестен."
+			}
 			intercepted = &r
 		}
 	}

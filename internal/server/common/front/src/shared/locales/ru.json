@@ -1,4 +1,5 @@
 {
+  "The downloaded component checksum does not match.": "Контрольная сумма загруженного компонента не совпадает.",
   "Cleanup was requested. This installation cannot be resumed; start a new installation after cleanup.": "Для этой установки запрошена очистка. Продолжить её нельзя; после очистки начните новую установку.",
   "View cleanup operation": "Открыть операцию очистки",
   "Remove resources left by this installation using its saved SSH access. The operation history and any node registration will be kept.": "Удалить ресурсы этой установки через сохранённый SSH-доступ. История операции и регистрация ноды, если она уже создана, сохранятся.",
@@ -1654,6 +1655,7 @@
   "Could not load zones": "Не удалось загрузить зоны",
   "Inspect existing DNS records": "Проверить существующие DNS-записи",
   "Could not inspect DNS records": "Не удалось проверить DNS-записи",
+  "Could not connect to the server over SSH. Check the IP address, port and credentials.": "Не удалось подключиться к серверу по SSH. Проверьте IP-адрес, порт и учётные данные.",
   "No existing DNS records": "Существующих DNS-записей нет",
   "Adopt these records only if their addresses match this installation. No records will be deleted or replaced.": "Использовать эти записи, только если их адреса совпадают с адресами установки. Записи не будут удалены или заменены.",
   "Executor": "Исполнитель",
