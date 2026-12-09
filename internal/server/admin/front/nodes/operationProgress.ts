@@ -127,7 +127,7 @@ export function operationReason(code: string): string {
 }
 
 export type ProgressStatus = 'success' | 'active' | 'error' | 'pending' | 'skipped' | 'deferred';
-export interface ProgressStep extends OperationStep { status: ProgressStatus }
+export interface ProgressStep extends OperationStep { started_at_ms?: number; title?: string; phase?: string; launcher?: boolean; status: ProgressStatus }
 export function progressSteps(op: Operation): ProgressStep[] {
   const latest = new Map<string, OperationStep>();
   for (const row of op.steps || []) latest.set(row.type, row);
@@ -140,7 +140,7 @@ export function progressSteps(op: Operation): ProgressStep[] {
     order.splice(index, 0, ...['system','dependencies','prepare','build','install'].map(id => `provision.${id}`));
   }
   const active = inProgress(op.state), current = order.indexOf(op.current_step);
-  return order.map((type, i) => {
+  const rows = order.map((type, i): ProgressStep => {
     if (type.startsWith('provision.')) {
       const actions=stageActions(op,type);
       const last=actions.filter(a=>a.kind==='stage').at(-1)||actions.at(-1);
@@ -159,6 +159,28 @@ export function progressSteps(op: Operation): ProgressStep[] {
     if (!active && type === op.current_step && ['failed', 'expired', 'restore_failed'].includes(op.state)) return { type, state: op.state, completed_at_ms: 0, status: 'error' };
     return { type, state: '', completed_at_ms: 0, status: !active || (current >= 0 && i < current) ? 'skipped' : 'pending' };
   });
+  const titles: Record<string,string> = {
+    resources: 'Очистка ресурсов VPN', shared: 'Очистка общих компонентов',
+    account: 'Управляющая учётная запись', confirm: 'Подтверждение результата',
+  };
+  const runs = (op.actions || []).filter(a => a.kind === 'cleanup_stage');
+  if (!runs.length) return rows;
+  const index = rows.findIndex(row => ['hysteria.uninstall.cleanup','reinstall.cleanup'].includes(row.type));
+  if (index >= 0) rows[index] = {...rows[index]!, title: 'Запуск очистки на VPS', launcher: true};
+  const stages: ProgressStep[] = [];
+  for (const [phase, title] of Object.entries(titles)) {
+    const attempts = runs.filter(a => a.name === phase);
+    if (!attempts.length) stages.push({type: 'cleanup.' + phase, title, phase, state: 'planned', completed_at_ms: 0, status: active ? 'pending' : 'skipped'});
+    for (const action of attempts) {
+      stages.push({
+        type: action.step, phase, title, state: action.state, reason: action.output,
+        started_at_ms: action.started_at_ms, completed_at_ms: action.finished_at_ms || 0,
+        status: action.state === 'done' ? 'success' : action.state === 'running' && active && action === runs.at(-1) ? 'active' : 'error',
+      });
+    }
+  }
+  rows.splice(index < 0 ? rows.length : index + 1, 0, ...stages);
+  return rows;
 }
 export function stepGroup(type: string): string {
   if (type.endsWith('.rollback')) return uiText("Rolling back changes");
@@ -169,11 +191,12 @@ export function stepGroup(type: string): string {
   return uiText("Preparation");
 }
 export function elapsedTime(start: number, end: number): string {
+  if (end >= start && end - start < 1000) return uiText("< 1 s");
   const seconds = Math.max(0, Math.floor((end - start) / 1000));
   const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds % 3600 / 60);
   return `${hours ? `${hours} ${uiText("h")} ` : ''}${minutes ? `${minutes} ${uiText("min")} ` : ''}${seconds % 60} ${uiText("sec")}`;
 }
 
 export function stageActions(op:Operation,type:string):OperationAction[] {
- return (op.actions||[]).filter(a=>a.step===type || (type==='provision.dependencies'&&a.step==='provision.compiler')).sort((a,b)=>a.started_at_ms-b.started_at_ms || (a.finished_at_ms||0)-(b.finished_at_ms||0));
+ return (op.actions||[]).filter(a=>a.kind !== 'cleanup_stage' && (a.step===type || (type==='provision.dependencies'&&a.step==='provision.compiler'))).sort((a,b)=>a.started_at_ms-b.started_at_ms || (a.finished_at_ms||0)-(b.finished_at_ms||0));
 }

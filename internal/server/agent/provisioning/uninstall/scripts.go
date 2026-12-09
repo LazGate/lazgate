@@ -13,7 +13,7 @@ import (
 
 // ProcedureVersion is the version of the installation/removal contract, not
 // the upstream VPN release. Changing any embedded procedure requires a bump.
-const ProcedureVersion Version = "1.3.20"
+const ProcedureVersion Version = "1.3.22"
 
 //go:embed host.py
 var embeddedHostSource string
@@ -136,7 +136,15 @@ else:
 s=os.lstat(path)
 if not stat.S_ISREG(s.st_mode) or s.st_uid!=0 or stat.S_IMODE(s.st_mode)!=0o700: raise RuntimeError('unsafe saved procedure')
 if hashlib.sha256(open(path,'rb').read()).hexdigest()!=expected: raise RuntimeError('procedure checksum mismatch')
-os.execv('/bin/sh',['/bin/sh',path,'cleanup',installation])
+# Run today's orchestration around the installation's verified resource procedures.
+os.environ['LAZGATE_PROCEDURE_PATH']=path
+os.dup2(0,3)
+sys.argv=[path,component,'cleanup',installation]
+try:
+ life.main()
+except Exception as error:
+ print('Incomplete: '+str(error),file=sys.stderr,flush=True)
+ sys.exit(1)
 `
 	dispatcher = "import base64,types\nlife=types.ModuleType('lifecycle')\nexec(base64.b64decode('" + base64.StdEncoding.EncodeToString([]byte(hostSource)) + "'),life.__dict__)\nlife.recover_update_preparations()\n" + dispatcher
 	return "LAZGATE_ALLOW_UPDATE_CLEANUP=1\nexport LAZGATE_ALLOW_UPDATE_CLEANUP\n" + HostLockScript + "python3 -c 'exec(open(3).read())' " + util.ShellQuote(string(component)) + " " + util.ShellQuote(installation.String()) + " 3<<'LAZGATE_CLEANUP_DISPATCH'\n" + dispatcher + "\nLAZGATE_CLEANUP_DISPATCH\n", nil

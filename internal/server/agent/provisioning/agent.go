@@ -194,8 +194,22 @@ func (b *sshOutput) Write(p []byte) (int, error) {
 }
 
 func RunSSH(ctx context.Context, conn *ssh.Client, script string) (output string, runErr error) {
-	details := &sshActionDetails{Host: conn.RemoteAddr().String(), Command: script}
-	finish, err := beginSSHAction(ctx, "root", details)
+	command := "sh -s"
+	if ctx.Value(observationOnlyKey{}) != true && ctx.Value(hostLockBypassKey{}) != true {
+		command = "sh -c " + util.ShellQuote(uninstall.HostLockScript+"exec sh -s")
+		if conn.User() != "root" {
+			command = "sudo -n " + command
+		}
+	}
+	executor := conn.User()
+	if ctx.Value(observationOnlyKey{}) != true && ctx.Value(hostLockBypassKey{}) != true {
+		executor = "root"
+	}
+	return runSSHCommand(ctx, conn, executor, command, script, &sshActionDetails{Kind: "ssh.sh", Host: conn.RemoteAddr().String(), Command: script})
+}
+
+func runSSHCommand(ctx context.Context, conn *ssh.Client, executor, command, input string, details *sshActionDetails) (output string, runErr error) {
+	finish, err := beginSSHAction(ctx, executor, details)
 	if err != nil {
 		return "", fmt.Errorf("persist SSH action start: %w", err)
 	}
@@ -218,14 +232,7 @@ func RunSSH(ctx context.Context, conn *ssh.Client, script string) (output string
 	defer session.Close()
 	var stdout, stderr sshOutput
 	session.Stdout, session.Stderr = &stdout, &stderr
-	session.Stdin = strings.NewReader(script)
-	command := "sh -s"
-	if ctx.Value(observationOnlyKey{}) != true && ctx.Value(hostLockBypassKey{}) != true {
-		command = "sh -c " + util.ShellQuote(uninstall.HostLockScript+"exec sh -s")
-		if conn.User() != "root" {
-			command = "sudo -n " + command
-		}
-	}
+	session.Stdin = strings.NewReader(input)
 	err = session.Run(command)
 	var exit *ssh.ExitError
 	if err == nil {

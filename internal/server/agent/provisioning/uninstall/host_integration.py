@@ -15,7 +15,7 @@ host = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(host)
 if pathlib.Path(host.ROOT).exists():
     raise SystemExit('fixture is not empty; refusing takeover')
-for component in ('hysteria', 'masque'):
+for component in ('hysteria', 'masque', 'amnezia'):
     if host.exists_before(component): raise SystemExit('existing VPN installation')
     try:
         pwd.getpwnam(host.PROFILES[component][1])
@@ -29,7 +29,12 @@ def command(*args):
 
 
 def script(component):
-    return ("#!/bin/sh\nset -eu\nLAZGATE_PROCEDURE_PATH=$0\nexport LAZGATE_PROCEDURE_PATH\nexec python3 - '" + component + "' \"$@\" 3<&0 <<'LAZGATE_UNINSTALL_PYTHON'\n" + source.read_text() + "\nLAZGATE_UNINSTALL_PYTHON\n").encode()
+    # Use the shipped procedure, including its embedded firewall and transport helpers.
+    template = source.with_name('caddy-uninstall.sh').read_bytes()
+    entry = b"exec python3 - 'caddy'"
+    assert template.count(entry) == 1
+    return template.replace(entry, ("exec python3 - '" + component + "'").encode())
+
 
 
 def write(path, text, mode=0o600):
@@ -59,6 +64,21 @@ def install(component):
     command('systemctl', 'enable', '--now', service + '.service', agent + '.service')
     r = host.registry(); r['components'][component]['phase'] = 'installed';host.save(r)
     return identity
+
+if len(sys.argv) > 1 and sys.argv[1] == '--prepare-partial-amnezia':
+    # A previous cleanup has removed VPN resources, but left its versioned
+    # procedure and authenticated management account.
+    procedure = pathlib.Path('/root/amnezia-fixture.sh').read_bytes()
+    import re
+    host.VERSION = re.search(rb"^VERSION = '([0-9.]+)'$", procedure, re.M)[1].decode()
+    identity = str(uuid.uuid4())
+    agent = host.PROFILES['amnezia'][1]
+    with host.locked():
+        host.prepare('amnezia', procedure, identity)
+    command('useradd', '--system', '--create-home', '--shell', '/bin/sh', agent)
+    write('/etc/sudoers.d/' + agent, agent + ' ALL=(root) NOPASSWD:ALL\n', 0o440)
+    print(identity, flush=True)
+    sys.exit(0)
 
 if len(sys.argv) > 1 and sys.argv[1] == '--prepare-ssh':
     identity = install('hysteria')

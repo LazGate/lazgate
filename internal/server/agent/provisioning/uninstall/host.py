@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 ROOT = '/var/lib/lazgate'
 LOCK = '/run/lazgate-host.lock'
-VERSION = '1.3.20'
+VERSION = '1.3.22'
 CADDY_SITES = '/opt/lazgate/caddy-sites'
 CLEANUP_ROOT = '/var/lib/lazgate-cleanup'
 PROVISIONING_ROOT = '/var/lib/lazgate-provisioning'
@@ -148,16 +148,19 @@ def locked(blocking=True):
 
 
 
-def run(*args, allowed=(0,), result=False, input_text=None):
+def run(*args, allowed=(0,), result=False, purpose=None, script=None):
     import shlex
+    if purpose:
+        print('LAZGATE_ACTION_NAME ' + purpose, flush=True)
+    if script is not None:
+        print('LAZGATE_ACTION_SCRIPT ' + json.dumps(script), flush=True)
     print('LAZGATE_ACTION_BEGIN ' + shlex.join(args), flush=True)
-    # Stage source is tiny and file-backed, so stdin and stdout cannot deadlock.
-    with (tempfile.TemporaryFile(mode='w+') if input_text is not None else contextlib.nullcontext()) as source:
-        if input_text is not None:
-            source.write(input_text)
-            source.seek(0)
-        process = subprocess.Popen(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, pass_fds=(7,),
-                                   stdin=source if input_text is not None else None)
+    try:
+        process = subprocess.Popen(args, text=True, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, pass_fds=(7,))
+    except OSError as error:
+        print('LAZGATE_ACTION_START_ERROR ' + json.dumps(str(error)), flush=True)
+        raise
     chunks = []
     size = 0
     for line in process.stdout:
@@ -174,6 +177,21 @@ def run(*args, allowed=(0,), result=False, input_text=None):
         raise RuntimeError('command failed (%d): %s' % (code, args[0]))
     text = ''.join(chunks)
     return (text, code) if result else text
+
+
+def run_script(name, source, interpreter, *arguments, purpose, env=()):
+    # Callers pass static program source. Secrets are never interpolated here.
+    import shlex
+    parent = os.environ.get('RUNTIME_DIRECTORY', '/run')
+    with tempfile.TemporaryDirectory(prefix='lazgate-action-', dir=parent) as directory:
+        path = pathlib.Path(directory, name)
+        try:
+            path.write_text(source)
+        except OSError as error:
+            raise RuntimeError('cannot write script %s: %s' % (path, error)) from error
+        argv = [*env, interpreter, str(path), *arguments]
+        display = '# ' + str(path) + '\n' + source + '\n# Exec\n' + shlex.join(argv)
+        return run(*argv, purpose=purpose, script=display)
 
 
 def present(path):
@@ -203,21 +221,21 @@ def remove(path, links=False):
 
 
 def stop(unit):
-    state = run('systemctl', 'show', '-p', 'LoadState', '--value', unit).strip()
+    state = run('systemctl', 'show', '-p', 'LoadState', '--value', unit, purpose=f'Check whether the service is installed - {unit}').strip()
     if state == 'not-found':
         print('Already absent: ' + unit, flush=True)
         return
     if state not in ('loaded', 'masked', 'error', 'bad-setting'):
         raise RuntimeError('unknown unit state: ' + unit)
-    run('systemctl', 'stop', unit)
-    active = run('systemctl', 'show', '-p', 'ActiveState', '--value', unit).strip()
+    run('systemctl', 'stop', unit, purpose=f'Stop the service before removal - {unit}')
+    active = run('systemctl', 'show', '-p', 'ActiveState', '--value', unit, purpose=f'Verify that the service stopped - {unit}').strip()
     if active not in ('inactive', 'failed'):
         raise RuntimeError('service still active: ' + unit)
-    run('systemctl', 'disable', unit)
+    run('systemctl', 'disable', unit, purpose=f'Disable automatic service startup - {unit}')
 
 
 def package_present(name):
-    output, code = run('dpkg-query', '-W', '-f=${db:Status-Status}', name, allowed=(0, 1), result=True)
+    output, code = run('dpkg-query', '-W', '-f=${db:Status-Status}', name, allowed=(0, 1), result=True, purpose=f'Check whether the package is installed - {name}')
     if code == 1:
         return False
     return output not in ('not-installed', 'config-files', '')
@@ -373,10 +391,10 @@ def amnezia_consumers():
     paths = inventory_files(['/etc/amnezia/amneziawg/*.conf'])
     if paths:
         return 'remaining tunnel configuration'
-    links = json.loads(run('ip', '-j', '-d', 'link', 'show'))
+    links = json.loads(run('ip', '-j', '-d', 'link', 'show', purpose='Find interfaces using the AmneziaWG module'))
     if any(link.get('linkinfo', {}).get('info_kind') == 'amneziawg' for link in links):
         return 'remaining tunnel interface'
-    interfaces = run('awg', 'show', 'interfaces').strip() if shutil.which('awg') else ''
+    interfaces = run('awg', 'show', 'interfaces', purpose='Check for active AmneziaWG tunnels').strip() if shutil.which('awg') else ''
     if interfaces:
         return 'remaining Amnezia interface'
     for base in SYSTEMD_DIRS:
@@ -445,7 +463,7 @@ def consumers(component):
 def purge_package(name):
     if package_present(name):
         # No autoremove and no removal of framework/compiler/header packages.
-        run('dpkg', '--purge', name)
+        run('dpkg', '--purge', name, purpose=f'Purge the package and its configuration - {name}')
         if package_present(name):
             raise RuntimeError('package remains installed: ' + name)
 
@@ -453,8 +471,8 @@ def purge_package(name):
 def clean_cascade_network():
     import shlex
     commands = []
-    def change(*args):
-        commands.append(args)
+    def change(purpose, *args):
+        commands.append((purpose, args))
     tables = {
         'mangle': ('LZC_IN', 'LZC_OUT', 'LZC_TUNNEL', 'LZC_S0', 'LZC_S1',
                    'LZC_MSS_OUT', 'LZC_MSS_FWD', 'LZC_MSS_IN'),
@@ -472,7 +490,7 @@ def clean_cascade_network():
                 raise RuntimeError('cannot inspect cascade firewall: ' + tool)
             continue
         for table, managed in tables.items():
-            rules = run(tool, '-w', '10', '-t', table, '-S').splitlines()
+            rules = run(tool, '-w', '10', '-t', table, '-S', purpose=f'Check references to cascade chains - {table}').splitlines()
             existing = [chain for chain in managed if '-N ' + chain in rules]
             routing = routing or (table == 'mangle' and bool(existing))
             for rule in rules:
@@ -484,33 +502,33 @@ def clean_cascade_network():
                     raise RuntimeError('foreign reference to cascade chain: ' + target)
             for hook in hooks[table]:
                 for _ in range(rules.count(hook)):
-                    change(tool, '-w', '10', '-t', table, '-D', *shlex.split(hook)[1:])
+                    change('Remove the cascade firewall hook', tool, '-w', '10', '-t', table, '-D', *shlex.split(hook)[1:])
             for chain in existing:
-                change(tool, '-w', '10', '-t', table, '-F', chain)
+                change('Flush the managed cascade chain', tool, '-w', '10', '-t', table, '-F', chain)
             for chain in existing:
-                change(tool, '-w', '10', '-t', table, '-X', chain)
-        nat = run(tool, '-w', '10', '-t', 'nat', '-S').splitlines()
+                change('Delete the empty cascade chain', tool, '-w', '10', '-t', table, '-X', chain)
+        nat = run(tool, '-w', '10', '-t', 'nat', '-S', purpose='Find the cascade outbound NAT rule').splitlines()
         rule = '-A POSTROUTING -o lz-awg-out -m mark --mark 0x20000000/0x20000000 -j MASQUERADE'
         for _ in range(nat.count(rule)):
-            change(tool, '-w', '10', '-t', 'nat', '-D', *shlex.split(rule)[1:])
+            change('Remove the cascade outbound NAT rule', tool, '-w', '10', '-t', 'nat', '-D', *shlex.split(rule)[1:])
     # The temporary filter guards can predate routing ownership. Remove those
     # independently and leave unclaimed policy rules and sets alone.
     if not routing:
-        for args in commands:
-            run(*args)
+        for purpose, args in commands:
+            run(*args, purpose=purpose)
         return
     if shutil.which('ipset'):
-        for name in run('ipset', 'list', '-name').splitlines():
+        for name in run('ipset', 'list', '-name', purpose='Find cascade address sets').splitlines():
             if re.fullmatch(r'lzc_[46]_[01]_[0-9]+(?:_new)?', name):
-                change('ipset', 'destroy', name)
+                change('Destroy the cascade address set', 'ipset', 'destroy', name)
     if not shutil.which('ip'):
         if present('/etc/lazgate-cascade/conf.json') or present(TRANSPORT_OWNER_FILE):
             raise RuntimeError('cannot inspect cascade routes')
-        for args in commands:
-            run(*args)
+        for purpose, args in commands:
+            run(*args, purpose=purpose)
         return
     for family in ('-4', '-6'):
-        rules = json.loads(run('ip', family, '-j', 'rule', 'show'))
+        rules = json.loads(run('ip', family, '-j', 'rule', 'show', purpose='Verify cascade policy routing ownership'))
         for rule in rules:
             if str(rule.get('table')) != '51823':
                 continue
@@ -518,42 +536,42 @@ def clean_cascade_network():
             mask = rule.get('fwmask')
             if rule.get('priority') != 10123 or str(mark) not in ('0x20000000', '536870912') or str(mask) not in ('0x20000000', '536870912'):
                 raise RuntimeError('foreign policy rule references cascade table')
-            change('ip', family, 'rule', 'del', 'priority', '10123', 'fwmark', '0x20000000/0x20000000', 'lookup', '51823')
+            change('Remove the cascade policy routing rule', 'ip', family, 'rule', 'del', 'priority', '10123', 'fwmark', '0x20000000/0x20000000', 'lookup', '51823')
         # Query all tables: this succeeds even when the managed table is absent.
-        routes = json.loads(run('ip', family, '-j', 'route', 'show', 'table', 'all'))
+        routes = json.loads(run('ip', family, '-j', 'route', 'show', 'table', 'all', purpose='Inspect routes in the cascade routing table'))
         for route in routes:
             if str(route.get('table')) != '51823':
                 continue
             if route.get('dst') == 'default' and route.get('type') == 'unreachable' and route.get('metric') == 32760:
-                change('ip', family, 'route', 'del', 'unreachable', 'default', 'metric', '32760', 'table', '51823')
+                change('Remove the cascade unreachable route', 'ip', family, 'route', 'del', 'unreachable', 'default', 'metric', '32760', 'table', '51823')
             elif route.get('dst') == 'default' and route.get('dev') == 'lz-awg-out' and route.get('metric') == 10:
-                change('ip', family, 'route', 'del', 'default', 'dev', 'lz-awg-out', 'metric', '10', 'table', '51823')
+                change('Remove the cascade outbound route', 'ip', family, 'route', 'del', 'default', 'dev', 'lz-awg-out', 'metric', '10', 'table', '51823')
             else:
                 raise RuntimeError('foreign route in cascade table; preserved')
 
     if present(TRANSPORT_OWNER_FILE):
         safe(TRANSPORT_OWNER_FILE, False)
         safe(CASCADE_UTILS, False)
-        run(CASCADE_UTILS, 'remove-transport')
-    for args in commands:
-        run(*args)
+        run(CASCADE_UTILS, 'remove-transport', purpose='Remove the cascade transport')
+    for purpose, args in commands:
+        run(*args, purpose=purpose)
 
 
 def cleanup_shared(component):
     if component == 'amnezia-module':
-        status = run('dkms', 'status', '-m', 'amneziawg') if shutil.which('dkms') else ''
+        status = run('dkms', 'status', '-m', 'amneziawg', purpose='Check for AmneziaWG DKMS modules') if shutil.which('dkms') else ''
         versions = set(re.findall(r'^amneziawg[/,]\s*([^,:\s]+)', status, re.M))
         if versions - {'1.0.0'}:
             raise RuntimeError('unknown DKMS version; module preserved')
         if present('/sys/module/amneziawg'):
-            run('modprobe', '-r', 'amneziawg')
+            run('modprobe', '-r', 'amneziawg', purpose='Unload the AmneziaWG kernel module')
         purge_package('amneziawg-dkms')
         if shutil.which('dkms'):
-            status = run('dkms', 'status', '-m', 'amneziawg')
+            status = run('dkms', 'status', '-m', 'amneziawg', purpose='List installed AmneziaWG DKMS versions')
             for version in set(re.findall(r'^amneziawg[/,]\s*([^,:\s]+)', status, re.M)):
                 if not re.fullmatch('[0-9A-Za-z.+~-]+', version):
                     raise RuntimeError('unknown DKMS version')
-                run('dkms', 'remove', '-m', 'amneziawg', '-v', version, '--all')
+                run('dkms', 'remove', '-m', 'amneziawg', '-v', version, '--all', purpose=f'Remove the AmneziaWG module from DKMS - {version}')
         remove('/usr/src/amneziawg-1.0.0')
     elif component == 'amnezia-tools':
         purge_package('amneziawg-tools')
@@ -586,7 +604,7 @@ def cleanup_shared(component):
             cascade_restart_dropin(unit, False)
         for p in ('/usr/local/bin/lazgate-cascade-utils', '/etc/lazgate-cascade', '/var/lib/lazgate-cascade'):
             remove(p)
-    run('systemctl', 'daemon-reload')
+    run('systemctl', 'daemon-reload', purpose='Reload systemd unit definitions')
 
 
 def clean_shared(r, errors):
@@ -650,7 +668,7 @@ def detach_local(component):
         if current not in (CASCADE_SOURCE_DEPENDENCY, MASQUE_TRANSPORT_UNIT):
             raise RuntimeError('unrecognized MASQUE cascade service override')
         if current == MASQUE_TRANSPORT_UNIT and transport_service_active(MASQUE_UNIT):
-            run('systemctl', 'stop', MASQUE_UNIT)
+            run('systemctl', 'stop', MASQUE_UNIT, purpose='Stop MASQUE before detaching the cascade')
     remove(link, links=True)
     remove(target)
     remove(dropin)
@@ -658,15 +676,15 @@ def detach_local(component):
     others = [p for p in ('/etc/lazgate-cascade/awg0.conf', '/etc/lazgate-cascade/masque0.conf', '/etc/lazgate-amnezia-agent/cascade-routing.json', '/etc/lazgate-masque-agent/cascade-routing.json') if present(p)]
     tunnel = present('/etc/amnezia/amneziawg/lz-awg-out.conf')
     if others:
-        run(CASCADE_UTILS, 'update')
+        run(CASCADE_UTILS, 'update', purpose='Apply the updated cascade configuration')
     else:
         clean_cascade_network()
     if not others and tunnel:
         stop('awg-quick@lz-awg-out.service')
-        links = json.loads(run('ip', '-j', 'link', 'show'))
+        links = json.loads(run('ip', '-j', 'link', 'show', purpose='Find the cascade outbound interface'))
         if any(link.get('ifname') == 'lz-awg-out' for link in links):
-            run('awg-quick', 'down', '/etc/amnezia/amneziawg/lz-awg-out.conf')
-            links = json.loads(run('ip', '-j', 'link', 'show'))
+            run('awg-quick', 'down', '/etc/amnezia/amneziawg/lz-awg-out.conf', purpose='Disconnect the cascade outbound tunnel')
+            links = json.loads(run('ip', '-j', 'link', 'show', purpose='Verify removal of the cascade outbound interface'))
             if any(link.get('ifname') == 'lz-awg-out' for link in links):
                 raise RuntimeError('outgoing tunnel remains active')
         remove('/etc/amnezia/amneziawg/lz-awg-out.conf')
@@ -675,7 +693,7 @@ def detach_local(component):
         cascade_restart_dropin(ROUTING_UNIT, False)
         for unit in ('lazgate-cascade-utils.timer', 'lazgate-cascade-utils.service', ROUTING_UNIT):
             stop(unit)
-    run('systemctl', 'daemon-reload')
+    run('systemctl', 'daemon-reload', purpose='Reload systemd unit definitions')
     owner = registry()['components'].get(component, {})
     if owner.get('installation_id') and owner.get('origin') == 'lazgate':
         ufw_retire_routes(component, owner['installation_id'], (), egress='lz-awg-out')
@@ -721,7 +739,7 @@ def masque_cleanup_plan():
             continue
         for table in ('filter', 'nat'):
             command = [tool, '-w', '10', '-t', table]
-            lines = [shlex.split(line) for line in run(*command, '-S').splitlines()]
+            lines = [shlex.split(line) for line in run(*command, '-S', purpose=f'Find MASQUE firewall chains - {table}').splitlines()]
             if any(len(line) == 2 and line[0] == '-N' and line[1] in chains[table] for line in lines):
                 tables[family, table] = command, lines
     if not tables:
@@ -759,7 +777,7 @@ def masque_cleanup_plan():
             actual = [line for line in lines if line[:2] == ['-A', chain]]
             matched = []
             for rule in expected:
-                _, code = run(*command, '-C', chain, *rule, allowed=(0, 1), result=True)
+                _, code = run(*command, '-C', chain, *rule, allowed=(0, 1), result=True, purpose=f'Check for the managed firewall rule - {chain}')
                 if code == 0:
                     matched.append(rule)
             if len(actual) != len(matched):
@@ -776,10 +794,10 @@ def clean_masque_network():
         return
     for command, chain, references, matched in masque_cleanup_plan():
         for reference in references:
-            run(*command, '-D', *reference[1:])
+            run(*command, '-D', *reference[1:], purpose=f'Remove the reference to the MASQUE chain - {chain}')
         for rule in matched:
-            run(*command, '-D', chain, *rule)
-        run(*command, '-X', chain)
+            run(*command, '-D', chain, *rule, purpose=f'Remove the managed MASQUE rule - {chain}')
+        run(*command, '-X', chain, purpose=f'Delete the empty MASQUE chain - {chain}')
 
 
 def clean_certificate(component):
@@ -821,10 +839,10 @@ def clean_web(component):
             raise RuntimeError('overlapping Caddy transaction; preserve both fragments')
         os.rename(path, backup)
     try:
-        run('/opt/lazgate/bin/caddy', 'validate', '--config', '/opt/lazgate/Caddyfile', '--adapter', 'caddyfile')
-        state = run('systemctl', 'show', '-p', 'ActiveState', '--value', 'lazgate-caddy.service').strip()
+        run('/opt/lazgate/bin/caddy', 'validate', '--config', '/opt/lazgate/Caddyfile', '--adapter', 'caddyfile', purpose='Validate the remaining Caddy configuration')
+        state = run('systemctl', 'show', '-p', 'ActiveState', '--value', 'lazgate-caddy.service', purpose='Check whether Caddy is running').strip()
         if state == 'active':
-            run('systemctl', 'reload', 'lazgate-caddy.service')
+            run('systemctl', 'reload', 'lazgate-caddy.service', purpose='Apply Caddy configuration after removing the site')
         elif state in ('inactive', 'failed'):
             print('Caddy is stopped; site removed without reload or start', flush=True)
         else:
@@ -841,7 +859,69 @@ def account_unused(user):
             raise RuntimeError('account used by remaining systemd unit: ' + user + ': ' + path)
 
 
-def clean_account(user, home, management=False):
+def process_identity(pid):
+    fields = pathlib.Path('/proc', str(pid), 'stat').read_text(errors='replace').rsplit(')', 1)[1].split()
+    return int(fields[1]), fields[19]  # parent and start time in clock ticks
+
+
+def verify_management_processes(account):
+    uid = account.pw_uid
+    ancestors = json.loads(os.environ.get('LAZGATE_CLEANUP_ANCESTORS', '{}'))
+    unit = 'user@%d.service' % uid
+    props = run('systemctl', 'show', '-p', 'MainPID', '-p', 'ControlGroup', unit,
+                purpose='Inspect the user manager PID and cgroup')
+    manager = dict(line.split('=', 1) for line in props.splitlines() if '=' in line)
+    main_pid = int(manager.get('MainPID', 0))
+    group = manager.get('ControlGroup', '')
+    for proc in pathlib.Path('/proc').iterdir():
+        if not proc.name.isdecimal():
+            continue
+        try:
+            status = (proc / 'status').read_text(errors='replace')
+            if uid not in map(int, re.search(r'^Uid:\s*(.*)$', status, re.M)[1].split()):
+                continue
+            parent, started = process_identity(proc.name)
+            if ancestors.get(proc.name) == started:
+                continue
+            name = (proc / 'comm').read_text(errors='replace').strip()
+            groups = [(line.split(':', 2)[2]) for line in (proc / 'cgroup').read_text().splitlines()]
+            # systemd delegates its subtree. Only init.scope belongs to the
+            # manager itself; services below app.slice must never pass here.
+            if group and any(g in (group, group + '/init.scope') for g in groups):
+                exe = os.path.realpath(proc / 'exe')
+                managers = ('/usr/lib/systemd/systemd', '/lib/systemd/systemd')
+                helpers = managers + ('/usr/lib/systemd/systemd-executor', '/lib/systemd/systemd-executor')
+                if int(proc.name) == main_pid and exe in managers:
+                    continue
+                if main_pid and parent == main_pid and name == '(sd-pam)' and exe in helpers:
+                    continue
+            raise RuntimeError('management account %s still runs PID %s (%s), cgroup %s' %
+                               (account.pw_name, proc.name, name, ', '.join(groups)))
+        except (FileNotFoundError, ProcessLookupError):
+            if proc.exists():
+                raise
+
+    sessions = run('loginctl', 'list-sessions', '--no-legend', '--no-pager',
+                   purpose='Check for other management sessions')
+    for line in sessions.splitlines():
+        columns = line.split()
+        if len(columns) < 3 or columns[1] != str(uid):
+            continue
+        session = columns[0]
+        leader = run('loginctl', 'show-session', session, '-p', 'Leader', '--value', purpose=f'Identify the session leader - {session}').strip()
+        if leader == str(main_pid) and main_pid:
+            continue
+        if leader.isdecimal() and pathlib.Path('/proc', leader).exists():
+            if ancestors.get(leader) == process_identity(leader)[1]:
+                continue
+            name = pathlib.Path('/proc', leader, 'comm').read_text(errors='replace').strip()
+            raise RuntimeError('management account %s has another session %s: PID %s (%s)' %
+                               (account.pw_name, session, leader, name))
+        raise RuntimeError('cannot confirm owner of session %s for %s (Leader=%s)' %
+                           (session, account.pw_name, leader))
+
+
+def clean_account(user, home, management=False, receipt=None):
     import pwd
     import grp
     try:
@@ -851,22 +931,28 @@ def clean_account(user, home, management=False):
     if account is not None:
         if account.pw_dir != home:
             raise RuntimeError('account has an unexpected home: ' + user)
-        account_unused(user)
         # Force is restricted to the management login whose authenticated SSH
         # channel carries this result; never kill that channel with pkill.
-        if management:
-            processes = run('ps', '-u', str(account.pw_uid), '-o', 'comm=', allowed=(0, 1))
-            if any(p.strip() not in ('sshd', 'sshd-session', 'sh', 'bash', 'sudo') for p in processes.splitlines()):
-                raise RuntimeError('management account still runs another process: ' + user)
-            run('userdel', '--force', user)
+        # A standalone root invocation has no panel operation. Use ordinary
+        # userdel there, which refuses a busy login.
+        if management and os.environ.get('LAZGATE_OPERATION_ID'):
+            verify_management_processes(account)
+            account_unused(user)
+            if not receipt or not present(receipt + '/delivery.json'):
+                raise RuntimeError('configure PublicBaseURL for cleanup receipt delivery before removing management access')
+            send_receipt(receipt, 'probe')
+            install_recovery_units(*receipt_units(receipt))
+            verify_management_processes(account)
+            run('userdel', '--force', user, purpose='Remove the management account')
         else:
-            run('userdel', user)
+            account_unused(user)
+            run('userdel', user, purpose=f'Remove the service account - {user}')
     remove(home)
     try:
         grp.getgrnam(user)
     except KeyError:
         return
-    run('groupdel', user)
+    run('groupdel', user, purpose=f'Remove the service group - {user}')
 
 
 def ufw_route_scope(transport, family):
@@ -993,8 +1079,8 @@ def ufw_change_listener(record, action, digest=None, mode=''):
         args.insert(1 if route else 0, 'delete')
     if mode not in ('', 'active', 'inactive'):
         raise RuntimeError('invalid expected UFW mode')
-    run('env', 'LC_ALL=C', 'LAZGATE_EXPECTED_UFW_MODE=' + mode, '/usr/bin/python3', '-', action, family, digest, *args,
-        input_text=UFW_CHANGE_SOURCE)
+    run_script('apply-firewall.py', UFW_CHANGE_SOURCE, '/usr/bin/python3', action, family, digest, *args,
+               purpose='Apply the UFW rule change', env=('env', 'LC_ALL=C', 'LAZGATE_EXPECTED_UFW_MODE=' + mode))
 
 
 def ufw_inspect_listener(component, installation, family, port, transport, established=False):
@@ -1029,11 +1115,11 @@ def ufw_arm_watchdog(component, record):
         # A previously delivered transient watchdog remains associated with its
         # old procedure until that transaction is reconciled.
         unit = 'lazgate-ufw-' + record['marker']
-        active = run('systemctl', 'is-active', unit + '.timer', allowed=(0, 3, 4)).strip()
+        active = run('systemctl', 'is-active', unit + '.timer', allowed=(0, 3, 4), purpose='Check the UFW rollback timer').strip()
         if active != 'active':
             run('systemd-run', '--quiet', '--property=Type=oneshot', '--unit=' + unit, '--on-active=120s',
                 '/bin/sh', procedure_path(component, VERSION), 'ufw-rollback', record['installation'],
-                record['family'], str(record['port']), record['marker'], record.get('transport', 'udp'))
+                record['family'], str(record['port']), record['marker'], record.get('transport', 'udp'), purpose='Schedule UFW rule rollback')
         return
     unit, directory, units = ufw_watchdog_units(component, record)
     safe(procedure_path(component, record['watchdog_version']), False)
@@ -1049,18 +1135,18 @@ def install_recovery_units(unit, directory, units):
         if present(path):
             info = os.stat(path)
             if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or pathlib.Path(path).read_bytes() != content:
-                raise RuntimeError('UFW recovery unit was externally modified: ' + path)
+                raise RuntimeError('recovery unit was externally modified: ' + path)
         else:
             atomic(path, content)
         link = '/etc/systemd/system/' + unit + '.' + suffix
         if present(link) and (not os.path.islink(link) or os.readlink(link) != path):
-            raise RuntimeError('UFW recovery unit has conflicting origin: ' + link)
-    run('systemctl', 'link', directory + '/' + unit + '.service')
-    run('systemctl', 'enable', directory + '/' + unit + '.timer')
-    run('systemctl', 'daemon-reload')
+            raise RuntimeError('recovery unit has conflicting origin: ' + link)
+    run('systemctl', 'link', directory + '/' + unit + '.service', purpose=f'Register the recovery service - {unit}')
+    run('systemctl', 'enable', directory + '/' + unit + '.timer', purpose=f'Enable the recovery timer at boot - {unit}')
+    run('systemctl', 'daemon-reload', purpose='Reload systemd unit definitions')
     # start is idempotent and does not postpone an already running deadline.
-    run('systemctl', 'start', unit + '.timer')
-    run('systemctl', 'is-active', '--quiet', unit + '.timer')
+    run('systemctl', 'start', unit + '.timer', purpose=f'Start the recovery timer - {unit}')
+    run('systemctl', 'is-active', '--quiet', unit + '.timer', purpose=f'Verify that the recovery timer is active - {unit}')
 
 
 def ufw_disarm_watchdog(component, record):
@@ -1085,7 +1171,7 @@ def remove_recovery_units(unit, directory, units):
         if present(path):
             info = os.stat(path)
             if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or pathlib.Path(path).read_bytes() != content:
-                raise RuntimeError('UFW recovery unit was externally modified: ' + path)
+                raise RuntimeError('recovery unit was externally modified: ' + path)
             files.append(path)
         candidates = ['/etc/systemd/system/' + unit + '.' + suffix]
         if suffix == 'timer':
@@ -1094,10 +1180,10 @@ def remove_recovery_units(unit, directory, units):
             safe(os.path.dirname(link))
             if present(link):
                 if not os.path.islink(link) or os.readlink(link) != path:
-                    raise RuntimeError('UFW recovery unit has conflicting origin: ' + link)
+                    raise RuntimeError('recovery unit has conflicting origin: ' + link)
                 links.append(link)
     if links or files:
-        run('systemctl', 'stop', unit + '.timer')
+        run('systemctl', 'stop', unit + '.timer', purpose=f'Stop the recovery timer - {unit}')
         stamp = '/var/lib/systemd/timers/stamp-' + unit + '.timer'
         if unit.startswith('lazgate-settings-') and present(stamp):
             remove(stamp)
@@ -1108,7 +1194,7 @@ def remove_recovery_units(unit, directory, units):
         if present(directory):
             safe(directory, False)
             os.rmdir(directory)
-        run('systemctl', 'daemon-reload')
+        run('systemctl', 'daemon-reload', purpose='Reload systemd unit definitions')
 
 
 def settings_files(component):
@@ -1190,7 +1276,7 @@ def ufw_settings_snapshot(records):
         if not present(path):
             continue
         current = settings_file(path)
-        live = run(tool, '-w', '5', '-S').splitlines() if any(r['family'] == family for r in records.values()) else []
+        live = run(tool, '-w', '5', '-S', purpose='Check firewall rules before rollback').splitlines() if any(r['family'] == family for r in records.values()) else []
         snapshot[family] = dict(file=current, live=[rule for rule in live if rule.startswith('-A ' + prefix)])
     return snapshot
 
@@ -1267,10 +1353,10 @@ def ufw_restore_settings_rule(record, snapshot):
         if not matches and any(line.startswith('-A ' + chain + ' ') and
                                simple_ufw_rule(shlex.split(line)[2:]) == expected for line in current):
             raise RuntimeError('UFW rollback would overlap an independently added rule')
-        enabled = run('env', 'LC_ALL=C', tool, '-w', '5', '-S').splitlines()
+        enabled = run('env', 'LC_ALL=C', tool, '-w', '5', '-S', purpose='Check firewall rule order').splitlines()
         active = '-N ' + chain in enabled
         live = [line for line in enabled if line.startswith('-A ' + chain + ' ')]
-        _, present_code = run(tool, '-w', '5', '-C', chain, *saved_args, allowed=(0, 1), result=True) if active else ('', 1)
+        _, present_code = run(tool, '-w', '5', '-C', chain, *saved_args, allowed=(0, 1), result=True, purpose='Check for the saved firewall rule') if active else ('', 1)
         if not matches and present_code == 0:
             raise RuntimeError('cannot identify an independently added live UFW rule')
         if active and present_code != 0 and len(original) != 1:
@@ -1282,7 +1368,7 @@ def ufw_restore_settings_rule(record, snapshot):
         if active and present_code != 0:
             position = old_live.index(original[0])
             insert, _ = scoped_insert(live, old_live, position, position + 1, original)
-            run(tool, '-w', '5', '-I', chain, str(insert + 1), *saved_args)
+            run(tool, '-w', '5', '-I', chain, str(insert + 1), *saved_args, purpose=f'Restore the firewall rule - {chain}')
     ufw_change_listener(record, 'verify')
 
 
@@ -1393,10 +1479,10 @@ def group_peer_key(operation):
     safe(key)
     safe(public)
     if not present(key):
-        run('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', '', '-f', key)
+        run('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', '', '-f', key, purpose='Create the group decision reader key')
     # Derive the public key every time so a crash between the two files is
     # harmless and the controller never receives private material.
-    return ' '.join(run('ssh-keygen', '-y', '-f', key).split()[:2])
+    return ' '.join(run('ssh-keygen', '-y', '-f', key, purpose='Read the group public key').split()[:2])
 
 
 def group_endpoint(operation, host, port, user, public):
@@ -1482,13 +1568,13 @@ def clear_awg_partial_rules():
             continue
         for table, chains in (('filter', ('INPUT', 'FORWARD')), ('nat', ('POSTROUTING',))):
             for chain in chains:
-                for line in run(tool, '-w', '5', '-t', table, '-S', chain).splitlines():
+                for line in run(tool, '-w', '5', '-t', table, '-S', chain, purpose=f'Find cascade firewall rules - {chain}').splitlines():
                     args = shlex.split(line)
                     if args[:2] != ['-A', chain] or '--comment' not in args:
                         continue
                     marker = args[args.index('--comment') + 1]
                     if marker == 'lazgate-awg' or marker == 'lazgate-awg-geoip' and chain == 'FORWARD' and '-i' in args and args[args.index('-i') + 1] == 'awg0':
-                        run(tool, '-w', '5', '-t', table, '-D', *args[1:])
+                        run(tool, '-w', '5', '-t', table, '-D', *args[1:], purpose=f'Remove the cascade firewall rule - {table}')
 
 
 def settings_transaction(component, action, installation, operation):
@@ -1587,7 +1673,7 @@ def settings_transaction(component, action, installation, operation):
         # Stop any unacknowledged apply, and take down the target VPN using
         # its current configuration before restoring the original boot files.
         if not state.get('files_restored') and not state.get('firewall_only'):
-            run('systemctl', 'stop', agent, service)
+            run('systemctl', 'stop', agent, service, purpose='Stop services before restoring settings')
             if component == 'amnezia':
                 clear_awg_partial_rules()
         current = settings_ufw_records(installation)
@@ -1618,9 +1704,9 @@ def settings_transaction(component, action, installation, operation):
             # acquires the common host lock.
             fcntl.flock(7, fcntl.LOCK_UN)
             try:
-                run('systemctl', 'start', agent, service)
+                run('systemctl', 'start', agent, service, purpose='Start services after restoring settings')
                 for unit in (agent, service):
-                    run('systemctl', 'is-active', '--quiet', unit)
+                    run('systemctl', 'is-active', '--quiet', unit, purpose=f'Verify service startup - {unit}')
             finally:
                 fcntl.flock(7, fcntl.LOCK_EX)
             state = settings_load(component)
@@ -1628,9 +1714,9 @@ def settings_transaction(component, action, installation, operation):
                 return 'rolled-back'
         if state.get('reload_caddy'):
             caddy = 'lazgate-caddy.service'
-            active = run('systemctl', 'show', '-p', 'ActiveState', '--value', caddy).strip()
+            active = run('systemctl', 'show', '-p', 'ActiveState', '--value', caddy, purpose='Check Caddy service state').strip()
             if active == 'active':
-                run('systemctl', 'reload', caddy)
+                run('systemctl', 'reload', caddy, purpose='Apply restored Caddy settings')
             elif active not in ('inactive', 'failed'):
                 raise RuntimeError('managed Caddy state is not stable')
         phase = 'rolled-back'
@@ -1721,7 +1807,7 @@ def cascade_settings_recovery(operation, action):
             fcntl.flock(recovery_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             safe(script, False)
             try:
-                run('/bin/sh', script)
+                run('/bin/sh', script, purpose='Restore settings from backup')
             finally:
                 fcntl.flock(7, fcntl.LOCK_EX)
         phase = 'rolled-back'
@@ -1745,12 +1831,12 @@ def managed_masque_listener(port, transport):
         return False
     unit = 'laz-masque.service'
     expected = '/etc/systemd/system/' + unit
-    if run('systemctl', 'show', '-p', 'FragmentPath', '--value', unit).strip() != expected:
+    if run('systemctl', 'show', '-p', 'FragmentPath', '--value', unit, purpose=f'Verify service unit ownership - {unit}').strip() != expected:
         return False
     safe(expected, False)
     if 'ExecStart=/usr/local/bin/laz-masque-server --config /etc/masque/masque.toml' not in pathlib.Path(expected).read_text().splitlines():
         return False
-    pid = run('systemctl', 'show', '-p', 'MainPID', '--value', unit).strip()
+    pid = run('systemctl', 'show', '-p', 'MainPID', '--value', unit, purpose=f'Identify the service process - {unit}').strip()
     if not re.fullmatch(r'[1-9][0-9]*', pid):
         return False
     try:
@@ -1758,22 +1844,22 @@ def managed_masque_listener(port, transport):
             return False
     except FileNotFoundError:
         return False
-    sockets = run('ss', '-H', '-lunp' if transport == 'udp' else '-ltnp', 'sport = :' + str(port)).strip()
+    sockets = run('ss', '-H', '-lunp' if transport == 'udp' else '-ltnp', 'sport = :' + str(port), purpose=f'Verify the socket owner - {port}').strip()
     return bool(sockets) and all(set(re.findall(r'pid=([0-9]+)', line)) == {pid} for line in sockets.splitlines())
 
 
 def managed_hysteria_sockets(port, binds=None, transport='tcp'):
     unit = 'hysteria-server.service'
     expected = '/etc/systemd/system/' + unit
-    if run('systemctl', 'show', '-p', 'FragmentPath', '--value', unit).strip() != expected:
+    if run('systemctl', 'show', '-p', 'FragmentPath', '--value', unit, purpose=f'Verify service unit ownership - {unit}').strip() != expected:
         return False
     safe(expected, False)
-    dropins = run('systemctl', 'show', '-p', 'DropInPaths', '--value', unit).split()
+    dropins = run('systemctl', 'show', '-p', 'DropInPaths', '--value', unit, purpose=f'Check for service overrides - {unit}').split()
     if dropins not in ([], [expected + '.d/60-lazgate-cascade.conf']):
         return False
     binary = '/usr/local/bin/hysteria'
     config = '/etc/hysteria/config.yaml'
-    pid = run('systemctl', 'show', '-p', 'MainPID', '--value', unit).strip()
+    pid = run('systemctl', 'show', '-p', 'MainPID', '--value', unit, purpose=f'Identify the service process - {unit}').strip()
     if not re.fullmatch(r'[1-9][0-9]*', pid):
         return False
     try:
@@ -1787,7 +1873,7 @@ def managed_hysteria_sockets(port, binds=None, transport='tcp'):
     except (FileNotFoundError, UnicodeError):
         return False
     options = '-lunp' if transport == 'udp' else '-ltnpe' if binds is not None else '-ltnp'
-    sockets = run('ss', '-H', options, 'sport = :' + str(port)).splitlines()
+    sockets = run('ss', '-H', options, 'sport = :' + str(port), purpose=f'Verify the socket owner - {port}').splitlines()
     if not sockets:
         return False
     actual = set()
@@ -1836,7 +1922,7 @@ def ufw_retire_rebound_web(component, installation, family, port, transport, dig
         addresses.add(address)
     if not ufw_record(installation, family, port, transport):
         return
-    run('/bin/sh', '-s', input_text=UFW_STOCK_HOOKS_SOURCE)
+    run_script('check-ufw-hooks.sh', UFW_STOCK_HOOKS_SOURCE, '/bin/sh', purpose='Check system UFW hooks')
     if not (managed_hysteria_sockets(port, addresses)
             or addresses == {None} and managed_hysteria_caddy_https(port)):
         raise RuntimeError('replacement Hysteria sockets could not be verified')
@@ -1852,13 +1938,13 @@ def managed_settings_listener(component, port, transport, sockets):
     if component != 'amnezia' or transport != 'udp':
         return False
 
-    device, code = run('ip', '-j', '-d', 'link', 'show', 'dev', 'awg0', allowed=(0, 1), result=True)
+    device, code = run('ip', '-j', '-d', 'link', 'show', 'dev', 'awg0', allowed=(0, 1), result=True, purpose='Check the awg0 interface type')
     if code:
         return False
     links = json.loads(device)
     if len(links) != 1 or links[0].get('linkinfo', {}).get('info_kind') != 'amneziawg':
         return False
-    if run('awg', 'show', 'awg0', 'listen-port').strip() != str(port):
+    if run('awg', 'show', 'awg0', 'listen-port', purpose='Verify the awg0 listen port').strip() != str(port):
         return False
     # The kernel owns the AmneziaWG sockets. Accept at most one wildcard
     # socket per family, without a userspace owner.
@@ -1878,14 +1964,14 @@ def ufw_retire_switch_listener(component, installation, family, port, transport)
     protocol, destination = ufw_bind_scope(transport, family) or (transport, None)
     if protocol not in ('tcp', 'udp'):
         raise RuntimeError('invalid UFW port switch scope')
-    sockets = run('ss', '-H', '-lunp' if protocol == 'udp' else '-ltnp', 'sport = :' + str(port)).strip()
+    sockets = run('ss', '-H', '-lunp' if protocol == 'udp' else '-ltnp', 'sport = :' + str(port), purpose=f'Verify the socket owner - {port}').strip()
     if sockets and protocol == 'tcp' and port in (80, 443) and destination is None and managed_caddy_sockets(sockets):
         print('Retained UFW permission for shared Caddy', flush=True)
         return
     own = bool(sockets) and managed_settings_listener(component, port, protocol, sockets)
     if sockets and not own:
         raise RuntimeError('cannot confirm ownership of UFW %s/%d listener before switching ports' % (protocol, port))
-    run('/bin/sh', '-s', input_text=UFW_STOCK_HOOKS_SOURCE)
+    run_script('check-ufw-hooks.sh', UFW_STOCK_HOOKS_SOURCE, '/bin/sh', purpose='Check system UFW hooks')
     ufw_remove_listener(component, installation, family, port=port, transport=transport,
                         check_consumers=True, ignore_socket=own, retain_consumed=True)
 
@@ -1896,7 +1982,7 @@ def ufw_open_listener(component, installation, family, port, digest, transport='
     ufw_installation_owner(component, installation)
     record = ufw_record(installation, family, port, transport)
     if not record or record['phase'] == 'pending':
-        run('/bin/sh', '-s', input_text=UFW_STOCK_HOOKS_SOURCE)
+        run_script('check-ufw-hooks.sh', UFW_STOCK_HOOKS_SOURCE, '/bin/sh', purpose='Check system UFW hooks')
     if record:
         if record['phase'] == 'removing' and web_scope:
             # The rollback may need the port that an interrupted switch
@@ -1930,7 +2016,7 @@ def ufw_open_listener(component, installation, family, port, digest, transport='
                 or component == 'masque' and managed_masque_listener(port, protocol)
                 or web_scope == 'settings' and managed_settings_listener(
                     component, port, protocol,
-                    run('ss', '-H', '-lunp' if protocol == 'udp' else '-ltnp', 'sport = :' + str(port)).strip())):
+                    run('ss', '-H', '-lunp' if protocol == 'udp' else '-ltnp', 'sport = :' + str(port), purpose=f'Verify the socket owner - {port}').strip())):
             consumer = remaining_ufw_listener_consumer(component, port, protocol, installing=True, ignore_socket=True)
         if consumer:
             raise RuntimeError('UFW %s/%d has another consumer: %s' % (transport, port, consumer))
@@ -2034,11 +2120,11 @@ def managed_caddy_sockets(sockets):
         return True
     unit = 'lazgate-caddy.service'
     expected = '/etc/systemd/system/' + unit
-    if run('systemctl', 'show', '-p', 'FragmentPath', '--value', unit).strip() != expected:
+    if run('systemctl', 'show', '-p', 'FragmentPath', '--value', unit, purpose=f'Verify service unit ownership - {unit}').strip() != expected:
         return False
-    if run('systemctl', 'show', '-p', 'DropInPaths', '--value', unit).strip():
+    if run('systemctl', 'show', '-p', 'DropInPaths', '--value', unit, purpose=f'Check for service overrides - {unit}').strip():
         return False
-    pid = run('systemctl', 'show', '-p', 'MainPID', '--value', unit).strip()
+    pid = run('systemctl', 'show', '-p', 'MainPID', '--value', unit, purpose=f'Identify the service process - {unit}').strip()
     if not re.fullmatch(r'[1-9][0-9]*', pid):
         return False
     try:
@@ -2052,12 +2138,12 @@ def managed_caddy_sockets(sockets):
 def managed_hysteria_caddy_https(port):
     if port != 443 or not managed_caddy_port('hysteria', port):
         return False
-    sockets = run('ss', '-H', '-ltnp', 'sport = :443').strip()
+    sockets = run('ss', '-H', '-ltnp', 'sport = :443', purpose='Verify the HTTPS port owner').strip()
     return bool(sockets) and managed_caddy_sockets(sockets)
 
 
 def remaining_ufw_listener_consumer(component, port, transport, shared_web=False, installing=False, destination=None, ignore_socket=False):
-    sockets = run('ss', '-H', '-lunp' if transport == 'udp' else '-ltnp', 'sport = :' + str(port)).strip()
+    sockets = run('ss', '-H', '-lunp' if transport == 'udp' else '-ltnp', 'sport = :' + str(port), purpose=f'Verify the socket owner - {port}').strip()
     if sockets and destination:
         expected = ipaddress.ip_network(destination).network_address
         overlapping = []
@@ -2207,7 +2293,7 @@ def verify_ufw_egress(retain):
         if outgoing != 'lz-awg-out':
             interfaces.add(outgoing)
     for (family, incoming), links in expected.items():
-        native = json.loads(run('ip', '-' + str(family), '-j', 'route', 'show', 'table', 'main', 'default'))
+        native = json.loads(run('ip', '-' + str(family), '-j', 'route', 'show', 'table', 'main', 'default', purpose=f'Find the default route - {family}'))
         current = set()
         for route in native:
             if route.get('dev'):
@@ -2350,13 +2436,13 @@ def clean_amnezia_ufw_nat():
             tool = 'ip6tables' if network.version == 6 else 'iptables'
             rule = ['POSTROUTING', '-s', str(network), '!', '-o', 'awg0', '-m', 'comment',
                     '--comment', 'lazgate-awg', '-j', 'MASQUERADE']
-            dump = run(tool, '-w', '5', '-t', 'nat', '-S', 'POSTROUTING')
+            dump = run(tool, '-w', '5', '-t', 'nat', '-S', 'POSTROUTING', purpose='Find the NAT rule for awg0')
             import shlex
             matches = [line for line in dump.splitlines() if shlex.split(line) == ['-A', *rule]]
             if len(matches) > 1:
                 raise RuntimeError('multiple matching AmneziaWG NAT rules; ownership is uncertain')
             if matches:
-                run(tool, '-w', '5', '-t', 'nat', '-D', *rule)
+                run(tool, '-w', '5', '-t', 'nat', '-D', *rule, purpose='Remove the NAT rule for awg0')
     remove(marker)
 
 
@@ -2381,9 +2467,9 @@ def protocol_resources(component):
     if component == 'masque':
         actions.append(clean_masque_network)
     if component == 'amnezia':
-        interfaces = run('ip', '-j', 'link', 'show')
+        interfaces = run('ip', '-j', 'link', 'show', purpose='Check whether awg0 remains after tunnel removal')
         if any(link['ifname'] == 'awg0' for link in json.loads(interfaces)):
-            run('awg-quick', 'down', '/etc/amnezia/amneziawg/awg0.conf')
+            run('awg-quick', 'down', '/etc/amnezia/amneziawg/awg0.conf', purpose='Disconnect tunnel awg0')
         actions.append(clean_amnezia_ufw_nat)
         actions.append(lambda: remove('/etc/sysctl.d/98-lazgate-awg-forwarding.conf'))
         actions.append(lambda: remove('/etc/sysctl.d/98-lazgate-awg-ipv6-ra.conf'))
@@ -2409,7 +2495,7 @@ def protocol_resources(component):
             remove(path)
         except Exception as error:
             errors.append(str(error))
-    run('systemctl', 'daemon-reload')
+    run('systemctl', 'daemon-reload', purpose='Reload systemd unit definitions')
     if not errors and user and registry()['components'][component].get('accounts', {}).get(user) == 'lazgate':
         try:
             clean_account(user, '/var/lib/' + user)
@@ -2432,7 +2518,7 @@ def invoke_saved(component, action):
             raise RuntimeError('unsafe saved procedure')
         if hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest() != item['versions'][version]:
             raise RuntimeError('saved procedure checksum mismatch')
-        run('/bin/sh', path, action)
+        run('/bin/sh', path, action, purpose='Run the saved component removal procedure')
 
 
 def installation_marker(component):
@@ -2630,7 +2716,38 @@ def clean_update_data(component):
         remove(work)
 
 
-def cleanup(component, installation):
+def start_cleanup_stage(name):
+    record = dict(name=name, id=str(uuid.uuid4()), started=int(datetime.now(timezone.utc).timestamp() * 1000))
+    print('LAZGATE_CLEANUP_STAGE_BEGIN ' + json.dumps(record), flush=True)
+    return record
+
+
+@contextlib.contextmanager
+def cleanup_stage(name, receipt=None):
+    record = start_cleanup_stage(name)
+    try:
+        yield
+        record['finished'] = max(record['started'], int(datetime.now(timezone.utc).timestamp() * 1000))
+        if receipt:
+            atomic(receipt + '/' + name + '.done', json.dumps(record).encode())
+    except Exception as error:
+        print('LAZGATE_CLEANUP_STAGE_ERROR ' + json.dumps(str(error)), flush=True)
+        raise
+    print('LAZGATE_CLEANUP_STAGE_DONE ' + str(record['finished']), flush=True)
+
+
+def cleanup_checkpoints(receipt):
+    for name in ('resources', 'shared', 'account'):
+        path = receipt + '/' + name + '.done'
+        if present(path):
+            safe(path, False)
+            record = json.loads(pathlib.Path(path).read_bytes())
+            if record['name'] != name:
+                raise RuntimeError('invalid cleanup stage checkpoint')
+            yield record
+
+
+def cleanup(component, installation, receipt=None):
     update_cleanup_guard(component)
     if component not in PROFILES:
         raise RuntimeError('select a VPN installation for host cleanup')
@@ -2709,11 +2826,12 @@ def cleanup(component, installation):
             if json.loads(pathlib.Path(intent).read_text()) != expected:
                 raise RuntimeError('different reinstallation owns retained access')
             if item and item.get('installation_id') == replacement:
-                current_owner = pathlib.Path(installation_marker(component)).read_text().strip()
-                if current_owner == installation:
-                    ownership(component, installation)
-                    atomic(installation_marker(component), (replacement + '\n').encode())
-                ownership(component, replacement)
+                with cleanup_stage('account', receipt):
+                    current_owner = pathlib.Path(installation_marker(component)).read_text().strip()
+                    if current_owner == installation:
+                        ownership(component, installation)
+                        atomic(installation_marker(component), (replacement + '\n').encode())
+                    ownership(component, replacement)
                 return r  # Cleanup completed; never delete the replacement on replay.
         else:
             atomic(intent, json.dumps(expected).encode())
@@ -2730,16 +2848,21 @@ def cleanup(component, installation):
             marker = installation_marker(component)
             if present(marker):
                 ownership(component, installation)
-            print('Already absent: selected installation', flush=True)
-            clean_update_data(component)
-            errors = []
-            clean_shared(r, errors)
-            if errors:
-                raise RuntimeError('; '.join(errors))
-            remove(marker)
-            remove(ROOT + '/uninstallers/' + component)
-            if cleanup_lineage:
-                remove(intent)
+            if not receipt or not present(receipt + '/resources.done'):
+                with cleanup_stage('resources', receipt):
+                    print('Already absent: selected installation', flush=True)
+            if not receipt or not present(receipt + '/shared.done'):
+                with cleanup_stage('shared', receipt):
+                    errors = []
+                    clean_shared(r, errors)
+                    if errors:
+                        raise RuntimeError('; '.join(errors))
+            with cleanup_stage('account', receipt):
+                clean_update_data(component)
+                remove(marker)
+                remove(ROOT + '/uninstallers/' + component)
+                if cleanup_lineage:
+                    remove(intent)
             return r
         raise RuntimeError('installation has not been explicitly adopted')
     if item.get('installation_id', installation) != installation:
@@ -2754,44 +2877,50 @@ def cleanup(component, installation):
         raise RuntimeError('installation has not been explicitly adopted')
     item['phase'] = 'cleaning'
     save(r)
-    invoke_saved(component, 'resources')
-    errors = []
-    if any(c != component and c in PROFILES and v['phase'] == 'installing' for c, v in r['components'].items()):
-        print('Preserved shared dependencies: another installation is incomplete', flush=True)
-    else:
-        clean_shared(r, errors)
-    if errors:
-        raise RuntimeError('; '.join(errors))
-    agent = PROFILES[component][1]
-    # The current root process is independent of the stopped agent. SSH channel
-    # remains authenticated, and its exit status is required by the caller.
-    if item.get('accounts', {}).get(agent) != 'lazgate':
-        raise RuntimeError('management account provenance is unknown; access retained')
-    if replacement:
-        # Preserve the proven account, authorized key and sudoers. Persist the
-        # new ownership while holding the same host lock before acknowledging.
-        item['installation_id'] = replacement
-        item['phase'] = 'installing'
+    # The receipt is bound to the operation, component and installation in main.
+    if not receipt or not present(receipt + '/resources.done'):
+        with cleanup_stage('resources', receipt):
+            invoke_saved(component, 'resources')
+    if not receipt or not present(receipt + '/shared.done'):
+        with cleanup_stage('shared', receipt):
+            errors = []
+            if any(c != component and c in PROFILES and v['phase'] == 'installing' for c, v in r['components'].items()):
+                print('Preserved shared dependencies: another installation is incomplete', flush=True)
+            else:
+                clean_shared(r, errors)
+            if errors:
+                raise RuntimeError('; '.join(errors))
+    with cleanup_stage('account', receipt):
+        agent = PROFILES[component][1]
+        # The current root process is independent of the stopped agent. SSH channel
+        # remains authenticated, and its exit status is required by the caller.
+        if item.get('accounts', {}).get(agent) != 'lazgate':
+            raise RuntimeError('management account provenance is unknown; access retained')
+        if replacement:
+            # Preserve the proven account, authorized key and sudoers. Persist the
+            # new ownership while holding the same host lock before acknowledging.
+            clean_update_data(component)
+            item['installation_id'] = replacement
+            item['phase'] = 'installing'
+            save(r)
+            atomic(marker, (replacement + '\n').encode())
+            return r
+        # Fail on unknown operation data before destroying the only management access.
+        if not any(c != component and c in PROFILES and v['origin'] != 'external' for c, v in r['components'].items()):
+            provisioning_cleanup_units(os.path.basename(marker))
+            for remaining in COMPONENTS:
+                update_cleanup_guard(remaining)
+        clean_account(agent, '/home/' + agent, management=True, receipt=receipt)
+        remove('/etc/sudoers.d/' + agent)
+        # Commit absence durably before discarding the proof needed by retries.
+        del r['components'][component]
         save(r)
-        atomic(marker, (replacement + '\n').encode())
         clean_update_data(component)
+        remove(marker)
+        remove(ROOT + '/uninstallers/' + component)
+        if cleanup_lineage:
+            remove(intent)
         return r
-    # Fail on unknown operation data before destroying the only management access.
-    if not any(c != component and c in PROFILES and v['origin'] != 'external' for c, v in r['components'].items()):
-        provisioning_cleanup_units(os.path.basename(marker))
-        for remaining in COMPONENTS:
-            update_cleanup_guard(remaining)
-    clean_account(agent, '/home/' + agent, management=True)
-    remove('/etc/sudoers.d/' + agent)
-    # Commit absence durably before discarding the proof needed by retries.
-    del r['components'][component]
-    save(r)
-    clean_update_data(component)
-    remove(marker)
-    remove(ROOT + '/uninstallers/' + component)
-    if cleanup_lineage:
-        remove(intent)
-    return r
 
 
 def remove_installation_operation_markers(component):
@@ -2908,7 +3037,7 @@ def final_cleanup(r, retain_operation=False):
             return
     # With no remaining installation, stopped stage/certificate jobs are no
     # longer needed. Active jobs and unfinished OS upgrades remain consumers.
-    active = run('systemctl', 'list-units', '--all', '--no-legend', '--plain', 'lazgate-stage-*', 'lazgate-certificate-*', 'lazgate-upgrade-*')
+    active = run('systemctl', 'list-units', '--all', '--no-legend', '--plain', 'lazgate-stage-*', 'lazgate-certificate-*', 'lazgate-upgrade-*', purpose='Check for active provisioning and update jobs')
     if any(re.search(r'\b(activating|active|deactivating)\b', line) for line in active.splitlines()):
         print('Preserved catalogue: a provisioning operation is still active', flush=True)
         return
@@ -2926,7 +3055,7 @@ def final_cleanup(r, retain_operation=False):
             stop(unit)
             remove('/etc/systemd/system/' + unit)
         remove(work)
-        run('systemctl', 'daemon-reload')
+        run('systemctl', 'daemon-reload', purpose='Reload systemd unit definitions')
     if not retain_operation:
         remove(ROOT)
     return True
@@ -2971,11 +3100,92 @@ def adopt(component, installation):
     print('Explicitly adopted: ' + component, flush=True)
 
 
-def acknowledge_cleanup(receipt_root, receipt):
+def receipt_units(receipt):
+    unit = 'lazgate-cleanup-receipt-' + os.path.basename(receipt)
+    directory = receipt + '/units'
+    service = ('[Unit]\nDescription=Deliver saved LazGate cleanup result\n'
+               '[Service]\nType=oneshot\nEnvironment=RUNTIME_DIRECTORY=' + receipt + '\n'
+               'Environment=LAZGATE_RECEIPT_RELAY=1\n'
+               'ExecStart=/bin/sh ' + receipt + '/resume.sh\n')
+    timer = ('[Unit]\nDescription=Retry LazGate cleanup acknowledgement\n'
+             '[Timer]\nOnActiveSec=1min\nOnUnitInactiveSec=1min\n'
+             '[Install]\nWantedBy=timers.target\n')
+    return unit, directory, {'service': service.encode(), 'timer': timer.encode()}
+
+
+def prepare_receipt_delivery(receipt, operation, identity):
+    size = int(os.environ.get('LAZGATE_RECEIPT_INPUT', '0'))
+    if not size:
+        return
+    if not 0 < size <= 8192:
+        raise RuntimeError('invalid receipt delivery frame')
+    data = bytearray()
+    while len(data) < size:
+        chunk = os.read(3, size - len(data))
+        if not chunk:
+            raise RuntimeError('incomplete receipt delivery frame')
+        data.extend(chunk)
+    destination = json.loads(data)
+    if destination['operation'] != operation or destination['installation'] != identity:
+        raise RuntimeError('receipt delivery identity differs')
+    fields = {'operation', 'installation', 'url', 'host_key', 'permit', 'probe_hash', 'ack_hash'}
+    if set(destination) != fields:
+        raise RuntimeError('invalid receipt delivery configuration')
+    # Only public verification material is retained. The existing sshd private
+    # key is used in place by ssh-keygen, including after a VPS restart.
+    atomic(receipt + '/delivery.json', data)
+    atomic(receipt + '/resume.sh', pathlib.Path(os.environ['LAZGATE_CLEANUP_SCRIPT']).read_bytes(), 0o700)
+
+
+def send_receipt(receipt, purpose, started=0):
+    import urllib.request
+    import hmac
+    destination = json.loads(pathlib.Path(receipt, 'delivery.json').read_bytes())
+    payload = {name: destination[name] for name in ('operation', 'installation')}
+    payload['purpose'] = purpose
+    if purpose == 'done':
+        payload['started_at_ms'] = started
+        payload['checkpoints'] = list(cleanup_checkpoints(receipt))
+    raw = json.dumps(payload, separators=(',', ':')).encode()
+    if purpose == 'probe':
+        sshd = subprocess.run(['/usr/sbin/sshd', '-T'], check=True, capture_output=True, text=True)
+        for line in sshd.stdout.splitlines():
+            if line.startswith('hostkey '):
+                key = line.split(' ', 1)[1]
+                public = pathlib.Path(key + '.pub')
+                if public.is_file() and ' '.join(public.read_text().split()[:2]) == destination['host_key']:
+                    break
+        else:
+            raise RuntimeError('trusted SSH host signing key unavailable for receipt delivery')
+        atomic(receipt + '/signer-path', key.encode())
+    else:
+        key = pathlib.Path(receipt, 'signer-path').read_text()
+    signature = subprocess.run(['ssh-keygen', '-Y', 'sign', '-f', key, '-n', 'lazgate-cleanup-receipt'],
+                               input=raw, capture_output=True, check=True).stdout.decode()
+    envelope = {'host_key': destination['host_key'], 'permit': destination['permit'],
+                'payload': payload, 'signature': signature}
+    request = urllib.request.Request(destination['url'], data=json.dumps(envelope, separators=(',', ':')).encode(),
+                                     headers={'Content-Type': 'application/json'})
+    # A redirect cannot acknowledge the receipt on the configured panel's behalf.
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+    with urllib.request.build_opener(NoRedirect).open(request, timeout=15) as result:
+        reply = result.read(65)
+    if not hmac.compare_digest(hashlib.sha256(reply).hexdigest(), destination['probe_hash' if purpose == 'probe' else 'ack_hash']):
+        raise RuntimeError('invalid LazGate receipt acknowledgement')
+
+
+def acknowledge_cleanup(receipt_root, receipt, started):
     import select
-    print('LAZGATE_CLEANUP_RESULT_V1 success', flush=True)
-    if not select.select([3], [], [], 60)[0] or os.read(3, 4) != b'ACK\n':
-        raise RuntimeError('control-plane acknowledgement missing; root receipt retained')
+    if os.environ.get('LAZGATE_RECEIPT_RELAY') == '1':
+        send_receipt(receipt, 'done', started)
+    else:
+        print('LAZGATE_CLEANUP_RESULT_V1 success', flush=True)
+        if not select.select([3], [], [], 60)[0] or os.read(3, 4) != b'ACK\n':
+            raise RuntimeError('control-plane acknowledgement missing; root receipt retained')
+    if present(receipt + '/units'):
+        remove_recovery_units(*receipt_units(receipt))
     remove(receipt)
     if not os.listdir(receipt_root):
         os.rmdir(receipt_root)
@@ -3103,8 +3313,6 @@ def main():
         with locked():
             cleanup_shared(component)
     elif action == 'cleanup':
-        import select
-        import uuid
         identity = str(uuid.UUID(sys.argv[3]))
         receipt_root = CLEANUP_ROOT
         receipt = receipt_root + '/' + identity
@@ -3118,22 +3326,45 @@ def main():
             operation = os.environ.get('LAZGATE_OPERATION_ID')
             operation_kind = os.environ.get('LAZGATE_OPERATION_KIND')
             result_path = receipt + '/result.json'
+            relay = os.environ.get('LAZGATE_RECEIPT_RELAY') == '1'
+            if relay:
+                # A timer never resumes a blocked cleanup with its login still active.
+                try:
+                    pwd.getpwnam(PROFILES[component][1])
+                    return
+                except KeyError:
+                    pass
             if present(result_path):
                 safe(result_path, False)
                 prior = json.loads(pathlib.Path(result_path).read_text())
                 if prior.get('component') != component or prior.get('operation_id') != operation:
                     raise RuntimeError('cleanup receipt belongs to another operation')
+                for checkpoint in cleanup_checkpoints(receipt):
+                    print('LAZGATE_CLEANUP_STAGE_SAVED ' + json.dumps(checkpoint), flush=True)
                 if prior.get('state') == 'success':
+                    if not relay:
+                        prepare_receipt_delivery(receipt, operation, identity)
+                    started = start_cleanup_stage('confirm')['started']
                     if present(ROOT + '/operations'):
                         finish_cleanup_operation_marker()
                     if prior.get('collect_root') and present(ROOT):
                         final_cleanup(registry())
-                    acknowledge_cleanup(receipt_root, receipt)
+                    acknowledge_cleanup(receipt_root, receipt, started)
                     return
+            if not relay:
+                prepare_receipt_delivery(receipt, operation, identity)
             atomic(receipt + '/procedure.sh', body, 0o700)
             atomic(receipt + '/result.json', json.dumps({'state': 'running', 'component': component, 'sha256': digest, 'operation_id': operation, 'operation_kind': operation_kind}).encode())
             try:
-                result = cleanup(component, identity)
+                if not present(receipt + '/account.done'):
+                    result = cleanup(component, identity, receipt)
+                else:
+                    result = registry()
+                    owner = result['components'].get(component)
+                    if owner and (not os.environ.get('LAZGATE_REINSTALL_NEXT')
+                                  or owner.get('installation_id') != os.environ['LAZGATE_REINSTALL_NEXT']):
+                        raise RuntimeError('installation changed after account cleanup')
+                started = start_cleanup_stage('confirm')['started']
                 remove_installation_operation_markers(component)
                 collect_root = final_cleanup(result, retain_operation=True)
             except Exception as error:
@@ -3143,7 +3374,7 @@ def main():
             finish_cleanup_operation_marker()
             if collect_root:
                 remove(ROOT)
-            acknowledge_cleanup(receipt_root, receipt)
+            acknowledge_cleanup(receipt_root, receipt, started)
     else:
         raise RuntimeError('unsupported lifecycle action')
 

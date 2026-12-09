@@ -39,7 +39,7 @@ def transport_file(path):
 
 
 def transport_service_active(unit):
-    _, code = run('systemctl', 'is-active', '--quiet', unit, allowed=(0, 3, 4), result=True)
+    _, code = run('systemctl', 'is-active', '--quiet', unit, allowed=(0, 3, 4), result=True, purpose=f'Check the service state - {unit}')
     return code == 0
 
 
@@ -54,16 +54,16 @@ def transport_release_host_lock():
 
 
 def transport_masque_ready():
-    run('systemctl', 'is-active', '--quiet', MASQUE_UNIT)
+    run('systemctl', 'is-active', '--quiet', MASQUE_UNIT, purpose='Verify MASQUE startup')
     run('curl', '-fsS', '--max-time', '2', '--retry', '15', '--retry-delay', '1',
         '--retry-connrefused', '--retry-max-time', '25', '--output', '/dev/null',
-        'http://127.0.0.1:9090/readyz')
+        'http://127.0.0.1:9090/readyz', purpose='Check MASQUE readiness after update')
 
 
 def transport_start_services(services):
     with transport_release_host_lock():
         for unit in services:
-            run('systemctl', 'start', unit)
+            run('systemctl', 'start', unit, purpose=f'Start the service - {unit}')
         if MASQUE_UNIT in services:
             transport_masque_ready()
 
@@ -72,17 +72,17 @@ def transport_stage_masque(directory):
     server = MASQUE_BINARIES[0]
     for binary in MASQUE_BINARIES:
         transport_file(binary)
-    version = run(server, '--version').strip()
+    version = run(server, '--version', purpose='Read the MASQUE server version').strip()
     release = MASQUE_RELEASE.removeprefix('v')
-    probe = run(MASQUE_BINARIES[1], '--version').strip()
+    probe = run(MASQUE_BINARIES[1], '--version', purpose='Read the MASQUE probe version').strip()
     if version == 'laz-masque-server ' + release and probe == 'laz-masque-probe ' + release:
         path = server
         binaries = ()
     elif version in ('laz-masque-server 0.1.0+masque.0.15.0', 'laz-masque-server ' + release):
         staged = directory + '/download'
         private_directory(staged)
-        run('/bin/sh', '-eu', '-c', 'tmp=$1\nmasque_release=$2\n' + MASQUE_RELEASE_DOWNLOAD,
-            'masque-release', staged, MASQUE_RELEASE)
+        run_script('download-masque.sh', 'set -eu\ntmp=$1\nmasque_release=$2\n' + MASQUE_RELEASE_DOWNLOAD,
+                   '/bin/sh', staged, MASQUE_RELEASE, purpose='Download MASQUE server files')
         name = pathlib.Path(staged + '/archive-name').read_text().strip()
         if not re.fullmatch(r'laz-masque-server-v[0-9.+a-z-]+-linux-(x86_64|aarch64)', name):
             raise RuntimeError('invalid MASQUE archive directory')
@@ -90,7 +90,7 @@ def transport_stage_masque(directory):
         path = binaries[0]
     else:
         raise RuntimeError('installed MASQUE server is outside the managed upgrade contract')
-    run(path, '--config', MASQUE_CONF, 'check-config')
+    run(path, '--config', MASQUE_CONF, 'check-config', purpose='Validate the MASQUE configuration')
     return binaries
 
 
@@ -121,7 +121,7 @@ def install_cascade_restart_dependencies(sources, units):
     for unit in (ROUTING_UNIT, *(units[src['name']] for src in sources)):
         changed = cascade_restart_dropin(unit, True) or changed
     if changed:
-        run('systemctl', 'daemon-reload')
+        run('systemctl', 'daemon-reload', purpose='Reload systemd unit definitions')
 
 
 def cascade_transport_migrate(component, verify_first=False):
@@ -144,13 +144,13 @@ def cascade_transport_migrate(component, verify_first=False):
         if verify_first:
             install_cascade_restart_dependencies(sources, units)
             try:
-                run(CASCADE_UTILS, 'verify-transport')
+                run(CASCADE_UTILS, 'verify-transport', purpose='Verify the cascade transport')
                 return
             except RuntimeError as error:
                 print('Reconciling cascade MTU and MSS: ' + str(error), flush=True)
         try:
-            run(CASCADE_UTILS, 'apply', CASCADE_SNAPSHOT)
-            run(CASCADE_UTILS, 'verify-transport')
+            run(CASCADE_UTILS, 'apply', CASCADE_SNAPSHOT, purpose='Apply the saved cascade configuration')
+            run(CASCADE_UTILS, 'verify-transport', purpose='Verify transport after applying the configuration')
         except Exception as error:
             try:
                 transport_start_services(services)
@@ -196,7 +196,7 @@ def upgrade_standalone_masque(assets, previous_services):
             atomic(backup_path, json.dumps(backup).encode())
             old = backup
         if transport_service_active(MASQUE_UNIT):
-            run('systemctl', 'stop', MASQUE_UNIT)
+            run('systemctl', 'stop', MASQUE_UNIT, purpose='Stop MASQUE before migration')
         for source, destination in zip(stage, MASQUE_BINARIES):
             transport_atomic(destination, transport_file(source), 0o755)
         transport_start_services(services)
@@ -205,7 +205,7 @@ def upgrade_standalone_masque(assets, previous_services):
         try:
             if old is not None:
                 if transport_service_active(MASQUE_UNIT):
-                    run('systemctl', 'stop', MASQUE_UNIT)
+                    run('systemctl', 'stop', MASQUE_UNIT, purpose='Stop MASQUE before recovery')
                 for index, row in enumerate(old['files']):
                     transport_atomic(row['path'], transport_file(directory + '/previous-' + str(index)), row['mode'])
             transport_start_services(services)

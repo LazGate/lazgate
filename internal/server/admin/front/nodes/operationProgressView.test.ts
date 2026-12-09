@@ -28,3 +28,27 @@ it('updates progress in place and stops the elapsed timer after completion', asy
     expect(host.textContent).toContain('Продолжительность 2 мин 35 сек');
   } finally { app.unmount(); host.remove(); vi.useRealTimers() }
 });
+
+it('keeps the previous failed cleanup run collapsed when a retry appears', async () => {
+  const first = {id:'one', kind:'cleanup_stage', name:'account', step:'cleanup.account.one', executor:'root', state:'failed', started_at_ms:1000, finished_at_ms:1400};
+  const command = {...first,id:'cmd',kind:'ssh.exec',name:'Inspect processes',output:'PID 314 (sleep)'};
+  const operation = ref<Operation>({id:'op', node_id:'node', node_name:'VPN', kind:'vpn.cleanup',state:'failed',current_step:'hysteria.uninstall.cleanup',started_at_ms:1,actions:[first,command]});
+  const host = document.createElement('div');
+  const app = createApp(() => h(OperationProgress,{operation:operation.value}));
+  app.mount(host);
+  try {
+    const details = host.querySelector<HTMLDetailsElement>('li.error:has(.execution-actions) > details')!;
+    expect(details.open).toBe(true);
+    details.querySelector('summary')!.click();
+    await nextTick();
+    expect(details.open).toBe(false);
+    operation.value={...operation.value,state:'running',actions:[first,command,{...first,id:'two',step:'cleanup.account.two',state:'running',started_at_ms:2000,finished_at_ms:0}]};
+    await nextTick();
+    expect(details.open).toBe(false);
+    expect(host.querySelectorAll<HTMLDetailsElement>('li.active > details')[1]!.open).toBe(true);
+    details.querySelector('summary')!.click();
+    await nextTick();
+    expect(details.open).toBe(true);
+    expect(details.textContent).toContain('PID 314 (sleep)');
+  } finally {app.unmount()}
+});

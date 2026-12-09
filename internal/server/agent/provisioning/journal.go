@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"laz/internal/common/diagnostics"
 	"laz/internal/common/util"
 	"laz/internal/server/common/ddns"
 )
@@ -101,10 +102,10 @@ func WithActionRecorder(ctx context.Context, recorder ActionRecorder, messageID 
 }
 
 type sshActionDetails struct {
-	Host, Command, Output string
-	ErrorOutput           string
-	Truncated             bool
-	ProcessExitCode       *int
+	Kind, Host, Command, Output string
+	ErrorOutput                 string
+	Truncated                   bool
+	ProcessExitCode             *int
 }
 
 func beginSSHAction(ctx context.Context, executor string, details ...*sshActionDetails) (func(error) error, error) {
@@ -126,8 +127,17 @@ func beginSSHAction(ctx context.Context, executor string, details ...*sshActionD
 	}
 	action := Action{Kind: "ssh", Name: name, ID: util.New(), Step: journal.step, Executor: executor, State: "running", StartedAtMS: time.Now().UnixMilli()}
 	if len(details) > 0 {
+		if details[0].Kind != "" {
+			action.Kind = details[0].Kind
+		}
 		action.Host = details[0].Host
-		action.Command = executionText(ctx, details[0].Command)
+		if action.Kind == "ssh.script" || action.Kind == "ssh.python" {
+			// Generated lifecycle source has a separate stdin frame for credentials.
+			action.Command = diagnostics.FullOutput(details[0].Command)
+		} else {
+			secrets, _ := ctx.Value(diagnosticSecretsKey{}).([]string)
+			action.Command = opaqueCredential.ReplaceAllString(diagnostics.FullOutput(details[0].Command, secrets...), diagnostics.Redacted)
+		}
 	}
 	if err := journal.recorder.RecordAction(ctx, journal.messageID, action); err != nil {
 		return nil, err
@@ -150,6 +160,9 @@ func beginSSHAction(ctx context.Context, executor string, details ...*sshActionD
 				action.Output = executionDiagnostics(ctx, action.Output)
 				action.Truncated = strings.HasSuffix(action.Output, "...<truncated>")
 			}
+		}
+		if runErr != nil && action.Output == "" {
+			action.Output = executionDiagnostics(ctx, runErr.Error())
 		}
 		action.FinishedAtMS = time.Now().UnixMilli()
 		action.State = "failed"

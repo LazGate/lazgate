@@ -31,6 +31,7 @@ type InstallStore interface {
 }
 
 type Installer struct {
+	ReceiptDelivery      func(util.UUID, util.UUID, agentprovisioning.SSHHostKey) *agentprovisioning.ReceiptDelivery
 	store                InstallStore
 	agentServerCertPEM   string
 	ConfirmConfiguration func(context.Context, model.Hysteria2NodeConfig) error

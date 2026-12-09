@@ -131,6 +131,7 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 		})
 	}
 	nodeInstall := agenthysteria.NewInstaller(st)
+	nodeInstall.ReceiptDelivery = receiptDelivery(cfg.PublicBaseURL, cfg.SecretKey)
 	nodeInstall.ConfirmConfiguration = (agenthysteria.SettingsOperation{Store: st, Hub: hysteriaAgent}).ConfirmConfiguration
 	awgInstall := agentamnezia.NewInstaller(st)
 	masqueInstall := agentmasque.NewInstaller(st)

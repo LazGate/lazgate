@@ -51,7 +51,7 @@ func redactText(value string, secrets ...string) string {
 }
 
 // FullOutput applies credential filtering without the GUI preview size limit.
-func FullOutput(value string) string { return redactText(value) }
+func FullOutput(value string, secrets ...string) string { return redactText(value, secrets...) }
 
 func Text(value string, secrets ...string) string {
 	value = redactText(value, secrets...)

@@ -58,7 +58,8 @@ class TransportMigrationTest(unittest.TestCase):
         self.calls.append(('check staged MASQUE',))
         return tuple(map(str, stage))
 
-    def run_fake(self, *args):
+    def run_fake(self, *args, purpose):
+        self.assertTrue(purpose)
         self.calls.append(args)
         if args == (UTILS, 'apply', str(self.snapshot)) and self.failure == 'route':
             raise RuntimeError('no external route')
@@ -85,8 +86,8 @@ class TransportMigrationTest(unittest.TestCase):
         self.assertEqual(self.calls, [verify])
 
         self.calls.clear()
-        def missing_rules(*args):
-            result = self.run_fake(*args)
+        def missing_rules(*args, purpose):
+            result = self.run_fake(*args, purpose=purpose)
             if args == verify and apply not in self.calls:
                 raise RuntimeError('missing TCPMSS rules')
             return result

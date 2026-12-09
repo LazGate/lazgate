@@ -24,6 +24,7 @@ const retrying = ref(false);
 const selectedAttempt = ref('');
 const visibleOperation = computed(() => {
  const op = operation.value; if (!op) return undefined;
+ if (!selectedAttempt.value && op.actions?.some(a => a.kind === 'cleanup_stage')) return op;
  const attempt = selectedAttempt.value || op.attempt_id;
  if (!attempt) return op;
  const first = op.attempts?.[0]?.id === attempt;
@@ -35,12 +36,12 @@ const visibleOperation = computed(() => {
 const actionSubject = computed(() => {
  const kind = operation.value?.kind || '';
  if (kind.endsWith('.install') || kind.endsWith('.reinstall')) return 'установку';
- if (kind === 'vpn.cleanup' || kind.endsWith('.uninstall')) return 'удаление';
+ if (kind === 'vpn.cleanup' || kind.endsWith('.uninstall')) return 'очистку';
  if (kind.endsWith('.restart')) return 'перезапуск';
  if (kind.startsWith('release.') || kind.endsWith('.update')) return 'обновление';
  return 'операцию';
 });
-const settingsLabel = computed(() => ({установку: 'Настройки установки', обновление: 'Настройки обновления', удаление: 'Настройки удаления', перезапуск: 'Настройки перезапуска', операцию: 'Настройки операции'}[actionSubject.value]));
+const settingsLabel = computed(() => ({установку: 'Настройки установки', обновление: 'Настройки обновления', очистку: 'Настройки очистки', перезапуск: 'Настройки перезапуска', операцию: 'Настройки операции'}[actionSubject.value]));
 const loading = ref(false);
 let request: AbortController | undefined;
 let reloadPending = false;
@@ -125,7 +126,7 @@ const editingAddresses = ref(false);
     </template>
     </div>
     <p id="operation-continue-note" v-if="operation.continuation?.available && session.can('nodes:write') && (!operation.kind.startsWith('release.') || session.can('settings:write'))">* Продолжение начнётся с остановившегося этапа. Изменения настроек завершённых этапов не применятся повторно.</p>
-    <details class="operation-attempts" v-if="operation.attempts?.length"><summary>Попытки операции</summary><p v-for="attempt in operation.attempts" :key="attempt.id"><ElButton @click="selectedAttempt = attempt.id">{{ attempt.number }} · {{ date(attempt.started_at_ms) }} · {{ attempt.step }}</ElButton></p></details>
+    <details class="operation-attempts" v-if="operation.attempts?.length"><summary>Попытки операции</summary><ElButton v-if="selectedAttempt && operation.actions?.some(a => a.kind === 'cleanup_stage')" @click="selectedAttempt = ''">Все запуски этапов</ElButton><p v-for="attempt in operation.attempts" :key="attempt.id"><ElButton @click="selectedAttempt = attempt.id">{{ attempt.number }} · {{ date(attempt.started_at_ms) }} · {{ attempt.step }}</ElButton></p></details>
     <RouterLink v-if="operation.state === 'done' && operation.kind !== 'vpn.cleanup' && !/\.uninstall$/.test(operation.kind)" :to="operation.kind==='cascade.update' ? (operation.cascade_id?`/cascades/${operation.cascade_id}`:'/cascades') : `/nodes/${encodeURIComponent(operation.node_id)}`"><ElButton>{{ uiText(operation.kind==='cascade.update'?"Cascades":"Go to server") }}</ElButton></RouterLink>
     <RouterLink v-if="(!operation.kind.includes('.addresses.') || !operation.continuation?.available) && (operation.state === 'restored' || ['failed', 'expired'].includes(operation.state) && ['settings.check','settings.cascade_prepare'].includes(operation.current_step) || ['failed','expired'].includes(operation.state) && (operation.kind.includes('.addresses.') || operation.kind==='cascade.update')) && session.can('nodes:write')" :to="operation.kind==='cascade.update' ? {path:operation.cascade_id?`/cascades/${operation.cascade_id}/edit`:'/cascades/new',query:{retry:operation.id,node_id:operation.node_id}} : operation.kind.includes('.addresses.') ? {path:`/nodes/${encodeURIComponent(operation.node_id)}`,query:{addresses:operation.id}} : { path: `/nodes/${encodeURIComponent(operation.node_id)}/settings`, query: { retry: operation.id } }"><ElButton type="primary">{{ uiText("Fix and retry") }}</ElButton></RouterLink>
     <ElButton v-if="operation.state === 'restore_failed' && session.can('nodes:write')" :loading="retrying" @click="retryRollback">{{ uiText(['cascade.cleanup','settings.cascade_cleanup'].includes(operation.current_step) ? "Retry finalization" : "Retry restore") }}</ElButton>

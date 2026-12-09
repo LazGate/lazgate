@@ -20,6 +20,7 @@ func (s *Server) Routes() http.Handler {
 		publicConfig.GetBlankPage = func() (string, error) { v, err := s.applicationSettings.Get(); return v.BlankPageHTML, err }
 	}
 	publicapp.New(publicConfig).Mount(router)
+	router.Post(cleanupReceiptPath, s.receiveCleanupReceipt)
 	s.AdminApp().Mount(router)
 	s.ClientApp().Mount(router)
 	subscriptionweb.New(subscriptionweb.Config{AbsoluteURL: publicapp.AbsoluteURL(s.publicBaseURL), Store: s.store, RateLimits: s.rateLimits}).Mount(router)

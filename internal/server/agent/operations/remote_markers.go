@@ -240,6 +240,9 @@ func (r *RemoteMarkers) control(ctx context.Context, op MarkerOperation, m queue
 			conn, err = provisioning.DialSSH(ctx, cfg)
 			if err == nil {
 				run := func(ctx context.Context, body string) (string, error) {
+					if op.Kind == "vpn.cleanup" || op.Kind == "hysteria2.uninstall" {
+						return provisioning.RunCleanupMarkerSSH(ctx, conn, op.ID, body)
+					}
 					if cfg.User != "root" {
 						body = "sudo -n sh -s <<'LAZGATE_MARKER_CONTROL'\n" + body + "\nLAZGATE_MARKER_CONTROL\n"
 					}
@@ -473,6 +476,9 @@ func (r *RemoteMarkers) pinBaselines(ctx context.Context, op *MarkerOperation, m
 			return err
 		}
 		run := func(ctx context.Context, body string) (string, error) {
+			if op.Kind == "vpn.cleanup" || op.Kind == "hysteria2.uninstall" {
+				return provisioning.RunCleanupMarkerSSH(ctx, conn, op.ID, body)
+			}
 			if cfg.User != "root" {
 				body = "sudo -n sh -s <<'LAZGATE_MARKER_PREFLIGHT'\n" + body + "\nLAZGATE_MARKER_PREFLIGHT\n"
 			}

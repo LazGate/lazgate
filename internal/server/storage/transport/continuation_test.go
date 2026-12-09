@@ -390,3 +390,45 @@ func TestSSHFailureBeforeClaimAllowsFirstMarkerAfterContinuation(t *testing.T) {
 		t.Fatal("claim may be recreated", meta, err)
 	}
 }
+
+func TestDeliveredCleanupReceiptCreatesOneConfirmationRun(t *testing.T) {
+	ctx := context.Background()
+	_, store := continuationStores(t)
+	op := operations.Operation{ID: util.New(), NodeID: util.New(), Initiator: util.New(), Kind: "vpn.cleanup"}
+	message := queue.Message{ID: util.New(), ActorID: queue.ServerActorID, Type: "hysteria.uninstall.cleanup", Payload: []byte(`{"state":{}}`), Status: queue.StatusPending, AvailableAt: time.Now(), ExpirationBase: time.Now()}
+	if err := store.StartOperation(ctx, op, "node:receipt", message); err != nil {
+		t.Fatal(err)
+	}
+	installation := util.New()
+	if err := store.CheckCleanupReceiptOperation(ctx, op.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CheckCleanupReceiptOperation(ctx, util.New()); err == nil {
+		t.Fatal("unknown operation passed the delivery probe")
+	}
+	receipt := provisioning.CleanupResult{Operation: op.ID, Installation: installation, StartedAtMS: time.Now().UnixMilli()}
+	for _, name := range []string{"resources", "shared", "account"} {
+		if err := store.ReceiveCleanupReceipt(ctx, receipt); err == nil {
+			t.Fatal("incomplete receipt accepted")
+		}
+		if observed, err := store.OperationCleanupObserved(ctx, message.ID); err != nil || observed {
+			t.Fatal("incomplete receipt persisted", err)
+		}
+		receipt.Checkpoints = append(receipt.Checkpoints, provisioning.CleanupCheckpoint{ID: util.New(), Name: name, Started: 100, Finished: 200})
+	}
+	for i := 0; i < 2; i++ {
+		if err := store.ReceiveCleanupReceipt(ctx, receipt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := store.GetOperation(ctx, op.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Actions) != 5 || result.Actions[3].Step != result.Actions[4].Step {
+		t.Fatal("missing or duplicate confirmation run", result.Actions)
+	}
+	if ok, err := store.OperationCleanupObserved(ctx, message.ID); !ok || err != nil {
+		t.Fatal("receipt unavailable to the worker", err)
+	}
+}

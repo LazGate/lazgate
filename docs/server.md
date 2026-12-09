@@ -36,6 +36,8 @@ Key environment configuration includes `LAZ_STORAGE`, `LAZ_DATA`, `LAZ_AUTH_DATA
 The installer supplies a coherent set; changing one address without its related
 certificate/public URL can break connectivity.
 
+For full VPN cleanup, set `LAZ_PUBLIC_BASE_URL` to a panel URL reachable from the VPS. Before removing the management account, the VPS signs a probe with its trusted SSH host key and verifies the panel response. A systemd timer retries receipt delivery after an SSH disconnect until the panel acknowledges the result.
+
 ## Telemetry
 
 Traffic reports contain per-connection RX/TX for an observation interval.

@@ -47,7 +47,7 @@ func (s *Store) writeOperationAction(ctx context.Context, tx *sql.Tx, operationI
 
 	result, err := s.execTx(ctx, tx, s.bind(`insert into server_operation_actions(id,operation_id,name,step,executor,state,started_at_ms,finished_at_ms,exit_code,host,command,output,truncated,kind,http_status,full_output,attempt_id) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
  on conflict(id) do update set name=excluded.name,command=excluded.command,host=excluded.host,state=excluded.state,finished_at_ms=excluded.finished_at_ms,exit_code=excluded.exit_code,output=excluded.output,truncated=excluded.truncated,http_status=excluded.http_status,full_output=excluded.full_output
- where server_operation_actions.operation_id=excluded.operation_id`), action.ID, operationID, diagnostics.Text(action.Name), diagnostics.Text(action.Step), diagnostics.Text(action.Executor), action.State, action.StartedAtMS, action.FinishedAtMS, action.ExitCode, diagnostics.Text(action.Host), diagnostics.Text(action.Command), diagnostics.Output(action.Output), boolAction(action.Truncated), action.Kind, action.HTTPStatus, boolAction(action.FullOutput), action.AttemptID)
+ where server_operation_actions.operation_id=excluded.operation_id`), action.ID, operationID, diagnostics.Text(action.Name), diagnostics.Text(action.Step), diagnostics.Text(action.Executor), action.State, action.StartedAtMS, action.FinishedAtMS, action.ExitCode, diagnostics.Text(action.Host), diagnostics.FullOutput(action.Command), diagnostics.Output(action.Output), boolAction(action.Truncated), action.Kind, action.HTTPStatus, boolAction(action.FullOutput), action.AttemptID)
 	if err != nil {
 		return err
 	}

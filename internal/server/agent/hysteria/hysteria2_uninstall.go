@@ -113,7 +113,15 @@ func (i *Installer) ExecuteHysteriaUninstallStep(ctx context.Context, stepType s
 				_, err = agentprovisioning.RunPrivilegedSSH(ctx, conn, script)
 				return err
 			}
-			return agentprovisioning.RunUninstall(ctx, conn, component, state.InstallationID)
+			host, port, err := agentprovisioning.SSHEndpoint(access.Host, access.Port)
+			if err != nil {
+				return err
+			}
+			key, err := i.store.GetSSHHostKey(host, port)
+			if err != nil {
+				return err
+			}
+			return agentprovisioning.RunUninstall(agentprovisioning.WithReceiptDelivery(ctx, i.ReceiptDelivery, state.InstallationID, key), conn, component, state.InstallationID)
 
 		})
 	default:

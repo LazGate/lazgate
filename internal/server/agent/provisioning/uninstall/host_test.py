@@ -15,6 +15,9 @@ class HostTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(dir=os.path.realpath(tempfile.gettempdir()))
         self.addCleanup(self.temp.cleanup)
+        runtime = patch.dict(os.environ, {'RUNTIME_DIRECTORY': self.temp.name})
+        runtime.start()
+        self.addCleanup(runtime.stop)
         self.root = self.temp.name + '/lazgate'
         self.patcher = patch.object(host, 'ROOT', self.root)
         self.patcher.start()
@@ -507,7 +510,8 @@ class HostTests(unittest.TestCase):
                     foreign.write_text('foreign site')
                     body = '# LazGate route owner: hysteria\nhttp://vpn.example.test {}\n'
                     (backup if resume else path).write_text(body)
-                    def run(*args):
+                    def run(*args, purpose):
+                        self.assertTrue(purpose)
                         self.assertFalse(path.exists())
                         self.assertTrue(backup.exists())
                         if args[0] == '/opt/lazgate/bin/caddy':

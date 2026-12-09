@@ -22,7 +22,19 @@ const groups = computed(() => {
   return result;
 });
 const active = computed(() => inProgress(props.operation.state));
-const completed = computed(() => rows.value.filter(s => s.status === 'success' || s.status === 'deferred').length);
+const phases = computed(() => [...new Map(rows.value.filter(row => !row.launcher).map(row => [row.phase || row.type, row])).values()]);
+const completed = computed(() => phases.value.filter(row => row.status === 'success' || row.status === 'deferred').length);
+const expanded = ref<Record<string, boolean>>({});
+const rowOpen = (row: ProgressStep) => expanded.value[row.type] ?? (row.status === 'active' || row.status === 'error');
+watch(() => props.operation.id, () => { expanded.value = {} });
+watch(rows, (current, previous) => {
+  const prior = new Map(previous.map(row => [row.type, row.status]));
+  for (const row of current) {
+    if (row.status === 'error' && prior.has(row.type) && prior.get(row.type) !== 'error') {
+      delete expanded.value[row.type];
+    }
+  }
+});
 const now = ref(Date.now());
 let timer: ReturnType<typeof setInterval> | undefined;
 watch(active, value => {
@@ -44,7 +56,7 @@ const statuses = { success: "Done", active: "In progress", error: "Error", pendi
       <div class="operation-state" :class="overallTone" role="status"><LoaderCircle v-if="active" class="spin" aria-hidden="true" /><Check v-else-if="overallTone === 'success'" aria-hidden="true" /><X v-else aria-hidden="true" />{{ operationState(operation.state) }}</div>
     </div>
     <div class="progress-heading">
-      <div><h2>{{ uiText("Progress") }}</h2><p class="muted">{{ uiText("Completed {completed} of {total} steps", { completed, total: rows.length }) }}</p></div>
+      <div><h2>{{ uiText("Progress") }}</h2><p class="muted">{{ uiText("Completed {completed} of {total} steps", { completed, total: phases.length }) }}</p></div>
       <span class="elapsed"><Clock aria-hidden="true" />{{ active ? uiText("Elapsed") : uiText("Duration") }} {{ duration }}</span>
     </div>
     <ElAlert v-if="active && operation.wait_reason" :title="operationReason(operation.wait_reason)" type="info" :closable="false" />
@@ -55,14 +67,14 @@ const statuses = { success: "Done", active: "In progress", error: "Error", pendi
     <ol class="operation-steps" :aria-label="group.title || uiText('Operation steps')">
       <li v-for="row in group.rows" :key="row.type" :class="row.status" :aria-current="row.status === 'active' ? 'step' : undefined">
         <span class="step-marker"><Check v-if="row.status === 'success'" aria-hidden="true" /><Clock v-else-if="row.status === 'deferred'" aria-hidden="true" /><LoaderCircle v-else-if="row.status === 'active'" class="spin" aria-hidden="true" /><X v-else-if="row.status === 'error'" aria-hidden="true" /><Minus v-else-if="row.status === 'skipped'" aria-hidden="true" /><span v-else class="pending-ring" /></span>
-        <details class="step-content" :open="row.status === 'active' || row.status === 'error'" @toggle="row.status === 'error' && (($event.target as HTMLDetailsElement).open = true)"><summary><strong>{{ stepName(row.type) }}</strong></summary><p v-if="row.reason" class="step-reason">{{ operationReason(row.reason) }}</p><p v-else-if="row.status === 'active' && stepDescription(row.type)" class="muted">{{ stepDescription(row.type) }}</p>
+        <details class="step-content" :open="rowOpen(row)"><summary @click.prevent="expanded[row.type] = !rowOpen(row)"><strong>{{ row.title || stepName(row.type) }}</strong></summary><p v-if="row.reason" class="step-reason">{{ operationReason(row.reason) }}</p><p v-else-if="row.status === 'active' && stepDescription(row.type)" class="muted">{{ stepDescription(row.type) }}</p>
           <ul v-if="stageActions(operation,row.type).length" class="execution-actions">
             <li v-for="action in stageActions(operation,row.type)" :key="action.id">
               <OperationAction :operation-id="operation.id" :action="action" :current="active && (action.step === operation.current_step || row.status === 'active')" />
             </li>
           </ul>
         </details>
-        <div class="step-meta"><span>{{ row.state === 'not_applicable' ? uiText('Not applicable') : row.state === 'expired' ? uiText("Timed out") : row.status === 'active' && operation.state === 'waiting' ? uiText("Awaiting confirmation") : uiText(statuses[row.status]) }}</span><time v-if="row.completed_at_ms" class="muted" :datetime="new Date(row.completed_at_ms).toISOString()">{{ formatDateTime(row.completed_at_ms, uiLanguage) }}</time></div>
+        <div class="step-meta"><span>{{ row.state === 'not_applicable' ? uiText('Not applicable') : row.state === 'expired' ? uiText("Timed out") : row.status === 'active' && operation.state === 'waiting' ? uiText("Awaiting confirmation") : uiText(statuses[row.status]) }}</span><span v-if="row.started_at_ms">{{ uiText("Start time") }} · {{formatDateTime(row.started_at_ms, uiLanguage)}}</span><time v-if="row.completed_at_ms" class="muted" :datetime="new Date(row.completed_at_ms).toISOString()">{{ formatDateTime(row.completed_at_ms, uiLanguage) }}</time></div>
       </li>
     </ol>
     </section>
