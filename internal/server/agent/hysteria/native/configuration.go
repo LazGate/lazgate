@@ -21,7 +21,7 @@ func (c *Client) ReadSettings(ctx context.Context, conn *ssh.Client) (hy2config.
 }
 
 func (c *Client) WriteConfig(ctx context.Context, conn *ssh.Client, config string) error {
-	script := "set -eu\nsudo id hysteria >/dev/null\nsudo install -d -m 750 -o hysteria -g hysteria /etc/hysteria\nsudo -n sh -c " + util.ShellQuote(agentprovisioning.InitialFile(ConfigPath, config+"\n", "600", "hysteria", "hysteria"))
+	script := "set -eu\nsudo id hysteria >/dev/null\nsudo install -d -m 750 -o hysteria -g hysteria /etc/hysteria\n" + agentprovisioning.InitialFile(ConfigPath, config+"\n", "600", "hysteria", "hysteria")
 
 	if _, err := c.runSSH(ctx, conn, script); err != nil {
 

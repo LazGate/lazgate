@@ -43,11 +43,11 @@ it.each(['amneziawg.install', 'amneziawg.reinstall'])('cleans an unregistered fa
   app.mount(host);
   try {
     await settle();
-    const button = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Очистить VPS');
+    const button = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Отменить установку');
     expect(button).toBeDefined(); button!.click(); await settle();
     expect(json.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
     const dialog = document.body.querySelector('[role="dialog"]')!;
-    expect(dialog.textContent).toContain('сохранённый SSH-доступ');
+    expect(dialog.textContent).toContain('SSH-доступ сохранится');
     dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await settle();
     expect(json).toHaveBeenCalledWith('/nodes/operations/' + source + '/cleanup-vps', { method: 'POST' });
@@ -73,7 +73,7 @@ it('keeps installation history but hides retry after cleanup was requested', asy
     expect(host.textContent).not.toContain('Повторить этап установки');
     const link = host.querySelector(`a[href="/nodes/operations/${cleanup}"]`);
     expect(link?.textContent).toContain('Открыть операцию очистки');
-    expect([...host.querySelectorAll('button')].some(b => b.textContent?.trim() === 'Очистить VPS')).toBe(false);
+    expect([...host.querySelectorAll('button')].some(b => b.textContent?.trim() === 'Отменить установку')).toBe(false);
   } finally { app.unmount(); host.remove(); vi.useRealTimers() }
 });
 
@@ -90,7 +90,7 @@ it('uses one backend-authorized continuation command with the current attempt', 
   vi.useFakeTimers(); app.mount(host);
   try {
     await vi.advanceTimersByTimeAsync(0);
-    const buttons = [...host.querySelectorAll('button')].filter(b => b.textContent?.trim() === 'Продолжить');
+    const buttons = [...host.querySelectorAll('button')].filter(b => b.textContent?.trim() === 'Продолжить обновление *');
     expect(buttons).toHaveLength(1);
     expect(host.textContent).not.toContain('Continue DNS step');
     buttons[0]!.click(); await vi.advanceTimersByTimeAsync(0);
@@ -112,7 +112,7 @@ it('offers backend-authorized reinstallation separately from continuation', asyn
   try {
     await settle();
     const buttons=[...host.querySelectorAll('button')];
-    expect(buttons.filter(b=>b.textContent?.trim()==='Продолжить')).toHaveLength(1);
+    expect(buttons.filter(b=>b.textContent?.trim()==='Продолжить установку *')).toHaveLength(1);
     buttons.find(b=>b.textContent?.trim()==='Очистить и установить заново')!.click();await settle();
     expect(json.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false);
     const dialog=document.body.querySelector('[role="dialog"]')!;
@@ -136,7 +136,7 @@ it('edits addresses of the reserved operation without creating a new operation',
  app.mount(host);
  try{
   await settle();expect(host.querySelector(`a[href*="/settings"]`)).toBeNull();
-  [...host.querySelectorAll('button')].find(b=>b.textContent?.trim()==='Настройки операции')!.click();await settle();
+  [...host.querySelectorAll('button')].find(b=>b.textContent?.trim()==='Настройки обновления')!.click();await settle();
   const dialog=document.body.querySelector('[role="dialog"]')!;expect(dialog).not.toBeNull();
   const input=[...dialog.querySelectorAll('input')].find(i=>i.value==='8.8.8.8')!;
   input.value='1.1.1.1';input.dispatchEvent(new Event('input',{bubbles:true}));await settle();

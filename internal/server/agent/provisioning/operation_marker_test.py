@@ -1,4 +1,5 @@
 import json
+import io
 import importlib.util
 import pathlib
 import tempfile
@@ -17,6 +18,19 @@ class Markers(unittest.TestCase):
         m.ROOT = str(pathlib.Path(self.tmp.name).resolve() / 'operations')
         self.first, self.second = str(uuid.uuid4()), str(uuid.uuid4())
         self.kind = 'amneziawg.install'
+
+    def test_initial_probe_is_read_only_and_missing_is_not_failure(self):
+        output = io.StringIO()
+        with mock.patch('sys.stdout', output):
+            m.marker('probe', self.kind, self.first)
+        self.assertEqual(output.getvalue(), 'LAZGATE_MARKER_ABSENT\n')
+        self.assertFalse(pathlib.Path(m.ROOT).exists())
+        m.marker('claim', self.kind, self.first)
+        m.marker('probe', self.kind, self.first)
+        output = io.StringIO()
+        with mock.patch('sys.stdout', output):
+            m.marker('probe', self.kind, self.second)
+        self.assertEqual(output.getvalue(), 'LAZGATE_MARKER_DIFFERENT\n')
 
     def test_cleanup_success_receipt_allows_only_result_replay(self):
         m.CLEANUP_ROOT = str(pathlib.Path(self.tmp.name).resolve() / 'receipts')

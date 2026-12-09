@@ -91,7 +91,7 @@ func main() {
 		var e error
 		switch req.Action {
 		case "operation-marker":
-			if req.MarkerAction != "claim" && req.MarkerAction != "check" && req.MarkerAction != "finish" && req.MarkerAction != "inspect" {
+			if req.MarkerAction != "claim" && req.MarkerAction != "check" && req.MarkerAction != "finish" && req.MarkerAction != "inspect" && req.MarkerAction != "probe" {
 				http.Error(w, "invalid marker action", 400)
 				return
 			}

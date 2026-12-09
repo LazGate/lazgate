@@ -174,18 +174,23 @@ func (a *App) ddnsInspectInstallation(w http.ResponseWriter, r *http.Request) {
 			httpx.Error(w, 400, "DDNS: укажите публичные адреса вручную или параметры SSH сервера")
 			return
 		}
-		if _, err := provisioning.NormalizeServerIP(in.SSH.Host); err != nil {
-			httpx.Error(w, 400, "DDNS: некорректный адрес сервера")
+		host, port, err := provisioning.SSHEndpoint(in.SSH.Host, in.SSH.Port)
+		if err != nil {
+			httpx.Error(w, 400, "Некорректный IP-адрес или SSH-порт")
 			return
 		}
-		conn, err := provisioning.DialSSH(ctx, provisioning.SSHConfig{Trust: a.store, Host: in.SSH.Host, Port: in.SSH.Port, User: in.SSH.User, Password: in.SSH.Password})
+		conn, err := provisioning.DialSSH(ctx, provisioning.SSHConfig{Trust: a.store, Host: host, Port: port, User: in.SSH.User, Password: in.SSH.Password})
 		if err != nil {
-			ddnsError(w, err)
+			if errors.Is(err, provisioning.ErrSSHTrust) {
+				httpx.Error(w, http.StatusConflict, "The SSH host key is untrusted or has changed. Verify that this is the intended server, then confirm its key in the SSH dialog.")
+			} else {
+				httpx.PrivateError(w, http.StatusBadGateway, "Could not connect to the server over SSH. Check the IP address, port and credentials.", err)
+			}
 			return
 		}
 		defer conn.Close()
 		if err = provisioning.ResolveDDNSAddresses(ctx, &in.Installation, func(ctx context.Context, script string) (string, error) {
-			return provisioning.RunSSH(ctx, conn, script)
+			return provisioning.RunSSH(provisioning.ObservationContext(ctx), conn, script)
 		}); err != nil {
 			ddnsError(w, err)
 			return

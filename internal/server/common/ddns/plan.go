@@ -471,16 +471,9 @@ func (s *Service) AcceptPreview(ctx context.Context, in *Installation, target st
 	if !ok {
 		return ErrPlanChanged
 	}
-	p, err := ps.GetDDNSPlan(ctx, in.PlanID)
+	p, err := s.refreshPreview(ctx, in, target)
 	if err != nil {
 		return err
-	}
-	name, err := s.InstallationName(ctx, in)
-	if err != nil {
-		return err
-	}
-	if p.Started || time.Since(p.ObservedAt) > 180*time.Second || p.Name != name || p.EntryID != in.EntryID || !sameRecords(p.Desired, desiredRecords(in)) || !in.AdoptExisting || p.Target != target {
-		return ErrPlanChanged
 	}
 	p.Accepted = true
 	return ps.SaveDDNSPlan(ctx, p)
@@ -538,31 +531,70 @@ func (s *Service) CheckPreview(ctx context.Context, in *Installation, target str
 	if in == nil {
 		return nil
 	}
-	p, err := s.Preview(ctx, in)
+	mutations.Lock()
+	defer mutations.Unlock()
+	_, err := s.refreshPreview(ctx, in, target)
+	return err
+}
+
+// refreshPreview re-observes the provider without replacing the user's consent.
+// Callers hold mutations so a started plan cannot be overwritten by a refresh.
+func (s *Service) refreshPreview(ctx context.Context, in *Installation, target string) (Plan, error) {
+	ps, ok := s.store.(PlanStore)
+	if !ok {
+		return Plan{}, errors.New("DDNS: хранилище планов недоступно")
+	}
+	var old Plan
+	if !in.PlanID.IsZero() {
+		var err error
+		old, err = ps.GetDDNSPlan(ctx, in.PlanID)
+		if err != nil {
+			return Plan{}, err
+		}
+		if old.Started || old.Done || old.Pending || old.Next != 0 {
+			return Plan{}, fmt.Errorf("%w: план уже начат или завершён", ErrPlanChanged)
+		}
+		if !in.AdoptExisting {
+			return Plan{}, errors.New("DDNS: подтвердите план принятия существующего имени")
+		}
+		if old.Target != target {
+			return Plan{}, fmt.Errorf("%w: изменился целевой сервер", ErrPlanChanged)
+		}
+	}
+	current, err := s.Preview(ctx, in)
 	if err != nil {
-		return err
+		return Plan{}, err
 	}
 	if hs, ok := s.store.(EditableHostStore); ok {
-		h, err := hs.GetDDNSHost(ctx, p.Name)
+		h, err := hs.GetDDNSHost(ctx, current.Name)
 		if err != nil {
-			return err
+			return Plan{}, err
 		}
 		if h != nil {
-			return ErrOccupied
+			return Plan{}, ErrOccupied
 		}
 	}
 	if in.PlanID.IsZero() {
-		if len(p.Initial) > 0 {
-			return errors.New("DDNS: просмотрите и подтвердите план принятия существующего имени")
+		if len(current.Initial) > 0 {
+			return Plan{}, errors.New("DDNS: просмотрите и подтвердите план принятия существующего имени")
 		}
-		return nil
+		return current, nil
 	}
-	old, err := s.store.(PlanStore).GetDDNSPlan(ctx, in.PlanID)
-	if err != nil {
-		return err
+	if old.Name != current.Name || old.Subdomain != current.Subdomain || old.EntryID != current.EntryID || old.Provider != current.Provider || old.Zone != current.Zone {
+		return Plan{}, fmt.Errorf("%w: изменились имя, зона или провайдер", ErrPlanChanged)
 	}
-	if old.Started || time.Since(old.ObservedAt) > 180*time.Second || old.Name != p.Name || old.EntryID != p.EntryID || old.Target != target || !sameRecords(old.Initial, p.Initial) || !sameRecords(old.Desired, p.Desired) || !in.AdoptExisting {
-		return ErrPlanChanged
+	if !sameRecords(old.Desired, current.Desired) {
+		return Plan{}, fmt.Errorf("%w: изменились желаемые адреса", ErrPlanChanged)
 	}
-	return nil
+	if !sameRecords(old.Initial, current.Initial) {
+		return Plan{}, fmt.Errorf("%w: изменились адресные записи у провайдера", ErrPlanChanged)
+	}
+	if old.Capabilities != current.Capabilities {
+		return Plan{}, fmt.Errorf("%w: изменился способ изменения записей у провайдера", ErrPlanChanged)
+	}
+	// Keep the original action ordering: provider record ordering is irrelevant
+	// when the initial/desired sets and mutation capabilities are unchanged.
+	old.ObservedAt = current.ObservedAt
+	old.PreservedTypes = current.PreservedTypes
+	return old, ps.SaveDDNSPlan(ctx, old)
 }

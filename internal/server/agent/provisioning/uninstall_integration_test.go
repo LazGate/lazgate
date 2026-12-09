@@ -39,6 +39,7 @@ func (*fixtureConn) SetWriteDeadline(time.Time) error { return nil }
 type cleanupRecorder struct {
 	actions    []Action
 	failResult bool
+	receipt    bool
 }
 
 func (r *cleanupRecorder) RecordAction(_ context.Context, _ util.UUID, a Action) error {
@@ -46,6 +47,14 @@ func (r *cleanupRecorder) RecordAction(_ context.Context, _ util.UUID, a Action)
 	if r.failResult && a.State == "done" && strings.Contains(a.Output, "LAZGATE_CLEANUP_RESULT_V1 success") {
 		return errors.New("fixture journal failure")
 	}
+	return nil
+}
+
+func (r *cleanupRecorder) CleanupReceipt(context.Context, util.UUID, util.UUID) (bool, error) {
+	return r.receipt, nil
+}
+func (r *cleanupRecorder) RecordCleanupReceipt(context.Context, util.UUID, util.UUID) error {
+	r.receipt = true
 	return nil
 }
 
@@ -97,6 +106,7 @@ func testUninstallSSH(t *testing.T, failResult bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	docker("", "exec", container, "install", "-d", "-m", "755", "/run/sshd")
 	cmd := exec.Command("docker", "exec", "-i", container, "/usr/sbin/sshd", "-i", "-e")
 	var sshdLog bytes.Buffer
 	cmd.Stderr = &sshdLog
@@ -115,7 +125,7 @@ func testUninstallSSH(t *testing.T, failResult bool) {
 	t.Cleanup(func() { _ = stream.Close(); _ = cmd.Wait() })
 	connection, channels, requests, err := ssh.NewClientConn(stream, "fixture", &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: ssh.FixedHostKey(hostKey), HostKeyAlgorithms: []string{ssh.KeyAlgoED25519}})
 	if err != nil {
-		t.Fatalf("SSH: %v", err)
+		t.Fatalf("SSH: %v\n%s", err, sshdLog.String())
 	}
 	client := ssh.NewClient(connection, channels, requests)
 	defer client.Close()

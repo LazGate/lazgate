@@ -4,6 +4,26 @@
 
 ## 0.1.5
 
+## 0.1.6
+
+### Fixed
+
+- Rechecking an unchanged confirmed DDNS plan no longer requires renewed consent
+  solely because the preview aged. Changed records and installation targets are
+  still checked against the confirmed plan.
+- Temporary SSH loss during installation marker checks now leaves the operation
+  waiting for a safe retry. Initial marker absence is reported as an expected
+  probe result.
+- Large provisioning and cleanup scripts are transported without exceeding
+  process argument limits. Cleanup retains its durable result acknowledgement.
+- Amnezia preparation failures report their actual class instead of incorrectly
+  appearing as download failures.
+
+### Changed
+
+- Operation controls name the operation being continued or configured. Stopped
+  installations can be cancelled with cleanup while preserving SSH access.
+
 ### Added
 
 - The administration server list and server header show the VPN endpoint and

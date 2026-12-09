@@ -3,7 +3,6 @@ package hysteria
 import (
 	"context"
 	"errors"
-	"laz/internal/common/util"
 	"slices"
 	"strings"
 	"testing"
@@ -25,13 +24,13 @@ func TestInstallConfigurationOrdersNativeCommands(t *testing.T) {
 		var calls []string
 		client := native.New(native.Options{Execute: func(_ context.Context, _ *ssh.Client, script string) (string, error) {
 			switch {
-			case script == "sudo sh -c "+util.ShellQuote(hy2web.ProbeScript):
+			case script == hy2web.ProbeScript:
 				calls = append(calls, "probe")
 				if managed {
 					return "managed", nil
 				}
 				return "standalone", nil
-			case script == "sudo sh -c "+util.ShellQuote(hy2web.PrepareScript):
+			case script == hy2web.PrepareScript:
 				calls = append(calls, "prepare")
 			case strings.HasPrefix(script, "systemctl cat"):
 				calls = append(calls, "service")

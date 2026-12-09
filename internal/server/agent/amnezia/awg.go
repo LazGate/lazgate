@@ -415,7 +415,7 @@ func awgFailureCode(step string, err error) InstallFailureCode {
 	}
 	switch step {
 	case "awg.install.prepare":
-		return "INSTALLER_DOWNLOAD_FAILED"
+		return "INSTALLER_FAILED"
 	case "awg.install.agent":
 		return "AGENT_INSTALL_FAILED"
 	case "awg.install.verify", "awg.install.handoff":

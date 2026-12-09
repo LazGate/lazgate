@@ -50,5 +50,5 @@ func (c *Client) runSSH(ctx context.Context, script string) (string, error) {
 			return "", &ConnectionError{err}
 		}
 	}
-	return agentprovisioning.RunSSH(ctx, c.conn, script)
+	return agentprovisioning.RunPrivilegedSSH(ctx, c.conn, script)
 }

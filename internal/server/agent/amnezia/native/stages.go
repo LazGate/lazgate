@@ -16,8 +16,8 @@ func ModuleStages(work string) []provisioning.Stage {
 	cd := "install -d -m 700 " + util.ShellQuote(work) + "\ncd " + util.ShellQuote(work) + "\n"
 	selectPlatform := awgSelectPlatformScript()
 	fetch := `fetch() {
- curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 2 --max-time 120 "$1" -o "$2.next"
- printf '%s  %s\n' "$3" "$2.next" | sha256sum -c -
+ curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 2 --max-time 120 "$1" -o "$2.next" || { rc=$?; echo INSTALLER_DOWNLOAD_FAILED >&2; return "$rc"; }
+ printf '%s  %s\n' "$3" "$2.next" | sha256sum -c - || { rc=$?; echo INSTALLER_CHECKSUM_FAILED >&2; return "$rc"; }
  mv "$2.next" "$2"
 }
 `
@@ -242,7 +242,7 @@ func RunModuleStages(ctx context.Context, run provisioning.RunCommand, prefix ..
 
 func (c *Client) ProvisionStages(ctx context.Context, input InterfaceOptions) error {
 	run := func(ctx context.Context, script string) (string, error) {
-		return c.runSSH(ctx, "sudo -n sh -c "+util.ShellQuote(script))
+		return c.runSSH(ctx, script)
 	}
 	// Do not start a new executor over a legacy process, including activating.
 	running, err := c.InstallerRunning(ctx)

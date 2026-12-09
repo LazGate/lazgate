@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -49,11 +50,11 @@ func RunUninstall(ctx context.Context, conn *ssh.Client, component uninstall.Com
 		script = "export LAZGATE_CLEANUP_LINEAGE=" + util.ShellQuote(string(raw)) + "\n" + script
 	}
 	unit := "lazgate-cleanup-" + installation.String()
-	command := "systemd-run --quiet --wait --pipe --collect --unit=" + util.ShellQuote(unit) + " --property=TimeoutStartSec=30min /bin/sh -c " + util.ShellQuote(script)
+	command := cleanupLaunchCommand(unit, len(script))
 	if conn.User() != "root" {
 		command = "sudo -n " + command
 	}
-	details := &sshActionDetails{Host: conn.RemoteAddr().String(), Command: command}
+	details := &sshActionDetails{Host: conn.RemoteAddr().String(), Command: "systemd-run cleanup executor\n" + script}
 	finish, err := beginSSHAction(withActionName(ctx, "Clean VPS; preserve node registration"), "root", details)
 	if err != nil {
 		return err
@@ -79,6 +80,11 @@ func RunUninstall(ctx context.Context, conn *ssh.Client, component uninstall.Com
 	session.Stderr = &stderr
 	if err = session.Start(command); err != nil {
 		return err
+	}
+	// Frame the script separately from subsequent ACK messages. The launcher
+	// reads exactly this many bytes, leaving stdin available to the executor.
+	if _, err = io.WriteString(stdin, script); err != nil {
+		return fmt.Errorf("send cleanup script: %w", err)
 	}
 	var output strings.Builder
 	scanner := bufio.NewScanner(stdout)
@@ -178,7 +184,7 @@ func RunUninstall(ctx context.Context, conn *ssh.Client, component uninstall.Com
 		return ctx.Err()
 	}
 	if err != nil {
-		return fmt.Errorf("cleanup failed: %w: %s", err, executionDiagnostics(ctx, details.ErrorOutput))
+		return fmt.Errorf("cleanup failed: %w: %s", classifyCommandFailure(err, details.ErrorOutput), executionDiagnostics(ctx, details.ErrorOutput))
 	}
 	if !confirmed {
 		return errors.New("root executor did not provide a confirmed cleanup result")
@@ -214,4 +220,41 @@ func recordCleanupReceipt(ctx context.Context, installation util.UUID) error {
 		return errors.New("cleanup receipt storage unavailable")
 	}
 	return receipts.RecordCleanupReceipt(ctx, journal.messageID, installation)
+}
+
+// The SSH exec request contains only this fixed launcher and small metadata.
+// os.read is deliberately unbuffered: it must not consume the later ACK.
+// The service owns the staged file until its shell exits. A disconnected
+// launcher must not remove a file that systemd may still be about to open.
+const cleanupLauncher = `import os,sys,tempfile,subprocess
+remaining=int(sys.argv[1])
+unit=sys.argv[2]
+fd,path=tempfile.mkstemp(prefix=unit+'-',suffix='.sh',dir='/run')
+try:
+    with os.fdopen(fd,'wb') as out:
+        while remaining:
+            data=os.read(0,min(65536,remaining))
+            if not data: raise RuntimeError('incomplete cleanup script')
+            out.write(data)
+            remaining-=len(data)
+        out.flush()
+        os.fsync(out.fileno())
+    runner='trap \'rm -f -- "$1"\' EXIT; /bin/sh "$1"'
+    result=subprocess.call(['systemd-run','--quiet','--wait','--pipe','--collect',
+        '--unit='+unit,'--property=TimeoutStartSec=30min',
+        '/bin/sh','-c',runner,'lazgate-cleanup',path])
+except BaseException:
+    # Once delivery to systemd was attempted its outcome may be unknown.
+    # Retain /run staging in that case; it is safe across a lost SSH channel.
+    if remaining:
+        os.unlink(path)
+    raise
+else:
+    # Only the service removes staging: a failing systemd-run may have lost
+    # its connection after successful delivery. Orphans remain private in /run.
+    sys.exit(result)
+`
+
+func cleanupLaunchCommand(unit string, size int) string {
+	return "python3 -c " + util.ShellQuote(cleanupLauncher) + " " + strconv.Itoa(size) + " " + util.ShellQuote(unit)
 }

@@ -25,7 +25,7 @@ func OperationMarkerScript(action, kind string, id util.UUID, previous ...util.U
 		return "", errors.New("invalid operation marker identity")
 	}
 	switch action {
-	case "claim", "check", "finish", "remove", "retire", "replace", "inspect":
+	case "claim", "check", "finish", "remove", "retire", "replace", "inspect", "probe":
 	default:
 		return "", errors.New("invalid operation marker action")
 	}
@@ -37,7 +37,7 @@ func OperationMarkerScript(action, kind string, id util.UUID, previous ...util.U
 		args += " " + util.ShellQuote(previous[0].String())
 	}
 	lock := hostlock.Script
-	if action == "check" {
+	if action == "check" || action == "probe" {
 		lock = "set -eu\numask 077\n"
 	}
 	if strings.HasPrefix(kind, "release.") || kind == "vpn.cleanup" || kind == "hysteria2.uninstall" {
