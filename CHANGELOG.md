@@ -4,11 +4,13 @@
 
 ## 0.1.5
 
-## 0.1.6
+## 0.1.7
 
 ### Fixed
 
 - The Updates page handles VPS plans that omit a related-node list.
+
+## 0.1.6
 
 ### Fixed
 
