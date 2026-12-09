@@ -8,6 +8,10 @@
 
 ### Fixed
 
+- The Updates page handles VPS plans that omit a related-node list.
+
+### Fixed
+
 - Rechecking an unchanged confirmed DDNS plan no longer requires renewed consent
   solely because the preview aged. Changed records and installation targets are
   still checked against the confirmed plan.
