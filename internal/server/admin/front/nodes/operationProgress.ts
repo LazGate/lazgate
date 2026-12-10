@@ -24,7 +24,7 @@ export const inProgress = (state: string) => ['running', 'waiting', 'restoring']
 export const operationState = (state: string) => uiText(({ cancelled: "Cancelled", running: "In progress", waiting: "Awaiting server confirmation", done: message("Completed", "operation"), applied: "Done", failed: "Error", expired: "Timed out", restoring: "Restoring", restored: "Previous settings restored", restore_failed: "Restore failed" }[state] || state));
 export const operationKind = (kind: string) => kind.endsWith('.reinstall') ? (kind === 'cascade.reinstall' ? 'Очистка и переустановка каскада' : 'Очистка и переустановка VPN') : uiText(({
   'firewall.transit.reconcile': 'Актуализация маршрутов UFW',
-  'release.vps': 'VPS component update', 'release.lazgate': 'LazGate update',
+  'release.vps': 'Server component update', 'release.lazgate': 'LazGate update',
   'node.resume': message("Returning to service", "operation"),
 	'cascade.update':"Cascade routing",
   'agent.settings': "VPN statistics and health check settings",
@@ -74,7 +74,7 @@ plans['hysteria2.addresses.update']=plans['hysteria2.update']!.filter(step=>step
 plans['amneziawg.addresses.update']=plans['amneziawg.update']!.filter(step=>step!=='settings.check');
 const cascadeLabels:Record<string,string>={prepare:"Preparing cascade",credentials:"Creating credentials",wait_credentials:"Waiting for the exit server to confirm credentials",tunnel:"Updating the outgoing tunnel",tunnel_verify:"Checking the outgoing tunnel",routing_verify:"Checking routing",apply:"Applying routes",verify:"Checking cascade connectivity",publish:"Saving cascade",cleanup:"Finalizing the cascade update",rollback:"Restoring cascade"};
 const stageLabels: Record<string,string> = {system:'System upgrade',dependencies:'VPN packages and dependencies',prepare:'Preparing VPN sources',build:'Building VPN',install:'Installing VPN'};
-const releaseLabels: Record<string,string> = {'firewall.transit.reconcile':'Актуализация маршрутов UFW','cascade.reinstall.prepare':'Подготовка переустановки каскада','cascade.reinstall.cleanup_routing':'Очистка маршрутов каскада','cascade.reinstall.cleanup_tunnel':'Очистка туннеля каскада','reinstall.cascade_prepare':'Подготовка восстановления каскадов','reinstall.cascade_apply':'Восстановление каскадных связей','reinstall.access':'Сохранение управляющего доступа','reinstall.cleanup':'Очистка для переустановки','reinstall.verify_access':'Проверка нового SSH-соединения','operation.marker.finish':'Завершение маркера операции на VPS','release.admission':'Checking the approved update plan','release.not_started':'Исполнитель не запущен — можно продолжить подготовку','release.launch':'Preparing artifacts and launching executor','release.observe':'Executing and verifying components','release.confirm':'Confirming update result','release.ack':'Completing update'};
+const releaseLabels: Record<string,string> = {'firewall.transit.reconcile':'Актуализация маршрутов UFW','cascade.reinstall.prepare':'Подготовка переустановки каскада','cascade.reinstall.cleanup_routing':'Очистка маршрутов каскада','cascade.reinstall.cleanup_tunnel':'Очистка туннеля каскада','reinstall.cascade_prepare':'Подготовка восстановления каскадов','reinstall.cascade_apply':'Восстановление каскадных связей','reinstall.access':'Сохранение управляющего доступа','reinstall.cleanup':'Очистка для переустановки','reinstall.verify_access':'Проверка нового SSH-соединения','operation.marker.finish':'Finalizing the operation marker on the server','release.admission':'Checking the approved update plan','release.not_started':'Исполнитель не запущен — можно продолжить подготовку','release.launch':'Preparing artifacts and launching executor','release.observe':'Executing and verifying components','release.confirm':'Confirming update result','release.ack':'Completing update'};
 export const stepName = (type: string): string => type.startsWith('reinstall.run.') ? `Установка · ${stepName(type.slice(14))}` : uiText(releaseLabels[type] || (type === 'hysteria.uninstall.cleanup' ? "VPN cleanup" : type === 'vpn.cleanup.adopt' ? "Prepare legacy cleanup" : type.startsWith('provision.') ? stageLabels[type.slice(10)] || type : type.startsWith('cascade.') ? cascadeLabels[type.split('.').at(-1)!]||type : type === 'agent.settings.apply'
   ? "Applying VPN statistics and health check settings"
   : labels[type.split('.').at(-1) || ''] || type));
@@ -166,7 +166,7 @@ export function progressSteps(op: Operation): ProgressStep[] {
   const runs = (op.actions || []).filter(a => a.kind === 'cleanup_stage');
   if (!runs.length) return rows;
   const index = rows.findIndex(row => ['hysteria.uninstall.cleanup','reinstall.cleanup'].includes(row.type));
-  if (index >= 0) rows[index] = {...rows[index]!, title: 'Запуск очистки на VPS', launcher: true};
+  if (index >= 0) rows[index] = {...rows[index]!, title: uiText('Starting VPN removal on the server'), launcher: true};
   const stages: ProgressStep[] = [];
   for (const [phase, title] of Object.entries(titles)) {
     const attempts = runs.filter(a => a.name === phase);

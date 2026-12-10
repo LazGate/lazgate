@@ -35,7 +35,7 @@ class Executor(unittest.TestCase):
         (self.work/'state.json').write_text(json.dumps({'state':'prepared','actions':[],'components':{'hysteria-agent':{'actual_version':'v1.0.0','successful_release':'v1.0.0'}}}))
         self.commands=[]
         def directory(path):Path(path).mkdir(mode=0o700,parents=True,exist_ok=True)
-        def probe(args):return json.dumps(self.steps) if args[0]=='bash' else 'v1.1.0'
+        def probe(args, label=None):return json.dumps(self.steps) if args[0]=='bash' else 'v1.1.0'
         for item in [patch.object(ex,'check_stop_unit',return_value=True),patch.object(ex,'affected_services',return_value={'agent.service':'active'}),patch.object(ex,'load_secrets'),patch.object(ex,'ROOT',str(self.root)),patch.object(ex,'LAYOUT',{'hysteria-agent':(str(self.binary),'agent.service','hysteria')}),patch.object(ex,'inventory',return_value=self.plan['inventory']),patch.object(life,'private_directory',side_effect=directory),patch.object(life,'registry',return_value=self.registry),patch.object(life,'save',side_effect=lambda value:None),patch.object(ex,'probe',side_effect=probe),patch('fcntl.flock'),patch.object(ex,'run',side_effect=lambda directory,args,label:self.commands.append(args))]:
             item.start();self.addCleanup(item.stop)
     def state(self):return json.loads((self.work/'state.json').read_text())

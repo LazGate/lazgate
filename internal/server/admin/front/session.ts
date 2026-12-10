@@ -1,6 +1,6 @@
 import { applyPreferences, browserPreferences, type LanguagePreference, type ThemePreference, type UserPreferences } from '@shared/preferences';
 import { computed, ref } from 'vue';
-import { createHTTPClient, type RequestOptions } from '@shared/api';
+import { APIError, createHTTPClient, type RequestOptions } from '@shared/api';
 import { createAuthService, type Session } from './auth/service';
 import type { Principal, ServerEvent } from './models';
 import type { CurrentStatus } from './dashboard/model';
@@ -217,6 +217,11 @@ export function createAdminSession(prefix: string) {
     privileged: computed(() => ['owner', 'admin'].includes(principal.value?.role || '')),
     can: (permission: string) => principal.value?.permissions.includes(permission) || false,
     json: <T>(path: string, options?: RequestOptions) => http.json<T>(path, options),
+    async text(path: string, options?: RequestOptions): Promise<string> {
+      const result = await http.response(path, options);
+      if (result.headers.get('Content-Type')?.split(';')[0] !== 'text/plain') throw new APIError(502);
+      return result.text();
+    },
     blob: (path: string, options?: RequestOptions) => http.blob(path, options),
   };
 }

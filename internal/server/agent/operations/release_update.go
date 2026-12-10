@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"reflect"
 	"slices"
 	"time"
@@ -26,6 +27,20 @@ const ReleaseConfirm = "release.confirm"
 const ReleaseAck = "release.ack"
 
 const releaseConfirmationAttempts = 3
+
+// panelJournalIP asks the kernel which local address it would use for egress.
+// Connecting a UDP socket selects a route without sending any packets.
+func panelJournalIP() string {
+	for _, destination := range []string{"192.0.2.1:9", "[2001:db8::1]:9"} {
+		conn, err := net.Dial("udp", destination)
+		if err == nil {
+			ip := conn.LocalAddr().(*net.UDPAddr).IP.String()
+			conn.Close()
+			return ip
+		}
+	}
+	return "127.0.0.1"
+}
 
 type ReleaseUpdate struct {
 	CoLocated             bool         `json:"co_located,omitempty"`
@@ -263,7 +278,7 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 		// HostID remains in the immutable inventory; Host is the executor address.
 		host := ""
 		if p.NodeID.IsZero() {
-			host = "localhost"
+			host = panelJournalIP()
 		} else if h.Service.Store != nil {
 			if instance, err := h.Service.Store.GetActiveNodeInstance(p.NodeID); err == nil {
 				host = instance.Host

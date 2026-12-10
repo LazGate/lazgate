@@ -70,7 +70,7 @@ const statuses = { success: "Done", active: "In progress", error: "Error", pendi
         <details class="step-content" :open="rowOpen(row)"><summary @click.prevent="expanded[row.type] = !rowOpen(row)"><strong>{{ row.title || stepName(row.type) }}</strong></summary><p v-if="row.reason" class="step-reason">{{ operationReason(row.reason) }}</p><p v-else-if="row.status === 'active' && stepDescription(row.type)" class="muted">{{ stepDescription(row.type) }}</p>
           <ul v-if="stageActions(operation,row.type).length" class="execution-actions">
             <li v-for="action in stageActions(operation,row.type)" :key="action.id">
-              <OperationAction :operation-id="operation.id" :action="action" :current="active && (action.step === operation.current_step || row.status === 'active')" />
+              <OperationAction :operation-kind="operation.kind" :operation-id="operation.id" :action="action" :current="active && (action.step === operation.current_step || row.status === 'active')" />
             </li>
           </ul>
         </details>

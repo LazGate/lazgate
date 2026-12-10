@@ -38,7 +38,11 @@ func (a *App) downloadOperationOutput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+action.String()+`.log"`)
+	disposition := "attachment"
+	if r.URL.Query().Get("view") == "1" {
+		disposition = "inline"
+	}
+	w.Header().Set("Content-Disposition", disposition+`; filename="`+action.String()+`.log"`)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	stream := &logResponse{ResponseWriter: w}

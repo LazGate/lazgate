@@ -1,13 +1,34 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue';
+import { computed, inject, ref, watch } from 'vue';
 import { adminContext } from '../context';
 import { uiText, uiLanguage } from '@shared/uiText';
 import { formatDateTime } from '@shared/datetime';
-import { elapsedTime, stepName, type OperationAction } from './operationProgress';
+import { elapsedTime, type OperationAction } from './operationProgress';
 
-const props = defineProps<{ action: OperationAction; current: boolean; operationId?: string }>();
+import { operationActionTitle } from './operationActionTitle';
+
+const props = defineProps<{ action: OperationAction; current: boolean; operationId?: string; operationKind?: string }>();
 const session = inject(adminContext, undefined);
-const downloadURL = computed(() => session && props.operationId ? `${session.prefix}/api/v1/nodes/operations/${props.operationId}/actions/${props.action.id}/output` : undefined);
+const outputPath = computed(() => `/nodes/operations/${props.operationId}/actions/${props.action.id}/output?view=1`);
+const hasMoreOutput = computed(() => session && props.operationId && props.action.full_output && (
+  props.action.truncated || props.action.output === '<redacted>' || props.action.output === '[sensitive command output omitted]'
+));
+const expandedOutput = ref(false);
+const fullText = ref<string>();
+const loadFailed = ref(false);
+watch([expandedOutput, outputPath, hasMoreOutput, () => props.action.state], async ([expanded], _, onCleanup) => {
+  fullText.value = undefined;
+  if (!expanded || !hasMoreOutput.value || !session) return;
+  loadFailed.value = false;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  try {
+    const text = await session.text(outputPath.value, {signal: controller.signal});
+    if (!controller.signal.aborted) fullText.value = text;
+  } catch {
+    if (!controller.signal.aborted) { expandedOutput.value = false; loadFailed.value = true }
+  }
+});
 const ssh = computed(() => !props.action.kind || props.action.kind.startsWith('ssh'));
 const status = computed(() => {
   switch (props.action.state) {
@@ -27,31 +48,33 @@ const status = computed(() => {
     default: return { text: 'Result unknown', tone: 'warning' };
   }
 });
-const address = computed(() => (props.action.host || uiText('Unknown')).replace(/^(\[[^\]]+\]|[^:]+):22$/, '$1'));
+const address = computed(() => {
+  const host = props.action.host;
+  // Older panel journals only recorded the loopback host.
+  if (props.operationKind === 'release.lazgate' && host === 'localhost') return '127.0.0.1';
+  return (host || uiText('Unknown')).replace(/^(\[[^\]]+\]|[^:]+):22$/, '$1');
+});
 const shell = computed(() => {
   switch (props.action.kind) {
     case 'ssh.script':
     case 'ssh.sh': return '/bin/sh';
     case 'ssh.python': return '/usr/bin/python3';
     case 'ssh.exec': return uiText('Direct execution');
-    default: return uiText('Unknown');
+    case 'ssh':
+      // Earlier release executors recorded Popen(argv) under the generic SSH kind.
+      if (props.action.step === 'release.observe') return uiText('Direct execution');
   }
+  return uiText('Unknown');
 });
-const description = computed(() => {
-  if (props.action.name && props.action.name !== 'SSH command') {
-    const [purpose, ...target] = props.action.name.split(' - ');
-    return [uiText(purpose), ...target].join(' - ');
-  }
-  return props.action.name ? stepName(props.action.step) : props.action.command?.split('\n')[0];
-});
+const description = computed(() => operationActionTitle(props.action));
 const reason = computed(() => status.value.tone === 'error' ? props.action.output?.trim().split('\n').at(-1)?.slice(0, 240) : '');
 </script>
 
 <template>
   <article class="execution-action" :data-state="status.tone">
     <div class="action-heading">
-      <span v-if="ssh" class="executor"><span>VPS {{ address }}</span><span>{{ action.executor }}</span><code>{{ shell }}</code></span>
-      <span v-else>{{ action.executor }} → {{ action.kind === 'http' ? 'API' : uiText(action.kind || 'Action') }} {{ action.host }}</span>
+      <span v-if="ssh || action.kind === 'filesystem'" class="executor"><span>{{ address }}</span><span>{{ action.executor }}</span><code>{{ ssh ? shell : uiText('File system') }}</code></span>
+      <span v-else>{{ action.executor === 'VPS systemd' ? 'systemd' : action.executor }} → {{ action.kind === 'http' ? 'API' : uiText(action.kind || 'Action') }} {{ action.host }}</span>
       <span>{{ description }}</span>
       <strong class="action-status" role="status">{{ uiText(status.text) }}</strong>
     </div>
@@ -59,16 +82,19 @@ const reason = computed(() => status.value.tone === 'error' ? props.action.outpu
     <details v-if="action.command" class="action-command"><summary>{{ uiText('Full command') }}</summary>
       <pre class="action-output">{{ action.command }}</pre>
     </details>
-    <details><summary>{{ uiText('Result') }}</summary><div class="action-result">
+    <details @toggle="!($event.currentTarget as HTMLDetailsElement).open && (expandedOutput = false)"><summary>{{ uiText('Result') }}</summary><div class="action-result">
       <span v-if="action.kind === 'http' && action.http_status">HTTP {{ action.http_status }}</span>
       <span v-else-if="action.kind !== 'http' && action.exit_code !== undefined">{{ uiText('Code') }}: {{ action.exit_code }}</span>
 
       <span v-if="ssh && action.exit_code === undefined && action.state !== 'running'" class="muted">{{ uiText('No exit status received') }}</span>
     </div>
-    <pre v-if="action.output" class="action-output">{{ action.output }}</pre>
-    <span v-if="action.truncated" class="muted">{{ uiText('Output truncated') }}</span>
-    <a v-if="action.full_output && downloadURL" :href="downloadURL" download>{{ uiText('Download full output') }}</a>
-    <span v-if="action.full_output && action.state === 'running'" class="muted">{{ uiText('While running, downloads contain output received so far.') }}</span>
+    <pre v-if="fullText || (fullText === undefined && action.output)" class="action-output">{{ fullText ?? action.output }}</pre>
+    <span v-if="action.truncated && fullText === undefined" class="muted">{{ uiText('Output truncated') }}</span>
+    <a v-if="hasMoreOutput" :href="session!.prefix + '/api/v1' + outputPath" target="_blank" rel="noopener noreferrer"
+       :aria-expanded="expandedOutput" @click.exact.prevent="expandedOutput = !expandedOutput">{{ uiText('Full output') }}</a>
+    <span v-if="expandedOutput && fullText === undefined" role="status">{{ uiText('Loading…') }}</span>
+    <span v-if="loadFailed" role="alert">{{ uiText('Could not load full output') }}</span>
+    <span v-if="expandedOutput && action.state === 'running'" class="muted">{{ uiText('While running, only output received so far is available.') }}</span>
     </details>
     <div class="action-timing muted">
       <span>{{ uiText('Start time') }}: <time :datetime="new Date(action.started_at_ms).toISOString()">{{ formatDateTime(action.started_at_ms, uiLanguage) }}</time></span>
@@ -83,7 +109,7 @@ const reason = computed(() => status.value.tone === 'error' ? props.action.outpu
 <style scoped>
 .execution-action { min-width: 0; padding: 8px 0; font-size: 12px; line-height: 1.5; border-top: 1px solid var(--el-border-color-lighter); }
 .action-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; overflow-wrap: anywhere; }
-.executor { display: inline-flex; border: 1px solid var(--el-border-color); border-radius: 4px; }
+.executor { display: inline-flex; background-color: rgb(96 165 250 / 8%); border: 1px solid var(--el-border-color); border-radius: 4px; }
 .executor > * { padding: 1px 5px; }
 .executor > * + * { border-left: 1px solid var(--el-border-color); }
 .failure { margin: 3px 0; color: var(--el-color-danger); }

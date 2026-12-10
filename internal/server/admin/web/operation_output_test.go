@@ -36,11 +36,15 @@ func TestFullOutputDownloadUsesJournalPermissionsAndChecksActionOwnership(t *tes
 	router := chi.NewRouter()
 	router.With(app.permissionGuard).Get("/admin/api/v1/nodes/operations/{id}/actions/{action}/output", app.downloadOperationOutput)
 	for _, tc := range []struct {
+		view      bool
 		owner     bool
 		operation string
 		status    int
-	}{{false, store.operation.String(), 403}, {true, store.operation.String(), 200}, {true, util.New().String(), 404}, {true, "bad", 400}} {
+	}{{false, false, store.operation.String(), 403}, {false, true, store.operation.String(), 200}, {true, false, store.operation.String(), 403}, {true, true, store.operation.String(), 200}, {true, true, util.New().String(), 404}, {false, true, "bad", 400}} {
 		request := httptest.NewRequest("GET", "/admin/api/v1/nodes/operations/"+tc.operation+"/actions/"+store.action.String()+"/output", nil)
+		if tc.view {
+			request.URL.RawQuery = "view=1"
+		}
 		if tc.owner {
 			request = request.WithContext(admin.WithPrincipal(request.Context(), admin.Principal{Role: admin.RoleOwner, Permissions: admin.PermissionsForRole(admin.RoleOwner)}))
 		}
@@ -49,11 +53,15 @@ func TestFullOutputDownloadUsesJournalPermissionsAndChecksActionOwnership(t *tes
 		if response.Code != tc.status {
 			t.Fatalf("status %d expected %d", response.Code, tc.status)
 		}
-		if tc.status == http.StatusOK && (response.Body.String() != store.content || !strings.Contains(response.Header().Get("Content-Disposition"), "attachment")) {
-			t.Fatal("download truncated or not an attachment")
+		wantDisposition := "attachment"
+		if tc.view {
+			wantDisposition = "inline"
+		}
+		if tc.status == http.StatusOK && (response.Body.String() != store.content || !strings.HasPrefix(response.Header().Get("Content-Disposition"), wantDisposition+";") || response.Header().Get("Content-Type") != "text/plain; charset=utf-8" || response.Header().Get("X-Content-Type-Options") != "nosniff") {
+			t.Fatal("incorrect log content or response headers")
 		}
 	}
-	if store.calls != 2 {
+	if store.calls != 3 {
 		t.Fatalf("unauthorized/malformed request reached storage: %d", store.calls)
 	}
 }

@@ -158,9 +158,9 @@ function selectAction(action: string) {
   }
   if (action === 'cleanup-vps' || action === 'adopt-uninstall') {
     const adopt = action === 'adopt-uninstall';
-    confirmation.value = { title: uiText(adopt ? "Prepare legacy cleanup?" : "Clean VPN installation from VPS?"),
+    confirmation.value = { title: uiText(adopt ? "Prepare legacy cleanup?" : "Remove the VPN installation from the server?"),
       message: uiText(adopt ? "Verify installer ownership and save removal procedures. No services will be removed." : "VPN services and unused LazGate components will be removed. The node registration and operation history will be kept."),
-      confirm: uiText(adopt ? "Prepare legacy cleanup" : "Clean VPS"), action: async () => {
+      confirm: uiText(adopt ? "Prepare legacy cleanup" : "Remove VPN installation"), action: async () => {
         busy.value = true;
         try {
           const result = await session.json<{operation_id: string}>(`/nodes/${encodeURIComponent(id.value)}/${adopt ? 'adopt-uninstall' : 'cleanup-vps'}`, {method: 'POST'});
@@ -190,7 +190,7 @@ onUnmounted(() => { controller?.abort(); actionController.abort(); diagnosticReq
         <template #dropdown>
           <ElDropdownMenu>
             <ElDropdownItem v-if="canWrite && commands.logs" :command="commands.logs" :disabled="runtimeBlocked">{{ uiText("VPN logs") }}</ElDropdownItem>
-            <ElDropdownItem v-if="canWrite && session.can('settings:write')" command="updates">{{ uiText('VPS updates') }}</ElDropdownItem>
+            <ElDropdownItem v-if="canWrite && session.can('settings:write')" command="updates">{{ uiText('Server updates') }}</ElDropdownItem>
             <ElDropdownItem command="journal">{{ uiText("Operation log") }}</ElDropdownItem>
             <ElDropdownItem v-if="canWrite && native" command="ssh-key" :disabled="busy">{{ uiText("Server SSH key") }}</ElDropdownItem>
             <ElDropdownItem v-if="canWrite && commands.dump" :command="commands.dump" :disabled="runtimeBlocked">{{ uiText("Stream snapshot") }}</ElDropdownItem>
@@ -199,7 +199,7 @@ onUnmounted(() => { controller?.abort(); actionController.abort(); diagnosticReq
             <ElDropdownItem v-if="canWrite && native && details.node.type !== 'native_masque'" command="addresses" :disabled="runtimeBlocked">{{ uiText("Update IP addresses") }}</ElDropdownItem>
             <ElDropdownItem v-if="canWrite && native" divided :command="maintenance ? 'resume' : 'maintenance'" :disabled="commandsBlocked || details.node.status === 'resuming'">{{ uiText(maintenance ? "Return to service" : "Enter maintenance mode") }}</ElDropdownItem>
             <ElDropdownItem v-if="canWrite && native" divided command="adopt-uninstall" :disabled="commandsBlocked">{{ uiText("Prepare legacy cleanup") }}</ElDropdownItem>
-            <ElDropdownItem v-if="canWrite && native" divided command="cleanup-vps" :disabled="commandsBlocked && !cleanupAfterRelease">{{ uiText("Clean VPS") }}</ElDropdownItem>
+            <ElDropdownItem v-if="canWrite && native" divided command="cleanup-vps" :disabled="commandsBlocked && !cleanupAfterRelease">{{ uiText("Remove VPN installation") }}</ElDropdownItem>
           </ElDropdownMenu>
         </template>
       </ElDropdown>

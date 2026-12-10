@@ -1,21 +1,25 @@
 import { createApp, h, nextTick, ref } from 'vue';
 import { beforeEach, expect, it } from 'vitest';
 import { uiLanguage } from '@shared/uiText';
+import { adminContext } from '../context';
+import type { AdminSession } from '../session';
 import OperationAction from './OperationAction.vue';
 import type { OperationAction as Action } from './operationProgress';
 
 beforeEach(() => { uiLanguage.value = 'ru' });
 const base: Action = { id: 'action', step: 'install', kind: 'ssh.sh', executor: 'root', host: '192.0.2.1:2222', state: 'running', command: 'apt-get update', started_at_ms: 1000 };
-function mount(action: Action, current = true) {
+function mount(action: Action, current = true, operationKind?: string) {
   const value = ref(action), active = ref(current);
   const host = document.createElement('div'); document.body.append(host);
-  const app = createApp(() => h(OperationAction, { action: value.value, current: active.value })); app.mount(host);
+  const app = createApp(() => h(OperationAction, { action: value.value, current: active.value, operationKind, operationId:'op' }));
+  app.provide(adminContext,{prefix:'/admin'} as AdminSession);
+  app.mount(host);
   return { host, value, active, close: () => { app.unmount(); host.remove() } };
 }
 it('renders the compact SSH heading and updates the actual action result in place', async () => {
   const view = mount({ ...base });
   try {
-    expect(view.host.querySelector('.action-heading')?.textContent).toContain('VPS 192.0.2.1:2222root/bin/shapt-get update');
+    expect(view.host.querySelector('.executor > span')?.textContent).toBe('192.0.2.1:2222');
     expect(view.host.querySelector('[role=status]')?.textContent).toBe('Выполняется');
     expect(view.host.textContent).not.toContain('Код:');
     view.value.value = { ...base, state: 'done', finished_at_ms: 2000, exit_code: 0, output: 'Fetched packages\nDone' };
@@ -72,4 +76,34 @@ it('preserves independent disclosures across a journal refresh and shows startup
     expect(view.host.querySelector('.failure')?.textContent).toBe('cannot start /bin/sh');
     expect(view.host.querySelector('.action-timing')?.textContent).toContain('< 1 с');
   } finally {view.close()}
+});
+
+it('shows how a legacy local release check ran without a separate link for empty output', () => {
+  const view = mount({...base, host:'localhost', kind:'ssh', step:'release.observe', name:'Check systemctl', full_output:true}, true, 'release.lazgate');
+  try {
+    expect(view.host.querySelector('.executor')?.textContent).toBe('127.0.0.1rootПрямой запуск');
+    expect(view.host.querySelector('a')).toBeNull();
+  } finally { view.close() }
+});
+
+it.each([
+  ['Check systemctl', 'systemctl show -p DropInPaths --value lazgate.service', 'Проверяем дополнительные файлы конфигурации lazgate.service'],
+  ['Check systemctl', 'systemctl show -p FragmentPath --value lazgate.service', 'Проверяем путь к файлу службы lazgate.service'],
+  ['Check /opt/lazgate/bin/laz', '/opt/lazgate/bin/laz --version', 'Проверяем версию программы /opt/lazgate/bin/laz'],
+  ['Compare with release version - 1.2.3', '/opt/lazgate/bin/laz --version', 'Сверяем версию /opt/lazgate/bin/laz с ожидаемой версией 1.2.3'],
+  ['Check bash', 'bash -c \'source "$1"; lazgate_migration_catalogue\' catalogue script.sh', 'Сверяем список миграций с описанием релиза'],
+  ['stop', 'systemctl stop lazgate.service', 'Останавливаем службу lazgate.service'],
+  ['VPS cleanup command', 'systemctl disable agent.service', 'Отключаем автозапуск agent.service'],
+])('describes the recorded purpose of %s', (name, command, expected) => {
+  const view = mount({...base, step:'release.observe', name, command});
+  try { expect(view.host.querySelector('.action-heading')?.textContent).toContain(expected) }
+  finally { view.close() }
+});
+
+it('shows which host and file a local replacement affected', () => {
+  const view = mount({...base, step:'release.observe', kind:'filesystem', host:'192.0.2.8', name:'Replace binary', command:'atomic replace /tmp/laz -> /opt/lazgate/bin/laz'}, true, 'release.lazgate');
+  try {
+    expect(view.host.querySelector('.executor')?.textContent).toBe('192.0.2.8rootФайловая система');
+    expect(view.host.querySelector('.action-heading')?.textContent).toContain('Заменяем исполняемый файл /opt/lazgate/bin/laz');
+  } finally { view.close() }
 });

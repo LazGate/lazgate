@@ -188,9 +188,9 @@ def mark(step, source):
 PROBE_DIRECTORY = None
 
 
-def probe(args):
+def probe(args, label=None):
     if PROBE_DIRECTORY is not None:
-        return run(PROBE_DIRECTORY, args, 'Check ' + args[0], capture=True, timeout=30).strip()
+        return run(PROBE_DIRECTORY, args, label or 'Check ' + args[0], capture=True, timeout=30).strip()
     try:
         return subprocess.check_output(args, text=True, stderr=subprocess.PIPE, timeout=30).strip()
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
@@ -708,7 +708,7 @@ def adopt_command_children():
 def run(directory, args, label, capture=False, timeout=None):
     # This durable spool uses bounded events, without limiting total output.
     # It is not a second control-plane operation database.
-    action = dict(id=str(uuid.uuid4()), kind='ssh', name=label, step='release.observe', executor='root', command=redact(shlex.join(args))[:8000], state='running', started_at_ms=int(time.time()*1000))
+    action = dict(id=str(uuid.uuid4()), kind='ssh.exec', name=label, step='release.observe', executor='root', command=redact(shlex.join(args))[:8000], state='running', started_at_ms=int(time.time()*1000))
     journal_emit(directory, action)
     process = None
     code = None
@@ -897,6 +897,11 @@ def inspect_service_impacts(components):
     return impacts
 
 
+def matches_release_version(binary, expected):
+    reported = probe([binary, '--version'], 'Compare with release version - ' + expected)
+    return release_version(reported) == release_version(expected)
+
+
 def validate_binary(directory, artifact, arch, version):
     binary = checked_artifact(directory, artifact)
     with open(binary, 'rb') as stream:
@@ -905,7 +910,7 @@ def validate_binary(directory, artifact, arch, version):
     if len(header) < 20 or header[:5] != b'\x7fELF\x02' or header[5] != 1 or int.from_bytes(header[18:20], 'little') != machine:
         raise RuntimeError('wrong ELF architecture: ' + artifact['name'])
     os.chmod(binary, 0o700)
-    if release_version(probe([binary, '--version'])) != release_version(version):
+    if not matches_release_version(binary, version):
         raise RuntimeError('binary version mismatch: ' + artifact['name'])
 
 
@@ -1090,10 +1095,10 @@ def execute_plan(directory):
                 if 'lazgate' in selected:
                     run(directory,['systemctl','is-active','--quiet','lazgate-updater.service'],'updater readiness')
                     expected = selected['lazgate']['target']
-                    if hash_file(UPDATER_BINARY) != expected['updater_binaries'][arch]['sha256'] or release_version(probe([UPDATER_BINARY,'--version'])) != release_version(expected['version']):
+                    if hash_file(UPDATER_BINARY) != expected['updater_binaries'][arch]['sha256'] or not matches_release_version(UPDATER_BINARY, expected['version']):
                         raise RuntimeError('updater version or checksum mismatch')
                 for name, component in selected.items():
-                    if release_version(probe([LAYOUT[name][0], '--version'])) != release_version(component['target']['version']):
+                    if not matches_release_version(LAYOUT[name][0], component['target']['version']):
                         raise RuntimeError('installed version mismatch: ' + name)
                     if name == 'hysteria-cascade':
                         verify_hysteria_cascade(directory)
