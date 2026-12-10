@@ -2,7 +2,36 @@
 
 [English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
 
-## 0.1.5
+## 0.1.8
+
+### Added
+
+- Administration → Updates shows installed and compatible target versions for
+  the panel and servers. Servers on the same VPS update together. **Update all**
+  previews the affected services. When the panel is selected, the queue waits
+  for its update to be confirmed before updating the VPS hosts and continues
+  after the browser tab closes.
+- The panel checks the release catalog at startup and every 24 hours. A
+  notification links administrators to the update summary when a compatible
+  panel release becomes available. The open table keeps a manually selected
+  version while it remains compatible.
+
+### Fixed
+
+- The planner and local updater use the same configured release mirror. If a
+  release descriptor is temporarily unavailable, its verified copy remains
+  usable while the mirror still lists the tag.
+- Updates can resume from the operation log after an SSH or systemd failure.
+  The panel checks which attempt the VPS accepted before acknowledging its
+  result. After a full VPN cleanup, the host retries delivery of its signed
+  receipt if SSH disconnects. The panel URL in `LAZ_PUBLIC_BASE_URL` must be
+  reachable from the VPS for receipt delivery.
+- A Hysteria cascade added after an agent update can identify its confirmed
+  release from the shared binary. Cascade readiness now requires a working
+  route through `lz-awg-out` for IPv4 and, when enabled, IPv6.
+- Standalone MASQUE updates download the archive before stopping services,
+  verify both the server and probe versions, and show the possible VPN
+  interruption in the update plan.
 
 ## 0.1.7
 
@@ -29,6 +58,8 @@
 
 - Operation controls name the operation being continued or configured. Stopped
   installations can be cancelled with cleanup while preserving SSH access.
+
+## 0.1.5
 
 ### Added
 
