@@ -15,6 +15,8 @@ import (
 
 const SocketPath = "/run/lazgate-updater/control.sock"
 
+const MaxLocalRequestBytes = 2 << 20
+
 type LocalRequest struct {
 	MarkerBaseline digest.SHA256 `json:"marker_baseline,omitempty"`
 	MarkerAction   string        `json:"marker_action,omitempty"`
@@ -37,8 +39,21 @@ func LocalResume(ctx context.Context, id, attempt util.UUID) (string, error) {
 	return localRequest(ctx, LocalRequest{Action: "resume", ID: id, Attempt: attempt})
 }
 
+func (request LocalRequest) encode() ([]byte, error) {
+	raw, err := json.Marshal(request)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > MaxLocalRequestBytes {
+		return nil, errors.New("self-update request exceeds the local updater limit of 2 MiB")
+	}
+	return raw, nil
+}
 func localRequest(ctx context.Context, request LocalRequest) (string, error) {
-	raw, _ := json.Marshal(request)
+	raw, err := request.encode()
+	if err != nil {
+		return "", err
+	}
 	client := &http.Client{Timeout: 10 * time.Minute, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", SocketPath)
 	}}}

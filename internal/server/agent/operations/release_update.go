@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"slices"
 	"time"
 
 	"laz/internal/common/diagnostics"
@@ -15,6 +17,8 @@ import (
 
 const ReleaseResume = "release.resume"
 
+const ReleaseAdmission = "release.admission"
+
 const ReleaseLaunch = "release.launch"
 const ReleaseNotStarted = "release.not_started"
 const ReleaseObserve = "release.observe"
@@ -24,15 +28,21 @@ const ReleaseAck = "release.ack"
 const releaseConfirmationAttempts = 3
 
 type ReleaseUpdate struct {
-	ExecutorVersion int          `json:"executor_version,omitempty"`
-	RetryID         util.UUID    `json:"retry_id,omitempty"`
-	ConfirmAttempts int          `json:"confirm_attempts,omitempty"`
-	ConfirmError    string       `json:"confirm_error,omitempty"`
-	OperationID     util.UUID    `json:"operation_id"`
-	NodeID          util.UUID    `json:"node_id"`
-	Plan            updates.Plan `json:"plan"`
-	StartedAt       time.Time    `json:"started_at"`
-	Base            string       `json:"base"`
+	CoLocated             bool         `json:"co_located,omitempty"`
+	Ceiling               string       `json:"ceiling,omitempty"`
+	PanelOperation        util.UUID    `json:"panel_operation,omitempty"`
+	PanelVersion          string       `json:"panel_version,omitempty"`
+	ExecutorVersion       int          `json:"executor_version,omitempty"`
+	RetryID               util.UUID    `json:"retry_id,omitempty"`
+	LaunchError           string       `json:"launch_error,omitempty"`
+	ConfirmationStartedAt time.Time    `json:"confirmation_started_at,omitzero"`
+	ConfirmAttempts       int          `json:"confirm_attempts,omitempty"`
+	ConfirmError          string       `json:"confirm_error,omitempty"`
+	OperationID           util.UUID    `json:"operation_id"`
+	NodeID                util.UUID    `json:"node_id"`
+	Plan                  updates.Plan `json:"plan"`
+	StartedAt             time.Time    `json:"started_at"`
+	Base                  string       `json:"base"`
 }
 
 func (p ReleaseUpdate) Message(kind string) queue.Message {
@@ -41,8 +51,9 @@ func (p ReleaseUpdate) Message(kind string) queue.Message {
 }
 
 type ReleaseUpdateHandler struct {
-	Service *updates.Service
-	Journal provisioning.ActionRecorder
+	Operations OperationJournal
+	Service    *updates.Service
+	Journal    provisioning.ActionRecorder
 }
 
 func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Result, error) {
@@ -65,15 +76,15 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 			}
 			return updates.LocalCall(ctx, action, nil, p.OperationID, through...)
 		}
+		if action == "observe" || action == "journal-ack" {
+			return h.Service.ReadJournalPage(provisioning.ObservationContext(ctx), p.NodeID, p.OperationID, action, through...)
+		}
 		script, e := updates.ControlScript(p.OperationID, action, through...)
-		if p.ExecutorVersion >= 2 && action != "observe" && action != "journal-ack" {
+		if p.ExecutorVersion >= 2 {
 			script, e = updates.AttemptControlScript(p.OperationID, p.RetryID, action)
 		}
 		if e != nil {
 			return "", e
-		}
-		if action == "observe" || action == "journal-ack" {
-			return h.Service.Run(provisioning.ObservationContext(ctx), p.NodeID, script)
 		}
 		return h.Service.Run(ctx, p.NodeID, script)
 	}
@@ -94,10 +105,69 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 		return r
 	}
 	confirmationExpired := func() bool {
-		return p.ConfirmAttempts >= releaseConfirmationAttempts || time.Since(p.StartedAt) >= 2*time.Hour
+		return p.ConfirmAttempts >= releaseConfirmationAttempts || (!p.ConfirmationStartedAt.IsZero() && time.Since(p.ConfirmationStartedAt) >= 2*time.Hour)
 	}
 	switch m.Type {
+	case ReleaseAdmission:
+		if !p.PanelOperation.IsZero() {
+			panel, err := h.Operations.GetOperation(ctx, p.PanelOperation)
+			if err != nil {
+				return Result{}, err
+			}
+			if panel.State == "running" || panel.State == "waiting" {
+				return Result{Status: queue.StatusPending, RetryAt: time.Now().Add(5 * time.Second), PublicReason: "Waiting for the panel update"}, nil
+			}
+			if panel.State != "done" {
+				reason := panel.State
+				if len(panel.Steps) > 0 {
+					step := panel.Steps[len(panel.Steps)-1]
+					if step.Reason != "" {
+						reason = step.Reason
+					}
+				}
+				return Result{Status: queue.StatusFailed, PublicReason: fmt.Sprintf("Panel update %s did not complete: %s", p.PanelOperation, reason)}, nil
+			}
+			actual, err := h.Service.PanelVersion(ctx)
+			if err != nil {
+				return Result{Status: queue.StatusFailed, PublicReason: diagnostics.Text(err.Error())}, nil
+			}
+			if n, e := updates.Compare(p.PanelVersion, actual); e != nil || n != 0 {
+				return Result{Status: queue.StatusFailed, PublicReason: "The expected panel version was not confirmed; review a new plan"}, nil
+			}
+		}
+		fresh, err := h.Service.PrepareSingle(ctx, p.NodeID, p.Plan.Release.Version, p.Ceiling)
+		if err != nil {
+			return Result{Status: queue.StatusFailed, PublicReason: diagnostics.Text("Could not revalidate the plan: " + err.Error() + ". Retry after a temporary failure; if the host changed, review a new plan")}, nil
+		}
+		fresh.ID = p.Plan.ID
+		if p.CoLocated {
+			if p.PanelOperation.IsZero() || fresh.Inventory.HostID != p.Plan.Inventory.HostID || fresh.Inventory.VPSFingerprint.IsZero() || fresh.Inventory.VPSFingerprint != p.Plan.Inventory.VPSFingerprint {
+				return Result{Status: queue.StatusFailed, PublicReason: "Co-located VPS inventory changed; review a new plan"}, nil
+			}
+			// The reviewed panel replacement necessarily changed the full host
+			// fingerprint. Require the entire VPS subset and all planned actions to match.
+			p.Plan.Inventory = fresh.Inventory
+		}
+		if !reflect.DeepEqual(fresh, p.Plan) {
+			return Result{Status: queue.StatusFailed, PublicReason: "Host state or release plan changed before launch; review a new plan"}, nil
+		}
+		if p.CoLocated {
+			journal, ok := h.Operations.(interface {
+				ReserveReleaseHost(context.Context, ReleaseUpdate) error
+			})
+			if !ok {
+				return Result{}, fmt.Errorf("release reservations unavailable")
+			}
+			if err := journal.ReserveReleaseHost(ctx, p); err != nil {
+				return Result{Status: queue.StatusFailed, PublicReason: diagnostics.Text(err.Error())}, nil
+			}
+		}
+		p.StartedAt = time.Now()
+		return next(ReleaseLaunch, 0), nil
 	case ReleaseNotStarted:
+		if p.LaunchError != "" {
+			return fail(fmt.Errorf("No executor was launched: %s", p.LaunchError)), nil
+		}
 		return fail(fmt.Errorf("No executor was launched; correct the cause and continue to retry preparation")), nil
 	case ReleaseResume:
 		var e error
@@ -132,6 +202,9 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 		}
 		// Even an ambiguous SSH outcome advances to observation. Queue redelivery of
 		// this message is safe: remote launch can only observe an existing intent.
+		if e != nil {
+			p.LaunchError = diagnostics.Text(e.Error())
+		}
 		r := next(ReleaseObserve, 2*time.Second)
 		if e != nil {
 			r.PublicReason = diagnostics.Text("Launch acknowledgement unavailable; observing saved host state: " + e.Error())
@@ -144,10 +217,14 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 		}
 
 		var state struct {
-			State   string                    `json:"state"`
-			Error   string                    `json:"error"`
-			Actions []provisioning.Action     `json:"actions"`
-			Journal *provisioning.ActionBatch `json:"journal"`
+			CheckpointVersion int                       `json:"checkpoint_version"`
+			Attempt           util.UUID                 `json:"attempt"`
+			PreviousAttempts  []util.UUID               `json:"previous_attempts"`
+			ObserverAttempt   *util.UUID                `json:"observer_attempt"`
+			State             string                    `json:"state"`
+			Error             string                    `json:"error"`
+			Actions           []provisioning.Action     `json:"actions"`
+			Journal           *provisioning.ActionBatch `json:"journal"`
 		}
 		if e = json.Unmarshal([]byte(raw), &state); e != nil {
 			return fail(e), nil
@@ -160,6 +237,25 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 		}
 		if state.State == "starting" {
 			return Result{Status: queue.StatusPending, RetryAt: time.Now().Add(10 * time.Second), PublicReason: state.Error}, nil
+		}
+		// The host commits this token before accepting attempt-scoped controls.
+		// A transport error alone cannot tell whether resume reached that commit.
+		if p.ExecutorVersion >= 2 && !p.RetryID.IsZero() {
+			accepted := state.Attempt
+			if state.ObserverAttempt != nil {
+				accepted = *state.ObserverAttempt
+			}
+			if accepted != p.RetryID {
+				if state.CheckpointVersion != 2 {
+					return fail(fmt.Errorf("Host checkpoint does not support explicit release attempts")), nil
+				}
+				if state.Attempt == p.RetryID || slices.Contains(state.PreviousAttempts, p.RetryID) {
+					return fail(fmt.Errorf("Release attempt was superseded on the host")), nil
+				}
+				r := next(ReleaseResume, 10*time.Second)
+				r.PublicReason = "Host has not accepted this release attempt; retrying continuation"
+				return r, nil
+			}
 		}
 		if h.Journal == nil {
 			return fail(fmt.Errorf("update action journal unavailable")), nil
@@ -206,6 +302,10 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 		case "prepared", "resuming", "running":
 			return Result{Status: queue.StatusPending, RetryAt: time.Now().Add(5 * time.Second), PublicReason: "Observing the existing host executor"}, nil
 		case "awaiting_confirmation":
+			firstCheck := p.ConfirmationStartedAt.IsZero()
+			if firstCheck {
+				p.ConfirmationStartedAt = time.Now()
+			}
 			if confirmationExpired() {
 				return confirmationFailure(), nil
 			}
@@ -215,6 +315,10 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 				action := provisioning.Action{ID: p.OperationID.Derive("release/readiness/" + p.RetryID.String()), Kind: "wait", Name: "Wait for expected agent versions and configuration confirmation", Step: ReleaseObserve, Executor: "LazGate", State: "waiting", StartedAtMS: p.StartedAt.UnixMilli(), Output: diagnostics.Text(e.Error())}
 				if err := h.Journal.RecordAction(ctx, m.ID, action); err != nil {
 					return Result{}, err
+				}
+				if firstCheck {
+					r = next(ReleaseObserve, 5*time.Second)
+					r.PublicReason = e.Error()
 				}
 				return r, nil
 			}
@@ -234,6 +338,9 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 			return fail(fmt.Errorf("%s: %s; %s", state.State, state.Error, p.ConfirmError)), nil
 		}
 	case ReleaseConfirm:
+		if p.ConfirmationStartedAt.IsZero() {
+			p.ConfirmationStartedAt = time.Now()
+		}
 		if confirmationExpired() {
 			return next(ReleaseObserve, 0), nil
 		}
@@ -262,4 +369,11 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 		return Result{Status: queue.StatusApplied, PublicReason: "All installed components verified; release update completed"}, nil
 	}
 	return fail(fmt.Errorf("unknown release step")), nil
+}
+
+// ReleaseOperation is admitted together with the other reviewed targets.
+// Its first durable step waits for the panel and rechecks the approved plan.
+type ReleaseOperation struct {
+	Op     Operation
+	Update ReleaseUpdate
 }

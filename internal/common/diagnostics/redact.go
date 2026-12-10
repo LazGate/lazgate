@@ -47,7 +47,7 @@ func redactText(value string, secrets ...string) string {
 			}
 		}
 	}
-	return value
+	return strings.ReplaceAll(value, "\x00", "\uFFFD")
 }
 
 // FullOutput applies credential filtering without the GUI preview size limit.

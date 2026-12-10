@@ -3,6 +3,10 @@ package transport
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"fmt"
+	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -96,5 +100,55 @@ func TestJournalBatchCommitReplayDownloadAndRetention(t *testing.T) {
 	output.Reset()
 	if err = st.WriteActionOutput(ctx, op.ID, action.ID, &output); err != nil || output.String() != expected {
 		t.Fatalf("release log removed by implicit retention: %v", err)
+	}
+}
+
+func TestPostgresJournalWithNUL(t *testing.T) {
+	dsn := os.Getenv("LAZ_TEST_POSTGRES_URL")
+	if dsn == "" {
+		t.Skip("LAZ_TEST_POSTGRES_URL required")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	schema := fmt.Sprintf("journal_%d", time.Now().UnixNano())
+	if _, err = db.Exec("create schema " + schema); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec("drop schema " + schema + " cascade")
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := u.Query()
+	params.Set("search_path", schema)
+	u.RawQuery = params.Encode()
+	raw, err := queue.OpenPostgres(u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	st, err := New(raw, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	op := operations.Operation{ID: util.New(), NodeID: util.New(), Initiator: util.New(), Kind: "release.vps"}
+	msg := queue.Message{ID: util.New(), ActorID: queue.ServerActorID, Type: operations.ReleaseObserve, Payload: []byte("{}"), Status: queue.StatusPending, AvailableAt: time.Now(), ExpirationBase: time.Now()}
+	if err = st.StartOperation(ctx, op, op.ID.String(), msg); err != nil {
+		t.Fatal(err)
+	}
+	action := provisioning.Action{ID: util.New(), FullOutput: true, State: "running", Output: "preview\x00text"}
+	batch := provisioning.ActionBatch{Through: 1, Events: []provisioning.ActionEvent{{Sequence: 1, Action: action, Output: "first\x00last"}}}
+	for range 2 {
+		if err := st.RecordActionBatch(ctx, msg.ID, op.ID, batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out bytes.Buffer
+	if err := st.WriteActionOutput(ctx, op.ID, action.ID, &out); err != nil || out.String() != "first�last" {
+		t.Fatal(out.String(), err)
 	}
 }

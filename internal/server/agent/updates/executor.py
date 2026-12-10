@@ -10,6 +10,7 @@ import os
 import pathlib
 import platform
 import re
+import signal
 import shlex
 import subprocess
 import sys
@@ -59,6 +60,26 @@ def check_hysteria_dropin():
     life.safe(HYSTERIA_CLIENT,False)
 
 
+def check_restart_dropin(unit, paths):
+    directory = '/etc/systemd/system/' + unit + '.d/'
+    expected = {}
+    if unit == life.ROUTING_UNIT:
+        expected[life.CASCADE_RESTART_DROPIN_NAME] = life.CASCADE_ROUTING_RESTART
+    elif unit in ('awg-quick@awg0.service', life.MASQUE_UNIT):
+        expected[life.CASCADE_RESTART_DROPIN_NAME] = life.CASCADE_SOURCE_RESTART
+        expected['60-lazgate-cascade.conf'] = life.MASQUE_TRANSPORT_UNIT if unit == life.MASQUE_UNIT else life.CASCADE_SOURCE_DEPENDENCY
+    for path in paths.split():
+        name = os.path.basename(path)
+        if path != directory + name or name not in expected:
+            raise RuntimeError('unrecognized systemd overrides: ' + unit)
+        life.safe(path, False)
+        info = os.stat(path)
+        if (not os.path.isfile(path) or info.st_uid != 0 or info.st_mode & 0o022
+                or pathlib.Path(path).read_bytes() != expected[name].encode()):
+            raise RuntimeError('untrusted cascade restart dependency: ' + path)
+
+
+
 def verify_hysteria_cascade(directory):
     check_hysteria_dropin()
     effective=probe(['systemctl','show','-p','ExecStart','--value','hysteria-server.service'])
@@ -66,7 +87,19 @@ def verify_hysteria_cascade(directory):
         raise RuntimeError('Hysteria cascade configuration is not loaded by systemd')
     run(directory,['systemctl','is-active','--quiet','hysteria-server.service'],'Hysteria cascade readiness')
 
-ROUTING_CHECK = "set -euo pipefail; ip -4 rule show | grep 'lookup 51823' >/dev/null; iptables -w 10 -t mangle -C PREROUTING -j LZC_IN"
+ROUTING_CHECK = """set -euo pipefail
+for family in 4 6; do
+ ip -"$family" rule show | grep -E '^10123:[[:space:]]+from all fwmark 0x20000000/0x20000000 lookup 51823$' >/dev/null
+done
+for family in 4 "$@"; do
+ ip -"$family" route show table 51823 default | awk '
+   $1 == "default" && $2 == "dev" && $3 == "lz-awg-out" && !/(^|[[:space:]])(linkdown|dead)([[:space:]]|$)/ { found = 1 }
+   END { exit !found }' || { echo "Missing active IPv$family default route via lz-awg-out in table 51823" >&2; exit 1; }
+done
+for bin in iptables ip6tables; do
+ "$bin" -w 10 -t mangle -C PREROUTING -j LZC_IN
+ "$bin" -w 10 -t mangle -C OUTPUT -j LZC_OUT
+done"""
 # Covers the credential labels/arguments/path forms recognized by Go diagnostics.
 # Full streams additionally suppress from a label onward (including split reads).
 def sensitive_markers():
@@ -181,6 +214,90 @@ def active_block(ignore=None):
     return ''
 
 
+def fresh_release(component, evidence, architecture):
+    name = component['component']
+    binary_owner = 'hysteria-agent' if name == 'hysteria-cascade' else name
+    manifest = ROOT + '/release-baselines/' + binary_owner + '.json'
+    life.safe(manifest)
+    if not os.path.exists(manifest):
+        return None
+    info = os.stat(manifest)
+    if info.st_uid != 0 or info.st_mode & 0o022:
+        raise RuntimeError('untrusted installation manifest: ' + name)
+    release = read(manifest)
+    targets = release['components']
+    binary = targets[binary_owner]['binaries'][architecture]
+    if (binary['sha256'] != evidence[name]['binary'] or
+            (name == 'lazgate' and targets[name]['updater_binaries'][architecture]['sha256'] != evidence[name]['updater']) or
+            release_version(targets.get(name, targets[binary_owner])['version']) != release_version(component['version'])):
+        raise RuntimeError('installed component differs from its installation manifest: ' + name)
+    return release['version']
+
+
+def successful_updates(ignore=None):
+    if not os.path.isdir(WORK):
+        return
+    for name in os.listdir(WORK):
+        if name == ignore:
+            continue
+        directory = WORK + '/' + name
+        state = read(directory + '/state.json')
+        if state['state'] == 'success':
+            yield directory, state
+
+
+def confirmed_release(components, evidence, architecture, self_update, ignore):
+    """Check only the last successful plan for this target against its installation."""
+    actual = {c['component']: c for c in components if (c['component'] == 'lazgate') == self_update}
+    if not actual:
+        return None
+    latest = None
+    latest_order = None
+    tied = False
+    for directory, state in successful_updates(ignore):
+        path = directory + '/plan.json'
+        plan = read(path)
+        reviewed = {c['installed']['component']: c for c in plan['components']}
+        if ('lazgate' in reviewed) != self_update:
+            continue
+        # The launch plan is immutable, unlike state.json which acknowledgements rewrite.
+        # Its creation order is used only for receipts predating release_generation.
+        generation = state.get('release_generation', 0)
+        order = (generation, 0 if generation else os.stat(path).st_mtime_ns)
+        if latest_order is None or order > latest_order:
+            latest_order, latest, tied = order, plan, False
+        elif order == latest_order:
+            tied = True
+    if tied:
+        raise RuntimeError('cannot establish the order of successful release records')
+    reviewed = {c['installed']['component']: c for c in latest['components']} if latest else {}
+    releases = set()
+    for name, observed in actual.items():
+        saved = reviewed.get(name)
+        if saved is None and name == 'hysteria-cascade':
+            # A newly configured cascade shares its agent's installation and executable.
+            owner = actual.get('hysteria-agent')
+            if owner and observed['installation_id'] and owner['installation_id'] == observed['installation_id']:
+                saved = reviewed.get('hysteria-agent')
+        release = None
+        if saved and saved['installed']['installation_id'] == observed['installation_id']:
+            target = saved['target']
+            if (release_version(target['version']) == release_version(observed['version'])
+                    and (target.get('configuration_only') or target['binaries'].get(architecture, {}).get('sha256') == evidence[name]['binary'])
+                    and (name != 'lazgate' or target['updater_binaries'][architecture]['sha256'] == evidence[name]['updater'])):
+                release = latest['release']['version']
+            else:
+                release = fresh_release(observed, evidence, architecture) if self_update else None
+                if not release:
+                    raise RuntimeError('installed artifacts differ from the last successful release: ' + name)
+        else:
+            release = fresh_release(observed, evidence, architecture)
+        if release:
+            observed['release'] = release
+        releases.add(release)
+    return next(iter(releases)) if len(releases) == 1 else None
+
+
 def inventory(ignore=None):
     machine = pathlib.Path('/etc/machine-id').read_text().strip()
     host_file = '/var/lib/lazgate-host/host-id'
@@ -204,7 +321,7 @@ def inventory(ignore=None):
         config_path = {'lazgate':'/opt/lazgate/.env','cascade':'/etc/lazgate-cascade/conf.json','hysteria-cascade':HYSTERIA_CLIENT}.get(component, '/etc/lazgate-' + component + '/config.yaml')
         life.safe(config_path)
         if not exists:
-            if os.path.exists(unit_path) or os.path.exists(config_path) or (component.endswith('-agent') and provenance in registry['components']):
+            if os.path.exists(unit_path) or os.path.exists(config_path) or provenance in registry['components']:
                 raise RuntimeError('incomplete installed component: ' + component)
             continue
         life.safe(unit_path, False)
@@ -220,7 +337,7 @@ def inventory(ignore=None):
         if component == 'hysteria-cascade':
             check_hysteria_dropin()
         elif overrides:
-            raise RuntimeError('systemd overrides require explicit migration support: ' + unit)
+            check_restart_dropin(unit, overrides)
         record = registry['components'].get(provenance, {})
         if provenance and (record.get('origin') != 'lazgate' or record.get('phase') != 'installed'):
             raise RuntimeError('component provenance is unknown or installation/cleanup incomplete: ' + component)
@@ -257,6 +374,16 @@ def inventory(ignore=None):
     if os.path.isdir('/var/lib/lazgate-cleanup') and os.listdir('/var/lib/lazgate-cleanup'):
         blocked = 'Unacknowledged or unfinished VPS cleanup'
     result = dict(host_id=host, architecture=architecture, components=components, blocked=blocked, service_impacts=inspect_service_impacts(components))
+    for key, self_update in [('panel_release', True), ('host_release', False)]:
+        release = confirmed_release(components, evidence, architecture, self_update, ignore)
+        if release:
+            result[key] = release
+    if 'lazgate' in evidence and len(components) > 1:
+        agents = [c for c in components if c['component'] != 'lazgate']
+        resources = {name: data for name, data in evidence.items() if name != 'lazgate'}
+        impacts = {unit: states for unit, states in result['service_impacts'].items()
+                   if unit not in ('lazgate.service', 'lazgate-updater.service')}
+        result['vps_fingerprint'] = hashlib.sha256(encoded([host, architecture, agents, resources, impacts, result.get('host_release')])).hexdigest()
     result['fingerprint'] = hashlib.sha256(encoded([result, evidence])).hexdigest()
     return result
 
@@ -278,6 +405,38 @@ def checked_artifact(directory, artifact):
     return path
 
 
+MASQUE_TRANSPORT_STEP = 'masque-agent/20261206T231052Z-post-upgrade-transport-server.sh'
+
+
+def prepare_masque_transport(directory):
+    cache = directory + '/assets/masque-release'
+    life.private_directory(cache)
+    standalone = not life.present(life.MASQUE_LINK) and not life.present(life.MASQUE_TARGET) and life.present(life.MASQUE_CONF)
+    paths = {}
+    if standalone and life.transport_stage_masque(cache):
+        # Released procedures fetch this pinned pair. Replay the verified inputs
+        # through their original checksum and extraction path after services stop.
+        staged = pathlib.Path(cache, 'download')
+        name = (staged / 'archive-name').read_text().strip()
+        base = 'https://github.com/ro-gri/laz-masque-server/releases/download/' + life.MASQUE_RELEASE + '/' + name + '.tar.gz'
+        paths = {base: str(staged / (name + '.tar.gz')), base + '.sha256': str(staged / 'checksum')}
+        for path in paths.values():
+            with open(path, 'rb') as source:
+                os.fsync(source.fileno())
+    helper = """#!/usr/bin/python3
+import os, shutil, sys
+files = %r
+args = sys.argv[1:]
+if len(args) >= 3 and args[-3] in files and args[-2] == '-o':
+    shutil.copyfile(files[args[-3]], args[-1])
+elif args and args[-1] == 'http://127.0.0.1:9090/readyz':
+    os.execv('/usr/bin/curl', ['curl', *args])
+else:
+    sys.exit('unexpected MASQUE migration download')
+""" % paths
+    life.atomic(cache + '/curl', helper.encode(), 0o700)
+
+
 def migrate(directory, component, step):
     path = mark_path(step['label'])
     if os.path.exists(path):
@@ -288,7 +447,11 @@ def migrate(directory, component, step):
     function = step['function']
     if not re.fullmatch('lazgate_migration_[0-9]+', function):
         raise RuntimeError('invalid migration function')
-    run(directory, ['env', 'LAZGATE_UPDATE_ASSETS=' + directory + '/assets', 'bash', '-c', 'source "$1"; ' + function, 'lazgate-migration', script], step['label'])
+    env = ['env']
+    if step['label'] == MASQUE_TRANSPORT_STEP:
+        life.safe(directory + '/assets/masque-release/curl', False)
+        env.append('PATH=' + directory + '/assets/masque-release:' + os.environ['PATH'])
+    run(directory, [*env, 'LAZGATE_UPDATE_ASSETS=' + directory + '/assets', 'bash', '-c', 'source "$1"; ' + function, 'lazgate-migration', script], step['label'])
     mark(step, 'executed')
 
 
@@ -533,6 +696,15 @@ class StreamRedactor:
         return ''.join(output)
 
 
+def adopt_command_children():
+    # On Linux a failed logging process must reap orphaned pipeline members too.
+    if sys.platform == 'linux':
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+            raise OSError(ctypes.get_errno(), 'cannot supervise command descendants')
+
+
 def run(directory, args, label, capture=False, timeout=None):
     # This durable spool uses bounded events, without limiting total output.
     # It is not a second control-plane operation database.
@@ -545,7 +717,8 @@ def run(directory, args, label, capture=False, timeout=None):
     result = bytearray()
     stream_sanitizers = {}
     try:
-        process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE if capture else subprocess.STDOUT, pass_fds=(7,))
+        adopt_command_children()
+        process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE if capture else subprocess.STDOUT, pass_fds=(7,), start_new_session=True)
         if capture:
             import selectors
             deadline = time.monotonic() + timeout
@@ -593,11 +766,15 @@ def run(directory, args, label, capture=False, timeout=None):
         action.update(captured.snapshot())
         action.update(state='failed', finished_at_ms=int(time.time()*1000))
         if process is not None and code is None:
-            with contextlib.suppress(Exception):
-                code = process.poll()
-                if capture and code is None:
-                    process.kill()
-                    code = process.wait()
+            code = process.poll()
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            with contextlib.suppress(OSError):
+                process.wait()
+            if sys.platform == 'linux':
+                with contextlib.suppress(ChildProcessError):
+                    while True:
+                        os.waitpid(-process.pid, 0)
         if code is not None:
             action['exit_code'] = code
         journal_emit(directory, action, output)
@@ -658,7 +835,11 @@ def check_stop_unit(unit, optional=False):
     known_cascade = unit == 'hysteria-server.service' and hysteria_cascade_present()
     if known_cascade:
         check_hysteria_dropin()
-    if info.st_uid != 0 or info.st_mode & 0o022 or (not known_cascade and probe(['systemctl','show','-p','DropInPaths','--value',unit])):
+    else:
+        paths = probe(['systemctl','show','-p','DropInPaths','--value',unit])
+        if paths:
+            check_restart_dropin(unit, paths)
+    if info.st_uid != 0 or info.st_mode & 0o022:
         raise RuntimeError('unrecognized stop unit: ' + unit)
     return True
 
@@ -666,7 +847,10 @@ def check_stop_unit(unit, optional=False):
 def stop_units(selected):
     units = []
     for name, component in selected.items():
-        candidates = list(component['target']['stops'])
+        candidates = list(component['target'].get('stops') or [])
+        required = [LAYOUT[name][1]] + (['lazgate-updater.service'] if name == 'lazgate' else [])
+        if any(unit not in candidates for unit in required):
+            raise RuntimeError('release omits a required stop unit: ' + name)
         if name == 'cascade':
             # Older installations may still have the timer. Current installs do
             # not create it; neither it nor the refresh service is routing itself.
@@ -715,7 +899,8 @@ def inspect_service_impacts(components):
 
 def validate_binary(directory, artifact, arch, version):
     binary = checked_artifact(directory, artifact)
-    header = pathlib.Path(binary).read_bytes()[:20]
+    with open(binary, 'rb') as stream:
+        header = stream.read(20)
     machine = 62 if arch == 'amd64' else 183
     if len(header) < 20 or header[:5] != b'\x7fELF\x02' or header[5] != 1 or int.from_bytes(header[18:20], 'little') != machine:
         raise RuntimeError('wrong ELF architecture: ' + artifact['name'])
@@ -726,11 +911,14 @@ def validate_binary(directory, artifact, arch, version):
 
 def replace_binary(directory, source, destination):
     life.safe(destination, False)
+    pending = destination + '.lazgate-update-' + os.path.basename(directory)
+    life.safe(pending)
+    if os.path.lexists(pending):
+        os.unlink(pending)
     if os.path.isfile(destination) and hash_file(destination) == hash_file(source):
         return
     with filesystem_action(directory, source, destination):
-        import tempfile
-        fd, pending = tempfile.mkstemp(prefix='.lazgate-update-', dir=os.path.dirname(destination))
+        fd = os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         try:
             with os.fdopen(fd, 'wb') as out, open(source, 'rb') as src:
                 import shutil
@@ -759,15 +947,16 @@ def execute(directory):
         PROBE_DIRECTORY = previous
 
 
-def checkpoint_action(directory, key, action):
+def checkpoint_action(directory, key, action, repeat=False):
     state = read(directory + '/state.json')
-    if key in state.get('completed', []):
+    if not repeat and key in state.get('completed', []):
         return
     state['current_action'] = key
     save(directory + '/state.json', state)
     action()
     state = read(directory + '/state.json')
-    state.setdefault('completed', []).append(key)
+    if key not in state.setdefault('completed', []):
+        state['completed'].append(key)
     save(directory + '/state.json', state)
 
 
@@ -809,14 +998,24 @@ def execute_plan(directory):
                 script = checked_artifact(directory, target['migrations'])
                 run(directory, ['bash', '-n', script], 'Check migration syntax')
                 catalogue = json.loads(probe(['bash', '-c', 'source "$1"; lazgate_migration_catalogue', 'catalogue', script]))
-                if catalogue != target['steps']:
+                if catalogue != (target.get('steps') or []):
                     raise RuntimeError('migration catalogue differs from release')
                 procedure = target.get('uninstaller')
                 if procedure:
                     checked_artifact(directory, procedure['artifact'])
         checkpoint_action(directory, 'prepare', prepare)
+        if any(step.get('label') == MASQUE_TRANSPORT_STEP for step in plan['order']):
+            checkpoint_action(directory, 'prepare-masque-transport', lambda: run(directory, [
+                sys.executable, '-I', '-c',
+                'import sys; sys.path.insert(0,sys.argv[1]); from executor import prepare_masque_transport; prepare_masque_transport(sys.argv[1])',
+                directory], 'Prepare MASQUE transport before stopping services'))
         state = read(directory + '/state.json')
         units, services_before = state['stop_units'], state['services_before']
+        required_units = {LAYOUT[name][1] for name in selected}
+        if 'lazgate' in selected:
+            required_units.add('lazgate-updater.service')
+        if not required_units.issubset(units):
+            raise RuntimeError('saved plan omits required stop units')
         def register():
             registry = life.registry()
             for name, component in selected.items():
@@ -841,9 +1040,12 @@ def execute_plan(directory):
                 for step in component['baseline'] or []:
                     mark(step, 'recognized-source:' + component['installed']['version'])
         checkpoint_action(directory, 'register-procedures', register)
-        for unit in units:
-            checkpoint_action(directory, 'stop/' + unit,
-                              lambda unit=unit: run(directory, ['systemctl', 'stop', unit], 'stop'))
+        # A reboot may have restarted services while disk migrations stayed complete.
+        completed = state.get('completed', [])
+        if any('plan/' + str(i) not in completed for i in range(len(plan['order']))):
+            for unit in units:
+                checkpoint_action(directory, 'stop/' + unit,
+                                  lambda unit=unit: run(directory, ['systemctl', 'stop', unit], 'stop'), repeat=True)
         for index, step in enumerate(plan['order']):
             def apply(step=step):
                 name = step['component']
@@ -873,17 +1075,17 @@ def execute_plan(directory):
         import fcntl
         fcntl.flock(7, fcntl.LOCK_UN)
         try:
-            required_units = {LAYOUT[name][1] for name in selected}
             for unit in reversed(units):
                 if unit in required_units or services_before[unit] == 'active':
-                    checkpoint_action(directory, 'start/' + unit, lambda unit=unit: run(directory,
-                        ['systemctl', 'restart' if unit == 'lazgate-updater.service' else 'start', unit], 'start'))
+                    key = 'start/' + unit
+                    command = 'restart' if unit == 'lazgate-updater.service' and key not in completed else 'start'
+                    checkpoint_action(directory, key, lambda: run(directory, ['systemctl', command, unit], 'start'), repeat=True)
             for unit, previous in services_before.items():
                 if unit not in units and previous == 'active':
                     def restore(unit=unit):
                         run(directory, ['systemctl', 'start', unit], 'restore dependent service')
                         run(directory, ['systemctl', 'is-active', '--quiet', unit], 'dependent service readiness')
-                    checkpoint_action(directory, 'restore/' + unit, restore)
+                    checkpoint_action(directory, 'restore/' + unit, restore, repeat=True)
             def readiness():
                 if 'lazgate' in selected:
                     run(directory,['systemctl','is-active','--quiet','lazgate-updater.service'],'updater readiness')
@@ -901,8 +1103,9 @@ def execute_plan(directory):
                         run(directory, ['systemctl', 'is-active', '--quiet', LAYOUT[name][1]], 'cascade service readiness')
                         snapshot = read('/etc/lazgate-cascade/conf.json')
                         if snapshot.get('sources'):
-                            run(directory, ['bash','-c', ROUTING_CHECK], 'cascade applied routing')
-            checkpoint_action(directory, 'readiness', readiness)
+                            additional_families = ['6'] if snapshot.get('outgoing_ipv6') else []
+                            run(directory, ['bash', '-c', ROUTING_CHECK, 'cascade-readiness', *additional_families], 'cascade applied routing')
+            checkpoint_action(directory, 'readiness', readiness, repeat=True)
         finally:
             fcntl.flock(7, fcntl.LOCK_EX)
         state = read(directory + '/state.json')
@@ -967,7 +1170,9 @@ def confirm(directory):
                 life.save(registry)
         state['components'][name]['successful_release'] = plan['release']['version']
         life.remove(ROOT + '/release-baselines/' + name + '.json')
-    state.update(state='success', release=plan['release']['version'])
+    # Confirm runs under the host lock. Publish generation and success in one atomic save.
+    generation = max((receipt.get('release_generation', 0) for _, receipt in successful_updates()), default=0) + 1
+    state.update(state='success', release=plan['release']['version'], release_generation=generation)
     save(directory + '/state.json', state)
 
 
@@ -997,12 +1202,31 @@ def download_assets(directory, plan, base):
         with urllib.request.urlopen(base.rstrip('/') + '/' + name, timeout=60) as response:
             if urllib.parse.urlparse(response.url).scheme != 'https':
                 raise RuntimeError('insecure download redirect')
-            body = response.read(256 * 1024 * 1024 + 1)
-            if len(body) > 256 * 1024 * 1024:
-                raise RuntimeError('artifact exceeds download limit')
-        if hashlib.sha256(body).hexdigest() != artifact['sha256']:
-            raise RuntimeError('artifact checksum mismatch: ' + name)
-        life.atomic(directory + '/assets/' + name, body)
+            pending = directory + '/.download'
+            digest = hashlib.sha256()
+            size = 0
+            try:
+                fd = os.open(pending, os.O_CREAT | os.O_TRUNC | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, 'wb') as out:
+                    while chunk := response.read(64 * 1024):
+                        size += len(chunk)
+                        if size > 256 * 1024 * 1024:
+                            raise RuntimeError('artifact exceeds download limit')
+                        digest.update(chunk)
+                        out.write(chunk)
+                    out.flush()
+                    os.fsync(out.fileno())
+                if digest.hexdigest() != artifact['sha256']:
+                    raise RuntimeError('artifact checksum mismatch: ' + name)
+                os.replace(pending, directory + '/assets/' + name)
+                fd = os.open(directory + '/assets', os.O_DIRECTORY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            finally:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(pending)
 
 def launch(plan, base, executor_source, lifecycle_source):
     import urllib.request
@@ -1027,7 +1251,7 @@ def launch(plan, base, executor_source, lifecycle_source):
     staging = WORK + '/.preparing-' + identity
     life.private_directory(staging)
     save(staging + '/plan.json', plan)
-    save(staging + '/state.json', dict(state='prepared', checkpoint_version=2, base=base, completed=[], acknowledged=False, actions=[], components={c['installed']['component']:dict(source_version=c['installed']['version'], target_version=c['target']['version'], successful_release=c['installed']['version'], actual_version=c['installed']['version']) for c in plan['components']}))
+    save(staging + '/state.json', dict(state='prepared', checkpoint_version=2, base=base, completed=[], acknowledged=False, actions=[], components={c['installed']['component']:dict(source_version=c['installed']['version'], target_version=c['target']['version'], successful_release=c['installed'].get('release') or plan['inventory'].get('panel_release' if c['installed']['component'] == 'lazgate' else 'host_release'), actual_version=c['installed']['version']) for c in plan['components']}))
     # Publish both files as one durable intent. No downloads or executor exist
     # in staging, so an interrupted unpublished preparation is safe to discard.
     os.rename(staging, directory)
@@ -1060,8 +1284,13 @@ def resume(directory, identity, attempt):
     state = read(directory + '/state.json')
     if state.get('checkpoint_version') != 2:
         raise RuntimeError('Legacy release checkpoint lacks completed-action cursor; cleanup or manual recovery is required')
-    if state.get('attempt') == attempt:
+    if attempt == state.get('observer_attempt', state.get('attempt')):
         return
+    previous = set(state.get('previous_attempts', []))
+    previous.update(key for key in (state.get('attempt'), state.get('observer_attempt')) if key)
+    if attempt in previous:
+        raise RuntimeError('Stale release attempt; continuation rejected')
+    state['previous_attempts'] = sorted(previous)
     if state['state'] in ('success', 'awaiting_confirmation'):
         state['observer_attempt'] = attempt
         save(directory + '/state.json', state)
@@ -1076,24 +1305,34 @@ def resume(directory, identity, attempt):
             state['observer_attempt'] = attempt
             save(directory + '/state.json', state)
             return
-    blocker = read(ROOT + '/update-block.json')
-    if blocker['operation_id'] != identity:
-        raise RuntimeError('Release operation was superseded')
-    plan = read(directory + '/plan.json')
-    # The control script carries the compatible executor sources on stdin.
-    # Repair interrupted preparation before declaring a resumable service.
-    for name, source in (('executor.py', globals().get('EXECUTOR_SOURCE')),
-                         ('lifecycle.py', globals().get('LIFECYCLE_SOURCE'))):
-        if not os.path.exists(directory + '/' + name):
-            if source is None:
-                raise RuntimeError('Missing executor source for preparation recovery: ' + name)
-            life.atomic(directory + '/' + name, source.encode())
-    # Complete a partially delivered download with exactly the pinned descriptors.
-    download_assets(directory, plan, state['base'])
     state.update(attempt=attempt, observer_attempt=attempt, state='resuming', observed=False, error='')
     save(directory + '/state.json', state)
-    subprocess.run(['systemctl', 'reset-failed', 'lazgate-release-' + identity + '.service'], check=False)
     try:
+        plan = read(directory + '/plan.json')
+        block_path = ROOT + '/update-block.json'
+        life.safe(block_path)
+        if not os.path.exists(block_path):
+            # launch publishes the immutable plan before it can create the block.
+            # Only an untouched preparation matching the physical host can reclaim it.
+            if (plan['id'] != identity or state.get('completed') or state.get('current_action') or
+                    not same_inventory(inventory(identity), plan['inventory'])):
+                raise RuntimeError('Cannot recover missing release reservation')
+            save(block_path, dict(operation_id=identity))
+        if read(block_path)['operation_id'] != identity:
+            raise RuntimeError('Release operation was superseded')
+        for name, source in (('executor.py', globals().get('EXECUTOR_SOURCE')),
+                             ('lifecycle.py', globals().get('LIFECYCLE_SOURCE'))):
+            path = directory + '/' + name
+            life.safe(path)
+            if source is not None:
+                # The explicit resume has established that no worker is active.
+                # Use this checkpoint-compatible executor for the remaining actions.
+                life.atomic(path, source.encode())
+            elif not os.path.isfile(path):
+                raise RuntimeError('Missing executor source for preparation recovery: ' + name)
+        life.private_directory(directory + '/assets')
+        download_assets(directory, plan, state['base'])
+        subprocess.run(['systemctl', 'reset-failed', 'lazgate-release-' + identity + '.service'], check=False)
         subprocess.run(['systemd-run','--quiet','--no-block','--unit=lazgate-release-' + identity + '.service',
                         '--property=Type=oneshot','--property=Restart=no','--property=TimeoutStartSec=2h',
                         '/usr/bin/python3', directory + '/executor.py','execute',identity],check=True)
@@ -1105,7 +1344,7 @@ def resume(directory, identity, attempt):
 
 def observe_executor(directory, identity):
     state = read(directory + '/state.json')
-    if state['state'] not in ('prepared', 'resuming', 'running'):
+    if state['state'] in ('awaiting_confirmation', 'success'):
         return state
     try:
         # Preparation holds the same host lock until systemd accepts the job.
@@ -1113,6 +1352,8 @@ def observe_executor(directory, identity):
         with life.locked(blocking=False):
             state = read(directory + '/state.json')
             if state['state'] not in ('prepared', 'resuming', 'running'):
+                if state['state'] in ('failed', 'interrupted'):
+                    journal_interrupted(directory)
                 return state
             result = subprocess.run(['systemctl','show','-p','LoadState','-p','ActiveState','-p','Job','lazgate-release-' + identity + '.service'],capture_output=True,text=True)
             status = dict(line.split('=',1) for line in result.stdout.splitlines() if '=' in line)

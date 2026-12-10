@@ -11,10 +11,13 @@ import (
 func fixture() (Release, Inventory) {
 	a := Artifact{"binary", digest.Sum256([]byte("artifact"))}
 	r := Release{Schema: 1, Version: "v1.10.0", AgentCompatibility: Range{"1.0.0", "1.10.0"}, ServerCompatibility: Range{"1.0.0", "1.10.0"}, Components: map[Component]ComponentRelease{}}
-	inv := Inventory{HostID: util.New(), Architecture: "amd64", Fingerprint: digest.Sum256([]byte("host"))}
+	inv := Inventory{ServiceImpacts: map[string]map[string]string{}, HostID: util.New(), Architecture: "amd64", Fingerprint: digest.Sum256([]byte("host"))}
+	for _, unit := range []string{"lazgate-updater.service", primaryUnit[LazGate], primaryUnit[Hysteria], primaryUnit[Amnezia], primaryUnit[Masque], primaryUnit[HysteriaCascade], primaryUnit[Cascade]} {
+		inv.ServiceImpacts[unit] = map[string]string{unit: "active"}
+	}
 	for _, c := range []Component{Hysteria, Masque, Cascade} {
 		label := string(c) + "/20261203T010000Z-pre-preserve-state.sh"
-		r.Components[c] = ComponentRelease{Version: r.Version, Sources: Range{"1.0.0", "1.10.0"}, Binaries: map[string]Artifact{"amd64": a}, Migrations: a, Steps: []Migration{{Label: label, Phase: "pre", SHA256: digest.Sum256([]byte(label)), Function: "lazgate_migration_0"}}, Baselines: map[string][]string{"v1.0.0": {}}, Uninstaller: &Procedure{"1.1.0", a}}
+		r.Components[c] = ComponentRelease{Stops: []string{primaryUnit[c]}, Version: r.Version, Sources: Range{"1.0.0", "1.10.0"}, Binaries: map[string]Artifact{"amd64": a}, Migrations: a, Steps: []Migration{{Label: label, Phase: "pre", SHA256: digest.Sum256([]byte(label)), Function: "lazgate_migration_0"}}, Baselines: map[string][]string{"v1.0.0": {}}, Uninstaller: &Procedure{"1.1.0", a}}
 		r.Order = append(r.Order, Step{Component: c, Action: "migrate", Label: label}, Step{Component: c, Action: "replace"})
 		inv.Components = append(inv.Components, Installed{Component: c, Version: "1.0.0", InstallationID: util.New()})
 	}
@@ -140,7 +143,8 @@ func TestSelfUpdateAlwaysReplacesUpdater(t *testing.T) {
 	r, inv := fixture()
 	c := r.Components[Hysteria]
 	c.Uninstaller = nil
-	c.Steps = nil
+	c.Steps = []Migration{}
+	c.Stops = []string{primaryUnit[LazGate], "lazgate-updater.service"}
 	c.UpdaterBinaries = c.Binaries
 	r.Components = map[Component]ComponentRelease{LazGate: c}
 	r.Order = []Step{{Component: LazGate, Action: "replace-updater"}, {Component: LazGate, Action: "replace"}}
@@ -161,6 +165,7 @@ func TestEmbeddedHysteriaCascadeHasIndependentMigrations(t *testing.T) {
 	parent := inv.Components[0]
 	c := r.Components[Hysteria]
 	c.ConfigurationOnly = true
+	c.Stops = []string{primaryUnit[HysteriaCascade]}
 	c.Binaries = nil
 	c.Uninstaller = nil
 	step := c.Steps[0]
@@ -192,7 +197,7 @@ func TestPlanShowsInspectedDependentServiceStops(t *testing.T) {
 	c := r.Components[Cascade]
 	c.Stops = []string{"lazgate-cascade-routing.service", "lazgate-cascade-utils.service"}
 	r.Components[Cascade] = c
-	inv.ServiceImpacts = map[string]map[string]string{"lazgate-cascade-routing.service": {"lazgate-cascade-routing.service": "active", "laz-masque.service": "active", "awg-quick@awg0.service": "active", "idle.service": "inactive"}}
+	inv.ServiceImpacts["lazgate-cascade-routing.service"] = map[string]string{"lazgate-cascade-routing.service": "active", "laz-masque.service": "active", "awg-quick@awg0.service": "active", "idle.service": "inactive"}
 	p, e := Prepare(inv, r, "1.10.0", false)
 	if e != nil {
 		t.Fatal(e)
@@ -209,5 +214,29 @@ func TestPlanShowsInspectedDependentServiceStops(t *testing.T) {
 	inv.ServiceImpacts = nil
 	if _, e = Prepare(inv, r, "1.10.0", false); e == nil {
 		t.Fatal("uninspected stop accepted")
+	}
+}
+
+func TestIncompleteOrAmbiguousDescriptorRejected(t *testing.T) {
+	for name, change := range map[string]func(*ComponentRelease){
+		"missing stops":      func(c *ComponentRelease) { c.Stops = nil },
+		"empty stops":        func(c *ComponentRelease) { c.Stops = []string{} },
+		"other service":      func(c *ComponentRelease) { c.Stops = []string{"other.service"} },
+		"null steps":         func(c *ComponentRelease) { c.Steps = nil },
+		"ambiguous baseline": func(c *ComponentRelease) { c.Baselines["1.0.0"] = []string{c.Steps[0].Label} },
+		"conflicting artifact": func(c *ComponentRelease) {
+			c.Artifacts = []Artifact{{Name: c.Migrations.Name, SHA256: digest.Sum256([]byte("other"))}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _ := fixture()
+			c := r.Components[Hysteria]
+			change(&c)
+			r.Components[Hysteria] = c
+			raw, _ := json.Marshal(r)
+			if _, err := DecodeRelease(raw); err == nil {
+				t.Fatal("descriptor accepted")
+			}
+		})
 	}
 }

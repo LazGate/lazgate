@@ -12,6 +12,7 @@ import (
 var ErrOperationBusy = errors.New("server already has an active operation")
 
 type Operation struct {
+	ReleaseVersion   string                 `json:"release_version,omitempty"`
 	InputSettingsURL string                 `json:"input_settings_url,omitempty"`
 	Reinstallation   ContinuationCapability `json:"reinstallation"`
 	Continuation     ContinuationCapability `json:"continuation"`
@@ -55,6 +56,7 @@ type OperationJournal interface {
 	StartOperation(context.Context, Operation, string, queue.Message) error
 	GetOperation(context.Context, util.UUID) (Operation, error)
 	ListOperations(context.Context, util.UUID) ([]Operation, error)
+	ListReleaseOperations(context.Context) ([]Operation, error)
 	ListActiveOperations(context.Context) ([]Operation, error)
 	ActiveOperation(context.Context, util.UUID) (Operation, error)
 	OperationDraft(context.Context, util.UUID) (SettingsUpdate, error)

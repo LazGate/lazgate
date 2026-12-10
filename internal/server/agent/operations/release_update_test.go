@@ -123,7 +123,7 @@ func TestFinalizationFailureIsVisibleAndBounded(t *testing.T) {
 			id := util.New()
 			p := ReleaseUpdate{OperationID: id, NodeID: util.New(), StartedAt: time.Now(), Plan: updates.Plan{ID: id, Components: []updates.PlannedComponent{{Installed: updates.Installed{Component: updates.LazGate}, Target: updates.ComponentRelease{Version: "1.0.0"}}}}}
 			if expired {
-				p.StartedAt = time.Now().Add(-3 * time.Hour)
+				p.ConfirmationStartedAt = time.Now().Add(-3 * time.Hour)
 			}
 			confirms := 0
 			hostState := "awaiting_confirmation"
@@ -332,7 +332,14 @@ func TestConfirmedMissingReleaseStopsAndRequiresExplicitLaunchRetry(t *testing.T
 	id := util.New()
 	p := ReleaseUpdate{ExecutorVersion: 2, OperationID: id, NodeID: util.New(), Plan: updates.Plan{ID: id}, StartedAt: time.Now()}
 	h := ReleaseUpdateHandler{Service: &updates.Service{RunRemote: func(context.Context, util.UUID, string) (string, error) { return `{"state":"not_started"}`, nil }}}
-	result, err := h.Handle(context.Background(), p.Message(ReleaseObserve))
+	observeRemote := h.Service.RunRemote
+	h.Service.RunRemote = func(context.Context, util.UUID, string) (string, error) { return "", errors.New("SSH launch rejected") }
+	launch, err := h.Handle(t.Context(), p.Message(ReleaseLaunch))
+	if err != nil || len(launch.Next) != 1 {
+		t.Fatal(launch, err)
+	}
+	h.Service.RunRemote = observeRemote
+	result, err := h.Handle(t.Context(), launch.Next[0])
 	if err != nil || len(result.Next) != 1 || result.Next[0].Type != ReleaseNotStarted {
 		t.Fatal(result, err)
 	}
@@ -341,8 +348,157 @@ func TestConfirmedMissingReleaseStopsAndRequiresExplicitLaunchRetry(t *testing.T
 	if err != nil || result.Status != queue.StatusFailed || !result.KeepOperationLock || !result.RetryAt.IsZero() {
 		t.Fatal(result, err)
 	}
+	if !strings.Contains(result.PublicReason, "SSH launch rejected") {
+		t.Fatal(result)
+	}
 	next, err := PrepareContinuation("release.vps", checkpoint, util.New(), time.Now())
-	if err != nil || next.Type != ReleaseLaunch {
+	if err != nil || next.Type != ReleaseAdmission {
 		t.Fatal(next, err)
+	}
+	var replay ReleaseUpdate
+	if err = json.Unmarshal(next.Payload, &replay); err != nil || !replay.RetryID.IsZero() || replay.LaunchError != "" {
+		t.Fatal(replay, err)
+	}
+
+}
+
+type panelJournal struct {
+	OperationJournal
+	state string
+}
+
+func (j panelJournal) GetOperation(context.Context, util.UUID) (Operation, error) {
+	return Operation{State: j.state}, nil
+}
+func TestReleaseAdmissionWaitsForConfirmedPanel(t *testing.T) {
+	id := util.New()
+	p := ReleaseUpdate{OperationID: id, Plan: updates.Plan{ID: id}, PanelOperation: util.New(), PanelVersion: "1.5.0"}
+	for _, state := range []string{"running", "waiting", "failed", "done"} {
+		h := ReleaseUpdateHandler{Operations: panelJournal{state: state}, Service: &updates.Service{ServerVersion: "1.4.0"}}
+		result, err := h.Handle(t.Context(), p.Message(ReleaseAdmission))
+		want := queue.StatusFailed
+		if state == "running" || state == "waiting" {
+			want = queue.StatusPending
+		}
+		if err != nil || result.Status != want || len(result.Next) != 0 {
+			t.Fatal(state, result, err)
+		}
+	}
+}
+
+func TestAdmissionContinuationRechecksReviewedPlanWithoutResumingExecutor(t *testing.T) {
+	id := util.New()
+	p := ReleaseUpdate{ExecutorVersion: 2, OperationID: id, NodeID: util.New(), Plan: updates.Plan{ID: id, Release: updates.Release{Version: "v1.2.3"}}}
+	next, err := PrepareContinuation("release.vps", p.Message(ReleaseAdmission), util.New(), time.Now())
+	if err != nil || next.Type != ReleaseAdmission {
+		t.Fatal(next, err)
+	}
+	var retried ReleaseUpdate
+	if err = json.Unmarshal(next.Payload, &retried); err != nil || !retried.RetryID.IsZero() || retried.Plan.ID != id || retried.Plan.Release.Version != "v1.2.3" {
+		t.Fatal(retried, err)
+	}
+}
+
+func TestReleaseReadyAfterLongJournalImport(t *testing.T) {
+	id := util.New()
+	p := ReleaseUpdate{OperationID: id, NodeID: util.New(), StartedAt: time.Now().Add(-3 * time.Hour), Plan: updates.Plan{ID: id, Components: []updates.PlannedComponent{{Installed: updates.Installed{Component: updates.LazGate}, Target: updates.ComponentRelease{Version: "1.0.0"}}}}}
+	h := ReleaseUpdateHandler{Journal: &updateRecorder{}, Service: &updates.Service{ServerVersion: "1.0.0", RunRemote: func(context.Context, util.UUID, string) (string, error) {
+		return `{"state":"awaiting_confirmation"}`, nil
+	}}}
+	r, err := h.Handle(t.Context(), p.Message(ReleaseObserve))
+	if err != nil || len(r.Next) != 1 || r.Next[0].Type != ReleaseConfirm {
+		t.Fatal(r, err)
+	}
+}
+
+func TestResumeReconcilesHostAttemptBeforeReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		rejectFirst, observerOnly bool
+	}{
+		{"systemd recovers", true, false}, {"lost reply after acceptance", false, false}, {"lost reply after observer handoff", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, retry, old := util.New(), util.New(), util.New()
+			p := ReleaseUpdate{ExecutorVersion: 2, OperationID: id, NodeID: util.New(), Plan: updates.Plan{ID: id}, RetryID: retry, StartedAt: time.Now()}
+			resume, _ := updates.ResumeScript(id, retry)
+			observe, _ := updates.ControlScript(id, "observe")
+			receipt, _ := updates.AttemptControlScript(id, retry, "receipt")
+			accepted := false
+			resumes, receipts := 0, 0
+			h := ReleaseUpdateHandler{Journal: &updateRecorder{}, Service: &updates.Service{RunRemote: func(_ context.Context, _ util.UUID, script string) (string, error) {
+				switch script {
+				case resume:
+					resumes++
+					if tc.rejectFirst && resumes == 1 {
+						return "", errors.New("systemd unavailable")
+					}
+					if accepted {
+						t.Fatal("already accepted continuation was sent again")
+					}
+					accepted = true
+					return "", errors.New("lost SSH reply")
+				case observe:
+					state := map[string]any{"checkpoint_version": 2, "state": "failed", "error": "host failure", "attempt": old}
+					if accepted {
+						if tc.observerOnly {
+							state["observer_attempt"] = retry
+						} else {
+							state["attempt"] = retry
+						}
+					}
+					raw, err := json.Marshal(state)
+					return string(raw), err
+				case receipt:
+					if !accepted {
+						t.Fatal("receipt sent before host acceptance")
+					}
+					receipts++
+					return "{}", nil
+				default:
+					t.Fatal("unexpected control script")
+				}
+				return "", nil
+			}}}
+			msg := p.Message(ReleaseResume)
+			for range 4 {
+				r, err := h.Handle(t.Context(), msg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if r.Status == queue.StatusFailed && len(r.Next) == 0 && receipts == 1 && strings.Contains(r.PublicReason, "host failure") {
+					return
+				}
+				if len(r.Next) != 1 {
+					t.Fatal(r)
+				}
+				msg = r.Next[0]
+			}
+			t.Fatal("attempt did not finish")
+		})
+	}
+}
+
+func TestExplicitAckContinuationUsesConfirmedHostAttempt(t *testing.T) {
+	for _, hostAttempt := range []util.UUID{{}, util.New()} {
+		id := util.New()
+		p := ReleaseUpdate{ExecutorVersion: 2, OperationID: id, NodeID: util.New(), Plan: updates.Plan{ID: id}, RetryID: hostAttempt, StartedAt: time.Now()}
+		msg, err := PrepareContinuation("release.vps", p.Message(ReleaseAck), util.New(), time.Now())
+		if err != nil || msg.Type != ReleaseAck {
+			t.Fatal(msg, err)
+		}
+		ack, _ := updates.AttemptControlScript(id, hostAttempt, "ack")
+		called := false
+		h := ReleaseUpdateHandler{Service: &updates.Service{RunRemote: func(_ context.Context, _ util.UUID, script string) (string, error) {
+			if script != ack {
+				t.Fatal("ack was sent with a different token")
+			}
+			called = true
+			return "{}", nil
+		}}}
+		r, err := h.Handle(t.Context(), msg)
+		if err != nil || r.Status != queue.StatusApplied || len(r.Next) != 0 || r.KeepOperationLock || !called {
+			t.Fatal(r, err)
+		}
 	}
 }

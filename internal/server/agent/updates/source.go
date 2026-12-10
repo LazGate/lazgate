@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 )
+
+var errTemporarySource = errors.New("release source temporarily unavailable")
 
 const OfficialBase = "https://github.com/ro-gri/lazgate/releases"
 
@@ -48,12 +51,31 @@ func (s Source) URL(version string) (string, error) {
 	if e != nil {
 		return "", e
 	}
+	base, e := s.trustedBase()
+	if e != nil {
+		return "", e
+	}
+	return base + "/download/" + v, nil
+}
+func (s Source) trustedBase() (string, error) {
 	base := s.base()
 	u, e := url.Parse(base)
 	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return "", errors.New("trusted HTTPS release base is required")
 	}
-	return base + "/download/" + v, nil
+	return base, nil
+}
+func sourceReadError(err error) error {
+	cause := err
+	var requestErr *url.Error
+	if errors.As(err, &requestErr) {
+		cause = requestErr.Err
+	}
+	var networkErr net.Error
+	if errors.As(cause, &networkErr) || errors.Is(cause, io.ErrUnexpectedEOF) || errors.Is(cause, io.EOF) {
+		return fmt.Errorf("%w: %w", errTemporarySource, err)
+	}
+	return err
 }
 func (s Source) get(ctx context.Context, address string) ([]byte, error) {
 	r, e := http.NewRequestWithContext(ctx, "GET", address, nil)
@@ -62,17 +84,31 @@ func (s Source) get(ctx context.Context, address string) ([]byte, error) {
 	}
 	resp, e := s.client().Do(r)
 	if e != nil {
-		return nil, e
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		// A non-nil response indicates that the redirect policy rejected the request.
+		if resp != nil {
+			return nil, e
+		}
+		return nil, sourceReadError(e)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("release source returned HTTP %d", resp.StatusCode)
+		err := fmt.Errorf("release source returned HTTP %d", resp.StatusCode)
+		if resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			return nil, fmt.Errorf("%w: %w", errTemporarySource, err)
+		}
+		return nil, err
 	}
 	raw, e := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024+1))
 	if len(raw) > 4*1024*1024 {
 		return nil, errors.New("release description exceeds limit")
 	}
-	return raw, e
+	if e != nil {
+		return nil, sourceReadError(e)
+	}
+	return raw, nil
 }
 func (s Source) Release(ctx context.Context, version string) (Release, error) {
 	base, e := s.URL(version)
@@ -95,44 +131,56 @@ func (s Source) Release(ctx context.Context, version string) (Release, error) {
 	return r, nil
 }
 func (s Source) Available(ctx context.Context) ([]string, error) {
-	// Custom mirrors provide their own immutable release catalogue.
-	endpoint := s.base() + "/index.json"
-	if s.base() == OfficialBase {
-		endpoint = "https://api.github.com/repos/ro-gri/lazgate/releases?per_page=30"
+	base, err := s.trustedBase()
+	if err != nil {
+		return nil, err
 	}
-	raw, e := s.get(ctx, endpoint)
-	if e != nil {
-		return nil, e
-	}
-	if s.base() != OfficialBase {
+	if base != OfficialBase {
+		raw, err := s.get(ctx, base+"/index.json")
+		if err != nil {
+			return nil, err
+		}
 		var tags []string
-		e = json.Unmarshal(raw, &tags)
-		return tags, e
+		err = json.Unmarshal(raw, &tags)
+		if err == nil && tags == nil {
+			return nil, errors.New("release index must be an array")
+		}
+		return tags, err
 	}
-	var list []struct {
-		Tag    string `json:"tag_name"`
-		Draft  bool   `json:"draft"`
-		Assets []struct {
-			Name string `json:"name"`
-		} `json:"assets"`
-	}
-	if e = json.Unmarshal(raw, &list); e != nil {
-		return nil, e
-	}
+	const pageSize = 30
 	out := []string{}
-	for _, r := range list {
-		if r.Draft {
-			continue
+	for page := 1; ; page++ {
+		endpoint := fmt.Sprintf("https://api.github.com/repos/ro-gri/lazgate/releases?per_page=%d&page=%d", pageSize, page)
+		raw, err := s.get(ctx, endpoint)
+		if err != nil {
+			return nil, err
 		}
-		if _, e := Version(r.Tag); e != nil {
-			continue
+		var list []struct {
+			Tag    string `json:"tag_name"`
+			Draft  bool   `json:"draft"`
+			Assets []struct {
+				Name string `json:"name"`
+			} `json:"assets"`
 		}
-		for _, a := range r.Assets {
-			if a.Name == "release.json" {
-				out = append(out, r.Tag)
-				break
+		if err = json.Unmarshal(raw, &list); err != nil {
+			return nil, err
+		}
+		if list == nil {
+			return nil, errors.New("release index must be an array")
+		}
+		for _, r := range list {
+			if _, err := Version(r.Tag); r.Draft || err != nil {
+				continue
+			}
+			for _, a := range r.Assets {
+				if a.Name == "release.json" {
+					out = append(out, r.Tag)
+					break
+				}
 			}
 		}
+		if len(list) < pageSize {
+			return out, nil
+		}
 	}
-	return out, nil
 }

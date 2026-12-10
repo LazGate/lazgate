@@ -11,6 +11,6 @@ printf '%s  %s\n' "$expected" "$name.tar.gz" | sha256sum -c -
 tar -xzf "$name.tar.gz" "$name/bin/laz-masque-server" "$name/bin/laz-masque-probe"
 for binary in laz-masque-server laz-masque-probe; do
  test -f "$name/bin/$binary" && test ! -L "$name/bin/$binary" && test -x "$name/bin/$binary"
+ test "$("$name/bin/$binary" --version)" = "$binary ${masque_release#v}"
 done
-test "$("$name/bin/laz-masque-server" --version)" = "laz-masque-server ${masque_release#v}"
 printf '%s\n' "$name" > archive-name

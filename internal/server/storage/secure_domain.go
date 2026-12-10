@@ -31,6 +31,7 @@ func (s *SecureStore) UpdateUserStatus(id util.UUID, status model.UserStatus) (m
 }
 
 func (s *SecureStore) CreateNode(v model.Node) (model.Node, error) { return s.inner.CreateNode(v) }
+func (s *SecureStore) ListNodesChecked() ([]model.Node, error)     { return s.inner.ListNodesChecked() }
 func (s *SecureStore) ListNodes() []model.Node                     { return s.inner.ListNodes() }
 func (s *SecureStore) GetNode(id util.UUID) (model.Node, error) {
 	return s.inner.GetNode(id)

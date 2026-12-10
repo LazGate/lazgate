@@ -137,4 +137,112 @@ class InitialPublication(unittest.TestCase):
             ex.launch(plan,'https://example.test/download/v1','source','source')
             command.assert_called_once()
 
-if __name__=='__main__':unittest.main()
+
+class InstalledReleaseEvidence(unittest.TestCase):
+    def test_fresh_manifest_identifies_release_independently_of_binary_version(self):
+        component = {'component': 'hysteria-agent', 'version': '2.0.0', 'installation_id': 'installation'}
+        digest = hashlib.sha256(b'binary').hexdigest()
+        manifest = {'version': 'v0.1.5', 'components': {
+            'hysteria-agent': {'version': 'v2.0.0', 'binaries': {'amd64': {'sha256': digest}}}}}
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root).resolve() / 'release-baselines'
+            directory.mkdir()
+            (directory / 'hysteria-agent.json').write_text(json.dumps(manifest))
+            with patch.object(ex, 'ROOT', str(directory.parent)), patch.object(ex, 'WORK', str(directory.parent / 'updates')), patch.object(ex.os, 'stat', wraps=os.stat) as stat_probe:
+                real_stat = stat_probe._mock_wraps
+                def fixture_stat(path, *args, **kwargs):
+                    info = real_stat(path, *args, **kwargs)
+                    if str(path) == str(directory / 'hysteria-agent.json'):
+                        return os.stat_result((*info[:4], 0, *info[5:]))
+                    return info
+                stat_probe.side_effect = fixture_stat
+                evidence = {'hysteria-agent': {'binary': digest}}
+                self.assertEqual(ex.confirmed_release([component], evidence, 'amd64', False, None), 'v0.1.5')
+                evidence['hysteria-agent']['binary'] = 'changed'
+                with self.assertRaisesRegex(RuntimeError, 'installation manifest'):
+                    ex.confirmed_release([component], evidence, 'amd64', False, None)
+
+    def test_component_evidence_survives_adding_and_removing_a_neighbor(self):
+        existing = dict(component='hysteria-agent', installation_id='a', version='3.0.0')
+        added = dict(component='amnezia-agent', installation_id='b', version='4.0.0')
+        target = dict(version='3.0.0', binaries={'amd64': {'sha256': 'checked'}})
+        plan = dict(components=[dict(installed=existing,target=target)],release={'version':'v1.1.0'})
+        evidence = {'hysteria-agent':{'binary':'checked'}, 'amnezia-agent':{'binary':'new'}}
+        with patch.object(ex,'successful_updates',return_value=[('/receipt',{'release_generation':2})]), patch.object(ex,'read',return_value=plan), patch.object(ex,'fresh_release',side_effect=lambda component,*rest: 'v1.2.0' if component['component']=='amnezia-agent' else None):
+            self.assertIsNone(ex.confirmed_release([existing,added],evidence,'amd64',False,None))
+            self.assertEqual([existing['release'],added['release']],['v1.1.0','v1.2.0'])
+            plan['components'].append(dict(installed=added,target={}))
+            evidence['hysteria-agent']['binary']='unexpected'
+            with self.assertRaisesRegex(RuntimeError,'last successful release'):
+                ex.confirmed_release([existing],evidence,'amd64',False,None)
+
+    def test_new_hysteria_cascade_uses_verified_parent_release(self):
+        agent = dict(component='hysteria-agent', installation_id='agent-id', version='3.0.0')
+        cascade = agent | dict(component='hysteria-cascade')
+        target = dict(version='v3.0.0', binaries={'amd64': {'sha256': 'checked'}})
+        plan = dict(components=[dict(installed=agent,target=target)],release={'version':'v1.1.0'})
+        with tempfile.TemporaryDirectory() as root:
+            with patch.object(ex,'ROOT',str(Path(root).resolve())), patch.object(ex,'successful_updates',return_value=[('/receipt',{'release_generation':1})]), patch.object(ex,'read',return_value=plan):
+                def inspect(component, digest='checked'):
+                    evidence = {'hysteria-agent':{'binary':'checked'}, 'hysteria-cascade':{'binary':digest}}
+                    return ex.confirmed_release([component,agent.copy()],evidence,'amd64',False,None)
+                verified = cascade.copy()
+                self.assertEqual(inspect(verified),'v1.1.0')
+                self.assertEqual(verified['release'],'v1.1.0')
+                self.assertIsNone(inspect(cascade | dict(installation_id='other-id')))
+                with self.assertRaisesRegex(RuntimeError,'hysteria-cascade'):
+                    inspect(cascade | dict(version='3.0.1'))
+                with self.assertRaisesRegex(RuntimeError,'hysteria-cascade'):
+                    inspect(cascade.copy(),'different')
+
+    def test_confirmed_panel_requires_matching_updater(self):
+        component = {'component':'lazgate', 'installation_id':None, 'version':'1.1.0'}
+        target = {'version':'1.1.0','binaries':{'amd64':{'sha256':'panel'}},
+                  'updater_binaries':{'amd64':{'sha256':'updater'}}}
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root).resolve() / 'updates'
+            receipt = work / 'operation'
+            receipt.mkdir(parents=True)
+            (receipt/'state.json').write_text(json.dumps({'state':'success','release_generation':1}))
+            (receipt/'plan.json').write_text(json.dumps({'release':{'version':'v1.1.0'},'components':[{'installed':component,'target':target}]}))
+            with patch.object(ex,'WORK',str(work)), patch.object(ex,'ROOT',str(work.parent)):
+                evidence = {'lazgate':{'binary':'panel','updater':'updater'}}
+                self.assertEqual(ex.confirmed_release([component], evidence, 'amd64', True, None),'v1.1.0')
+                evidence['lazgate']['updater']='other'
+                with self.assertRaisesRegex(RuntimeError,'last successful release'):
+                    ex.confirmed_release([component], evidence, 'amd64', True, None)
+
+    def test_latest_confirmed_release_wins_for_identical_artifacts(self):
+        component = {'component': 'hysteria-agent', 'version': '2.0.0', 'installation_id': 'installation'}
+        digest = hashlib.sha256(b'binary').hexdigest()
+        target = {'version': '2.0.0', 'binaries': {'amd64': {'sha256': digest}}}
+        evidence = {'hysteria-agent': {'binary': digest}}
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root).resolve() / 'updates'
+            with patch.object(ex, 'ROOT', str(work.parent)), patch.object(ex, 'WORK', str(work)), patch.object(life, 'registry', return_value={}), patch.object(life, 'remove'), patch.object(ex, 'save', side_effect=lambda path, value: Path(path).write_text(json.dumps(value))):
+                for i, name in enumerate(('older', 'latest')):
+                    directory = work / name
+                    directory.mkdir(parents=True)
+                    plan = {'release': {'version': '0.1.' + str(i + 6)}, 'components': [{'installed': component, 'target': target}]}
+                    (directory / 'plan.json').write_text(json.dumps(plan))
+                    (directory / 'state.json').write_text(json.dumps({'state':'awaiting_confirmation','components':{'hysteria-agent':{}}}))
+                    ex.confirm(str(directory))
+                    ex.confirm(str(directory))
+                    self.assertEqual(ex.read(str(directory / 'state.json'))['release_generation'], i + 1)
+                def current():
+                    return ex.confirmed_release([component], evidence, 'amd64', False, None)
+                self.assertEqual(current(), '0.1.7')
+                for i, name in enumerate(('older', 'latest')):
+                    directory = work / name
+                    state = ex.read(str(directory / 'state.json'))
+                    del state['release_generation']
+                    (directory / 'state.json').write_text(json.dumps(state))
+                    os.utime(directory / 'plan.json', (100+i, 100+i))
+                self.assertEqual(current(), '0.1.7')
+                evidence['hysteria-agent']['binary'] = 'changed'
+                with self.assertRaisesRegex(RuntimeError, 'last successful release'):
+                    current()
+
+
+if __name__ == '__main__':
+    unittest.main()

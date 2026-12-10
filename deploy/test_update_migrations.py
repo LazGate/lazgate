@@ -85,6 +85,13 @@ class Migrations(unittest.TestCase):
         subprocess.run(['git','-C',str(repo),'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','fixture'],check=True)
         subprocess.run(['git','-C',str(repo),'tag','v1.0.0'],check=True)
         compiler.check_released(repo,repo/'deploy/migrations')
+        later=path/'20261204T010000Z-pre-later.sh'
+        later.write_text('true\n')
+        subprocess.run(['git','-C',str(repo),'add','.'],check=True)
+        subprocess.run(['git','-C',str(repo),'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','next release'],check=True)
+        subprocess.run(['git','-C',str(repo),'tag','v1.1.0'],check=True)
+        subprocess.run(['git','-C',str(repo),'checkout','-q','--detach','v1.0.0'],check=True)
+        compiler.check_released(repo,repo/'deploy/migrations')
         file.write_text('false\n')
         with self.assertRaises(ValueError):compiler.check_released(repo,repo/'deploy/migrations')
         file.unlink()

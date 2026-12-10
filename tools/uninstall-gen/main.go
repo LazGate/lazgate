@@ -8,7 +8,6 @@ import (
 	"laz/internal/server/agent/provisioning/uninstall"
 	"os"
 	"path/filepath"
-	"runtime"
 )
 
 func main() {
@@ -35,12 +34,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	_, generatorFile, _, _ := runtime.Caller(0)
-	updateService, err := os.ReadFile(filepath.Join(filepath.Dir(generatorFile), "../../deploy/migrations/lazgate/20261202T221722Z-pre-install-update-service.sh"))
-	if err != nil {
-		panic(err)
-	}
-	for name, body := range map[string]string{"update-service.sh": string(updateService), "migration-baseline.py": provisioning.BaselinePython(), "caddy-uninstall.sh": script, "host-lock.sh": hostlock.Script} {
+	for name, body := range map[string]string{"migration-baseline.py": provisioning.BaselinePython(), "caddy-uninstall.sh": script, "host-lock.sh": hostlock.Script} {
 		path := filepath.Join(*out, name)
 		if *check {
 			data, err := os.ReadFile(path)

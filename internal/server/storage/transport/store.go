@@ -38,6 +38,7 @@ type Store struct {
 	dialect             persistence.Dialect
 	box                 *encryption.Cipher
 	operationRecipients func() []util.UUID
+	releaseRecipients   func() ([]util.UUID, error)
 }
 
 func New(transport *transportstore.SQLStore, secretKey string) (*Store, error) {

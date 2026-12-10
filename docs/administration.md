@@ -101,21 +101,23 @@ installation before enabling cleanup and preserves unrecognized resources.
 
 ### Managed updates
 
-1. Open **Administration → Updates**. The page requires both settings and
-   server write permissions.
-2. Select LazGate or a VPS and a target release. Choose **Inspect and prepare
-   plan**. The plan lists affected servers, component versions and services
-   that will stop. The VPS update covers its installed components together.
-   LazGate is updated separately.
-3. Review the plan before selecting **Start update**. VPN service may be
-   interrupted, and the web interface may disconnect during a LazGate restart.
-   Open the operation log to follow the saved progress.
+1. Open **Administration → Updates**. The summary shows the last panel release check. Inspecting hosts and starting updates require both settings and server write permissions.
+2. Select target releases in the table. The panel selection limits the server
+   choices. Rows on the same physical VPS share one target release.
+3. Choose **Update now** for a row or **Update all** above the table. Review
+   the components and affected services, then select **Start update**. VPN
+   service may be interrupted.
+4. Follow each target in the operation log. For a batch, LazGate confirms
+   the panel update first. The queue then continues with the selected VPS
+   releases, even after the browser tab closes.
 
-![Example VPS update plan with affected components and services](images/en/updates.png)
+For a native installation, set the mirror using `LAZ_AGENT_DOWNLOAD_BASE` in the root-owned `/opt/lazgate/.env`. Restart both `lazgate.service` and `lazgate-updater.service` after changing the address.
 
-The versions in the screenshot are examples.
+The panel checks the release catalog on startup and every 24 hours. The page
+shows the last successful check. While open, it checks the saved catalog every 30 seconds and keeps each selected version while it remains compatible. If a release descriptor is invalid, releases with valid descriptors remain available. A notification opens the table when a
+compatible panel update becomes available.
 
-An SSH disconnect does not on its own stop an update. After a VPS reboot, check
+If SSH disconnects during the check before launch, select **Continue** to check the VPS against the approved plan again. If its inventory has changed, prepare a new plan. After a VPS reboot, check
 the operation log and select **Continue** if the saved update supports it.
 Managed updates do not offer release rollback. If the LazGate interface is
 unavailable, inspect `/var/lib/lazgate/updates/<UUID>/state.json` and run

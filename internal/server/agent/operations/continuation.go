@@ -68,7 +68,7 @@ func ContinuationReason(kind, step string) string {
 		}
 		return "Каскад использует предметный откат; завершите восстановление перед новой настройкой"
 	case "release.vps", "release.lazgate":
-		if step == ReleaseNotStarted || step == ReleaseLaunch || step == ReleaseObserve || step == ReleaseConfirm || step == ReleaseAck || step == ReleaseResume {
+		if step == ReleaseAdmission || step == ReleaseNotStarted || step == ReleaseLaunch || step == ReleaseObserve || step == ReleaseConfirm || step == ReleaseAck || step == ReleaseResume {
 			return ""
 		}
 		return "Неизвестный этап обновления"
@@ -151,13 +151,17 @@ func PrepareContinuation(kind string, m queue.Message, attempt util.UUID, now ti
 		if p.ExecutorVersion != 2 {
 			return m, errors.New("Старый исполнитель не сохранял место остановки; требуется очистка или ручное восстановление")
 		}
-		p.RetryID = attempt
 		p.StartedAt = now
 		p.ConfirmAttempts = 0
 		p.ConfirmError = ""
-		if m.Type == ReleaseNotStarted {
-			m.Type = ReleaseLaunch
+		p.LaunchError = ""
+		p.ConfirmationStartedAt = time.Time{}
+		if m.Type == ReleaseAdmission || m.Type == ReleaseNotStarted {
+			m.Type = ReleaseAdmission
+			// No executor has been launched. Revalidate the original reviewed plan.
+			p.RetryID = util.UUID{}
 		} else if m.Type != ReleaseAck {
+			p.RetryID = attempt
 			m.Type = ReleaseResume
 		}
 		m.Payload, _ = json.Marshal(p)

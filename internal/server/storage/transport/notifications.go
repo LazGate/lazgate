@@ -46,7 +46,7 @@ func (s *Store) UnreadNotifications(ctx context.Context, admin util.UUID) (int, 
 		return 0, storageerrors.ErrNotFound
 	}
 	var n int
-	err := s.queryRow(ctx, s.bind(`select count(*) from admin_notifications n where n.created_ms>=? and not exists(select 1 from admin_notification_reads r where r.notification_id=n.id and r.admin_id=?)`), time.Now().Add(-notifications.Retention).UnixMilli(), admin).Scan(&n)
+	err := s.queryRow(ctx, s.bind(`select count(*) from admin_notifications n where n.created_ms>=? and (n.recipient_id is null or n.recipient_id=?) and not exists(select 1 from admin_notification_reads r where r.notification_id=n.id and r.admin_id=?)`), time.Now().Add(-notifications.Retention).UnixMilli(), admin, admin).Scan(&n)
 	return n, err
 }
 func (s *Store) ListNotifications(ctx context.Context, admin util.UUID, unread bool, offset int) (notifications.Page, error) {
@@ -59,12 +59,12 @@ func (s *Store) ListNotifications(ctx context.Context, admin util.UUID, unread b
 	if p.Unread, err = s.UnreadNotifications(ctx, admin); err != nil {
 		return p, err
 	}
-	query := `select n.id,n.kind,n.phase,n.subject,n.problem_id,n.node_id,n.operation_id,n.created_ms,case when r.admin_id is null then 0 else 1 end from admin_notifications n left join admin_notification_reads r on r.notification_id=n.id and r.admin_id=? where n.created_ms>=?`
+	query := `select n.id,n.kind,n.phase,n.subject,n.problem_id,n.node_id,n.operation_id,n.created_ms,case when r.admin_id is null then 0 else 1 end from admin_notifications n left join admin_notification_reads r on r.notification_id=n.id and r.admin_id=? where n.created_ms>=? and (n.recipient_id is null or n.recipient_id=?)`
 	if unread {
 		query += ` and r.admin_id is null`
 	}
 	query += ` order by n.created_ms desc,n.id desc limit 51 offset ?`
-	rows, err := s.query(ctx, s.bind(query), admin, cutoff, offset)
+	rows, err := s.query(ctx, s.bind(query), admin, cutoff, admin, offset)
 	if err != nil {
 		return p, err
 	}
@@ -96,8 +96,8 @@ func (s *Store) ReadNotifications(ctx context.Context, admin, id util.UUID) erro
 		return err
 	}
 	defer tx.Rollback()
-	q := `insert into admin_notification_reads(admin_id,notification_id) select ?,id from admin_notifications where created_ms>=?`
-	args := []any{admin, time.Now().Add(-notifications.Retention).UnixMilli()}
+	q := `insert into admin_notification_reads(admin_id,notification_id) select ?,id from admin_notifications where created_ms>=? and (recipient_id is null or recipient_id=?)`
+	args := []any{admin, time.Now().Add(-notifications.Retention).UnixMilli(), admin}
 	if !id.IsZero() {
 		q += ` and id=?`
 		args = append(args, id)

@@ -255,24 +255,38 @@ func (s *SQLStore) UpdateAuthIdentity(identity model.AuthIdentity) (model.AuthId
 }
 
 func (s *SQLStore) ListAdminIdentityProfiles() []model.AdminIdentityProfile {
+	profiles, _ := s.adminIdentityProfiles(false)
+	return profiles
+}
+
+func (s *SQLStore) ListAdminIdentityProfilesChecked() ([]model.AdminIdentityProfile, error) {
+	return s.adminIdentityProfiles(true)
+}
+
+func (s *SQLStore) adminIdentityProfiles(strict bool) ([]model.AdminIdentityProfile, error) {
 	rows, err := s.authQuery(`select i.id, i.kind, i.login, i.display_name, i.user_id, i.status, i.must_change_password, i.verified_at, i.created_at, i.updated_at, p.id, p.identity_id, p.role, p.status, p.created_at, p.updated_at, max(s.last_seen_at), max(s.online_until) from auth_identities i join admin_profiles p on p.identity_id = i.id left join auth_sessions s on s.identity_id = i.id and s.status = ? where i.kind = ? group by i.id, p.id order by i.created_at`, model.StatusActive, model.AuthIdentityKindAdmin)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer rows.Close()
 	out := []model.AdminIdentityProfile{}
 	now := now()
 	for rows.Next() {
 		item, err := scanAdminIdentityProfile(rows)
-		if err == nil {
-			item.Online = !item.OnlineUntil.IsZero() && now.Before(item.OnlineUntil)
-			out = append(out, item)
+		if err != nil {
+			if !strict {
+				continue
+			}
+			return nil, err
 		}
+
+		item.Online = !item.OnlineUntil.IsZero() && now.Before(item.OnlineUntil)
+		out = append(out, item)
 	}
 	if err := rows.Err(); err != nil {
-		return nil
+		return nil, err
 	}
-	return out
+	return out, nil
 }
 
 func (s *SQLStore) FindActiveAdminIdentityByLogin(login string) (model.AuthIdentity, error) {

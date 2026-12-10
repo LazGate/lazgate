@@ -69,16 +69,20 @@ def compile_script(steps):
 
 
 def check_released(repo, root):
-    # Compare every released tag, including branches. A deleted file is an error.
+    # Only releases in this checkout’s ancestry can establish its migration history.
     relative = root.relative_to(repo).as_posix()
-    tags = subprocess.check_output(['git', '-C', str(repo), 'tag', '--list', 'v*'], text=True).splitlines()
+    git = ['git', '-C', str(repo)]
+    ancestors = set(subprocess.check_output([*git, 'tag', '--merged', 'HEAD', '--list', 'v*'], text=True).splitlines())
+    tags = subprocess.check_output([*git, 'tag', '--list', 'v*'], text=True).splitlines()
     for tag in tags:
         paths = subprocess.check_output(['git', '-C', str(repo), 'ls-tree', '-r', '--name-only', tag, '--', relative], text=True).splitlines()
         for path in paths:
             if not path.endswith('.sh'):
                 continue
-            old = subprocess.check_output(['git', '-C', str(repo), 'show', tag + ':' + path])
             current = repo / path
+            if tag not in ancestors and not current.is_symlink() and not current.exists():
+                continue
+            old = subprocess.check_output([*git, 'show', tag + ':' + path])
             if not current.is_file() or current.is_symlink() or current.read_bytes() != old:
                 raise ValueError('released migration changed: ' + tag + ':' + path)
 

@@ -75,13 +75,20 @@ func main() {
 	if e = os.Chmod(updates.SocketPath, 0660); e != nil {
 		panic(e)
 	}
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := &http.Server{Handler: controlHandler(updates.Source{Base: os.Getenv("LAZ_AGENT_DOWNLOAD_BASE")}, run), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 12 * time.Minute}
+	if e = server.Serve(listener); e != nil {
+		panic(e)
+	}
+}
+
+func controlHandler(source updates.Source, execute func(context.Context, string) (string, error)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" || r.URL.Path != "/control" {
 			http.Error(w, "unsupported request", 404)
 			return
 		}
 		var req updates.LocalRequest
-		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20))
+		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, updates.MaxLocalRequestBytes))
 		d.DisallowUnknownFields()
 		if e := d.Decode(&req); e != nil {
 			http.Error(w, "invalid request", 400)
@@ -106,7 +113,6 @@ func main() {
 				http.Error(w, "only LazGate self updates are accepted", 400)
 				return
 			}
-			source := updates.Source{}
 			release, err := source.Release(r.Context(), req.Plan.Release.Version)
 			if err != nil {
 				http.Error(w, err.Error(), 409)
@@ -114,7 +120,7 @@ func main() {
 			}
 			// Reconstruct from the approved immutable snapshot. Host launch checks it
 			// against physical state under the same kernel lock before any mutation.
-			rawInventory, err := run(r.Context(), updates.InventoryScript())
+			rawInventory, err := execute(r.Context(), updates.InventoryScript())
 			if err != nil {
 				http.Error(w, err.Error(), 409)
 				return
@@ -142,11 +148,11 @@ func main() {
 			}
 			script, e = updates.LaunchScript(expected, base)
 		case "journal-ack":
-			script, e = updates.ControlScript(req.ID, req.Action, req.Through)
+			script, e = updates.StandaloneControlScript(req.ID, req.Action, req.Through)
 		case "resume":
 			script, e = updates.ResumeScript(req.ID, req.Attempt)
 		case "observe":
-			script, e = updates.ControlScript(req.ID, req.Action)
+			script, e = updates.StandaloneControlScript(req.ID, req.Action)
 		case "confirm", "ack", "receipt", "fail-confirmation":
 			script, e = updates.AttemptControlScript(req.ID, req.Attempt, req.Action)
 		default:
@@ -156,7 +162,7 @@ func main() {
 			http.Error(w, e.Error(), 400)
 			return
 		}
-		out, e := run(r.Context(), script)
+		out, e := execute(r.Context(), script)
 		if e != nil {
 			http.Error(w, e.Error(), 409)
 			return
@@ -164,8 +170,4 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, out)
 	})
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 12 * time.Minute}
-	if e = server.Serve(listener); e != nil {
-		panic(e)
-	}
 }

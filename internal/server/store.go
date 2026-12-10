@@ -15,6 +15,7 @@ import (
 	"laz/internal/server/agent/operations"
 	"laz/internal/server/agent/preflight"
 	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/agent/updates"
 	"laz/internal/server/client"
 	clientweb "laz/internal/server/client/web"
 	"laz/internal/server/common/audit"
@@ -29,6 +30,8 @@ import (
 // Store composes consumer contracts at the application wiring boundary.
 // Each service and HTTP application receives only its own contract.
 type Store interface {
+	updates.Store
+	ListAdminIdentityProfilesChecked() ([]model.AdminIdentityProfile, error)
 	ListAmneziaWGAssignedIPv4(util.UUID) ([]string, error)
 	AgentInstallationStore
 	admin.AuthStore

@@ -41,19 +41,28 @@ func (s *SQLStore) CreateNode(v model.Node) (model.Node, error) {
 }
 
 func (s *SQLStore) ListNodes() []model.Node {
+	nodes, _ := s.ListNodesChecked()
+	return nodes
+}
+
+// ListNodesChecked also reports incomplete reads so update admission can fail closed.
+func (s *SQLStore) ListNodesChecked() ([]model.Node, error) {
 	rows, err := s.query(`select id, name, type, region, status, created_at, updated_at from nodes order by name, id`)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer rows.Close()
 	var out []model.Node
+	var scanErr error
 	for rows.Next() {
 		v, err := scanNode(rows)
 		if err == nil {
 			out = append(out, v)
+		} else if scanErr == nil {
+			scanErr = err
 		}
 	}
-	return out
+	return out, errors.Join(scanErr, rows.Err())
 }
 
 func (s *SQLStore) GetNode(id util.UUID) (model.Node, error) {

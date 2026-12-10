@@ -1,7 +1,11 @@
 package updates
 
 import (
+	"context"
+	"laz/internal/server/agent/provisioning/uninstall"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -52,5 +56,65 @@ func TestPythonStdinPreservesArgumentsAndHeredocContent(t *testing.T) {
 	out, err := command.CombinedOutput()
 	if err != nil || string(out) != argument+"\n" {
 		t.Fatalf("stdin framing changed data: %v %s", err, out)
+	}
+}
+
+func TestObservationPageControlBytes(t *testing.T) {
+	id := util.New()
+	observe, err := ControlScript(id, "observe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ack, err := ControlScript(id, "journal-ack", 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("observe %d bytes, journal-ack %d bytes", len(observe), len(ack))
+	if len(observe)+len(ack) > 4<<10 {
+		t.Fatal("poll sends excessive repeated executor source")
+	}
+}
+
+func TestMissingPageSourcesUseStandaloneObserverOnce(t *testing.T) {
+	id := util.New()
+	quick, _ := ControlScript(id, "observe")
+	full, _ := StandaloneControlScript(id, "observe")
+	scripts := []string{quick, full}
+	svc := Service{RunRemote: func(_ context.Context, _ util.UUID, script string) (string, error) {
+		if len(scripts) == 0 || scripts[0] != script {
+			t.Fatal("unexpected observation script")
+		}
+		scripts = scripts[1:]
+		if len(scripts) == 1 {
+			return missingControlSource + "\n", nil
+		}
+		return `{"state":"not_started"}`, nil
+	}}
+	out, err := svc.ReadJournalPage(t.Context(), util.New(), id, "observe")
+	if err != nil || len(scripts) != 0 || out != `{"state":"not_started"}` {
+		t.Fatal(out, err)
+	}
+}
+
+func TestPageLoaderExecutesOnlyMatchingSourceFiles(t *testing.T) {
+	dir := t.TempDir()
+	for name, source := range map[string]string{"executor.py": executorSource, "lifecycle.py": uninstall.PythonSource()} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := strings.Replace(pageSource(), "pathlib.Path('/var/lib/lazgate/updates', sys.argv[2])", "pathlib.Path(sys.argv[2])", 1)
+	// Import the real executor without running a privileged operation on this machine.
+	source = strings.Replace(source, "exec(executor)", "env = {'__name__':'fixture'}\n    exec(executor,env)\n    assert callable(env['journal_ack'])\n    print('loaded')", 1)
+	for _, want := range []string{"loaded", missingControlSource} {
+		cmd := exec.Command("python3", "-", "observe", dir)
+		cmd.Stdin = strings.NewReader(source)
+		out, err := cmd.CombinedOutput()
+		if err != nil || strings.TrimSpace(string(out)) != want {
+			t.Fatal(string(out), err)
+		}
+		if err = os.WriteFile(filepath.Join(dir, "executor.py"), []byte("raise RuntimeError('wrong source')"), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

@@ -1,5 +1,12 @@
 # Install the root bridge without changing the server's service user or secrets.
-# requires:
+set -eu
+# systemd reads this environment for a root service. Trust the file and its parents.
+test -f /opt/lazgate/.env
+for path in /opt /opt/lazgate /opt/lazgate/.env; do
+    test ! -L "$path"
+    test "$(stat -c %u "$path")" = 0
+    test -z "$(find "$path" -maxdepth 0 -perm /022 -print)"
+done
 case "$(uname -m)" in x86_64) update_arch=amd64;; aarch64|arm64) update_arch=arm64;; *) exit 1;; esac
 : "${LAZGATE_UPDATE_ASSETS:?verified release artifact directory is required}"
 test ! -L /opt/lazgate/bin/lazgate-updater
@@ -14,6 +21,7 @@ After=network-online.target
 [Service]
 User=root
 Group=root
+EnvironmentFile=/opt/lazgate/.env
 ExecStart=/opt/lazgate/bin/lazgate-updater
 RuntimeDirectory=lazgate-updater
 RuntimeDirectoryMode=0755

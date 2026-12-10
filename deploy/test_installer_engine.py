@@ -86,6 +86,8 @@ install() {
                 self.assertIn('ReadWritePaths=', (units / 'lazgate.service').read_text())
                 self.assertTrue((root / 'bin/lazgate-updater').exists())
                 self.assertIn('Group=root', (units / 'lazgate-updater.service').read_text())
+                for name in ('lazgate.service', 'lazgate-updater.service'):
+                    self.assertIn(f'EnvironmentFile={root}/.env', (units / name).read_text().splitlines())
 
 if __name__ == '__main__':
     unittest.main()

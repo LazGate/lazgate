@@ -16,7 +16,7 @@ import (
 	workqueue "laz/internal/server/agent/operations"
 )
 
-const operationColumns = "id, node_id, node_name, kind, initiator, state, current_step, started_at_ms, coalesce(finished_at_ms, 0)"
+const operationColumns = "id, node_id, node_name, kind, initiator, state, current_step, started_at_ms, coalesce(finished_at_ms, 0),release_version"
 
 func (s *Store) ReserveBootstrap(ctx context.Context, op workqueue.Operation, lockKey string) error {
 	if s.box == nil {
@@ -100,6 +100,9 @@ func (s *Store) StartOperation(ctx context.Context, op workqueue.Operation, lock
 }
 
 func (s *Store) startOperationTx(ctx context.Context, tx *sql.Tx, op workqueue.Operation, lockKey string, first queue.Message) error {
+	return s.insertOperationTx(ctx, tx, op, lockKey, first, true)
+}
+func (s *Store) insertOperationTx(ctx context.Context, tx *sql.Tx, op workqueue.Operation, lockKey string, first queue.Message, reserveNodes bool) error {
 	var draft string
 	if first.Type == workqueue.SettingsCheck || first.Type == workqueue.SettingsApply || first.Type == workqueue.SettingsNetwork || first.Type == workqueue.CascadePrepare || first.Type == workqueue.CascadeReinstallPrepare {
 		if s.box == nil {
@@ -112,9 +115,9 @@ func (s *Store) startOperationTx(ctx context.Context, tx *sql.Tx, op workqueue.O
 		draft = string(sealed)
 	}
 	result, err := s.execTx(ctx, tx, s.bind(`insert into server_operations
-(id,node_id,node_name,kind,initiator,state,current_step,current_message_id,lock_key,draft,started_at_ms)
-values(?,?,?,?,?,'running',?,?,?,?,?) on conflict(lock_key) do nothing`),
-		op.ID, op.NodeID, op.NodeName, op.Kind, op.Initiator, first.Type, first.ID, lockKey, draft, nowMS())
+(id,node_id,node_name,kind,initiator,state,current_step,current_message_id,lock_key,draft,started_at_ms,release_version)
+values(?,?,?,?,?,'running',?,?,?,?,?,?) on conflict(lock_key) do nothing`),
+		op.ID, op.NodeID, op.NodeName, op.Kind, op.Initiator, first.Type, first.ID, lockKey, draft, nowMS(), op.ReleaseVersion)
 	if err != nil {
 		return err
 	}
@@ -125,8 +128,10 @@ values(?,?,?,?,?,'running',?,?,?,?,?) on conflict(lock_key) do nothing`),
 	if n == 0 {
 		return workqueue.ErrOperationBusy
 	}
-	if err := s.reserveOperationNodes(ctx, tx, op); err != nil {
-		return err
+	if reserveNodes {
+		if err := s.reserveOperationNodes(ctx, tx, op); err != nil {
+			return err
+		}
 	}
 	for _, node := range op.LockNodeIDs {
 		if node.IsZero() {
@@ -213,7 +218,7 @@ func (s *Store) RetryRollback(ctx context.Context, id util.UUID) error {
 
 func scanOperation(row interface{ Scan(...any) error }) (workqueue.Operation, error) {
 	var op workqueue.Operation
-	err := row.Scan(&op.ID, &op.NodeID, &op.NodeName, &op.Kind, &op.Initiator, &op.State, &op.CurrentStep, &op.StartedAtMS, &op.FinishedAtMS)
+	err := row.Scan(&op.ID, &op.NodeID, &op.NodeName, &op.Kind, &op.Initiator, &op.State, &op.CurrentStep, &op.StartedAtMS, &op.FinishedAtMS, &op.ReleaseVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = storageerrors.ErrNotFound
 	}
@@ -232,6 +237,15 @@ func (s *Store) ListOperations(ctx context.Context, nodeID util.UUID) ([]workque
 		args = append(args, nodeID, nodeID)
 	}
 	query += " order by case when lock_key is null then 1 else 0 end, started_at_ms desc,id desc limit 200"
+	return s.listOperations(ctx, query, args...)
+}
+
+func (s *Store) ListReleaseOperations(ctx context.Context) ([]workqueue.Operation, error) {
+	// All unfinished releases plus the recent history, independent of other jobs.
+	return s.listOperations(ctx, "select "+operationColumns+" from server_operations where kind in ('release.vps','release.lazgate') and (lock_key is not null or coalesce(finished_at_ms,0)=0 or id in (select id from server_operations where kind in ('release.vps','release.lazgate') order by started_at_ms desc,id desc limit 200)) order by started_at_ms desc,id desc")
+}
+
+func (s *Store) listOperations(ctx context.Context, query string, args ...any) ([]workqueue.Operation, error) {
 	rows, err := s.query(ctx, s.bind(query), args...)
 	if err != nil {
 		return nil, err
@@ -495,9 +509,33 @@ func (s *Store) finishOperationStep(ctx context.Context, tx *sql.Tx, msg queue.M
 		_, err := s.execTx(ctx, tx, s.bind("update server_operations set state=? where id=?"), final, id)
 		return err
 	}
+	var child util.UUID
+	var hostLock string
+	if final == "done" && (msg.Type == workqueue.FinishOperationMarker || strings.HasPrefix(msg.Type, "release.")) {
+		err = s.queryRowTx(ctx, tx, s.bind(`select child.id, panel.lock_key from server_operations panel
+            join server_operations child on child.lock_key=?
+            where panel.id=? and panel.kind='release.lazgate' and child.kind='release.vps'`),
+			"release-after-panel:"+id.String(), id).Scan(&child, &hostLock)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
 	_, err = s.execTx(ctx, tx, s.bind("update server_operations set state=?,finished_at_ms=?,lock_key=null where id=?"), final, now, id)
 	if err != nil {
 		return err
+	}
+	if !child.IsZero() {
+		// Transfer both reservations before the panel completion becomes visible.
+		if _, err = s.execTx(ctx, tx, s.bind("update server_operations set lock_key=? where id=?"), hostLock, child); err != nil {
+			return err
+		}
+		if _, err = s.execTx(ctx, tx, s.bind(`update server_operation_resources set operation_id=? where operation_id=? and node_id in
+            (select node_id from server_operation_related_nodes where operation_id=? union select node_id from server_operations where id=?)`), child, id, child, child); err != nil {
+			return err
+		}
+		if _, err = s.execTx(ctx, tx, s.bind("update server_operation_checkpoints set lock_key=? where operation_id=?"), hostLock, child); err != nil {
+			return err
+		}
 	}
 	if final == "done" {
 		return s.releaseCleanedUpdateReservations(ctx, tx, id)

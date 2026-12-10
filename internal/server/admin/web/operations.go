@@ -302,7 +302,13 @@ func (a *App) listNodeOperations(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusServiceUnavailable, "Журнал операций недоступен")
 		return
 	}
-	ops, err := a.operations.ListOperations(r.Context(), nodeID)
+	var ops []workqueue.Operation
+	var err error
+	if r.URL.Query().Get("kind") == "release" && nodeID.IsZero() {
+		ops, err = a.operations.ListReleaseOperations(r.Context())
+	} else {
+		ops, err = a.operations.ListOperations(r.Context(), nodeID)
+	}
 	if err != nil {
 		httpx.StoreError(w, err)
 		return

@@ -33,8 +33,9 @@ type MarkerJournal interface {
 	MarkerOperation(context.Context, util.UUID) (MarkerOperation, error)
 }
 type RemoteMarkers struct {
-	Journal MarkerJournal
-	Store   provisioning.NodeSSHStore
+	ReleaseCompleted func()
+	Journal          MarkerJournal
+	Store            provisioning.NodeSSHStore
 	// Run is injectable for fixture tests. It must execute the marker script on the actual target.
 	Run   func(context.Context, provisioning.SSHConfig, string) error
 	Local func(context.Context, string, util.UUID) error
@@ -309,7 +310,7 @@ func (r *RemoteMarkers) control(ctx context.Context, op MarkerOperation, m queue
 	return nil
 }
 func (r *RemoteMarkers) Before(ctx context.Context, m queue.Message) (context.Context, error) {
-	if m.Type == FinishOperationMarker {
+	if m.Type == FinishOperationMarker || m.Type == ReleaseAdmission {
 		return ctx, nil
 	}
 	if receipts, ok := r.Journal.(interface {
@@ -417,6 +418,9 @@ func (r *RemoteMarkers) Handle(ctx context.Context, m queue.Message) (Result, er
 	}
 	if err = r.control(ctx, op, p.Source, "finish"); err != nil {
 		return Result{Status: queue.StatusFailed, PublicReason: err.Error(), KeepOperationLock: true}, nil
+	}
+	if (op.Kind == "release.lazgate" || op.Kind == "release.vps") && r.ReleaseCompleted != nil {
+		r.ReleaseCompleted()
 	}
 	return p.Result, nil
 }

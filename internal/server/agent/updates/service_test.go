@@ -5,6 +5,7 @@ import (
 	"errors"
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
+	"strings"
 	"testing"
 	"time"
 )
@@ -54,5 +55,34 @@ func TestReadyRequiresLiveConfigurationAcknowledgement(t *testing.T) {
 				t.Fatal("missing node bypassed confirmation")
 			}
 		})
+	}
+}
+
+type partiallyUnreadableNodes struct {
+	readinessStore
+	missing util.UUID
+}
+
+func (s partiallyUnreadableNodes) GetActiveNodeInstance(node util.UUID) (model.NodeInstance, error) {
+	if node == s.missing {
+		return model.NodeInstance{}, errors.New("registration read failed")
+	}
+	return s.readinessStore.GetActiveNodeInstance(node)
+}
+func TestReadyRequiresEveryReviewedNodeRegistration(t *testing.T) {
+	owner, missing := util.New(), util.New()
+	svc := Service{Store: partiallyUnreadableNodes{readinessStore{installation: owner}, missing}, ConfirmHysteria: func(context.Context, util.UUID, util.UUID) error { return nil }}
+	plan := Plan{ID: util.New(), NodeIDs: []util.UUID{util.New(), missing}, Components: []PlannedComponent{{Installed: Installed{Component: Hysteria, InstallationID: owner}, Target: ComponentRelease{Version: "1.10.0"}}}}
+	if err := svc.Ready(t.Context(), plan, time.Now().Add(-time.Minute)); err == nil || !strings.Contains(err.Error(), missing.String()) {
+		t.Fatal(err)
+	}
+}
+
+func TestReadyRejectsReassignedReviewedNode(t *testing.T) {
+	owner, node := util.New(), util.New()
+	svc := Service{Store: readinessStore{installation: owner}, ConfirmHysteria: func(context.Context, util.UUID, util.UUID) error { return nil }}
+	plan := Plan{ID: util.New(), NodeIDs: []util.UUID{node}, NodeInstallations: map[util.UUID]util.UUID{node: util.New()}, Components: []PlannedComponent{{Installed: Installed{Component: Hysteria, InstallationID: owner}, Target: ComponentRelease{Version: "1.10.0"}}}}
+	if err := svc.Ready(t.Context(), plan, time.Now().Add(-time.Minute)); err == nil || !strings.Contains(err.Error(), node.String()) {
+		t.Fatal(err)
 	}
 }

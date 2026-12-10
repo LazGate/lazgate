@@ -52,7 +52,7 @@ func (s *Store) RecordActionBatch(ctx context.Context, messageID, operationID ut
 			if err = s.queryRowTx(ctx, tx, s.bind(`select action_id,output from server_operation_output_chunks where operation_id=? and sequence=?`), operationID, event.Sequence).Scan(&actionID, &output); err != nil {
 				return err
 			}
-			if actionID != event.Action.ID || output != event.Output {
+			if actionID != event.Action.ID || diagnostics.FullOutput(output) != event.Output {
 				return errors.New("journal sequence content changed")
 			}
 			continue

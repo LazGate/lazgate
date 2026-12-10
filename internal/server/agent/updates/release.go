@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -132,6 +133,11 @@ var artifactName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 var functionName = regexp.MustCompile(`^lazgate_migration_[0-9]+$`)
 var serviceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9@_.-]*\.(service|timer)$`)
 
+var primaryUnit = map[Component]string{
+	LazGate: "lazgate.service", Hysteria: "lazgate-hysteria-agent.service", Amnezia: "lazgate-amnezia-agent.service",
+	Masque: "lazgate-masque-agent.service", Cascade: "lazgate-cascade-routing.service", HysteriaCascade: "hysteria-server.service",
+}
+
 func validArtifact(a Artifact) bool {
 	return artifactName.MatchString(a.Name) && a.SHA256 != (digest.SHA256{})
 }
@@ -149,6 +155,7 @@ func (r Release) Validate() error {
 	}
 	known := map[string]Migration{}
 	owners := map[string]Component{}
+	artifacts := map[string]digest.SHA256{}
 	for c, v := range r.Components {
 		if !c.Valid() {
 			return fmt.Errorf("unknown component %s", c)
@@ -184,6 +191,9 @@ func (r Release) Validate() error {
 				return errors.New("invalid binary artifact")
 			}
 		}
+		if !slices.Contains(v.Stops, primaryUnit[c]) || (c == LazGate && !slices.Contains(v.Stops, "lazgate-updater.service")) {
+			return fmt.Errorf("%s: stops must include the managed services", c)
+		}
 		for _, s := range v.Stops {
 			if !serviceName.MatchString(s) {
 				return errors.New("invalid service")
@@ -196,6 +206,25 @@ func (r Release) Validate() error {
 			if !regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`).MatchString(v.Uninstaller.Version) || !validArtifact(v.Uninstaller.Artifact) {
 				return errors.New("invalid uninstaller")
 			}
+		}
+		if v.Steps == nil {
+			return fmt.Errorf("%s: steps must be an array", c)
+		}
+		files := append([]Artifact{v.Migrations}, v.Artifacts...)
+		for _, a := range v.Binaries {
+			files = append(files, a)
+		}
+		for _, a := range v.UpdaterBinaries {
+			files = append(files, a)
+		}
+		if v.Uninstaller != nil {
+			files = append(files, v.Uninstaller.Artifact)
+		}
+		for _, a := range files {
+			if hash, ok := artifacts[a.Name]; ok && hash != a.SHA256 {
+				return fmt.Errorf("conflicting checksums for release artifact %s", a.Name)
+			}
+			artifacts[a.Name] = a.SHA256
 		}
 		for _, m := range v.Steps {
 			name, ok := strings.CutPrefix(m.Label, string(c)+"/")
@@ -211,10 +240,16 @@ func (r Release) Validate() error {
 			known[m.Label] = m
 			owners[m.Label] = c
 		}
+		baselineVersions := map[string]bool{}
 		for version, labels := range v.Baselines {
-			if _, e := Version(version); e != nil {
+			key, e := Version(version)
+			if e != nil {
 				return e
 			}
+			if baselineVersions[key] {
+				return fmt.Errorf("duplicate baseline version %s for %s", key, c)
+			}
+			baselineVersions[key] = true
 			seen := map[string]bool{}
 			for _, l := range labels {
 				if owners[l] != c || seen[l] {
@@ -285,12 +320,16 @@ func DecodeRelease(raw []byte) (Release, error) {
 }
 
 type Installed struct {
+	Release        string                   `json:"release,omitempty"`
 	Component      Component                `json:"component"`
 	Version        string                   `json:"version"`
 	InstallationID util.UUID                `json:"installation_id"`
 	Marks          map[string]digest.SHA256 `json:"marks"`
 }
 type Inventory struct {
+	VPSFingerprint digest.SHA256                `json:"vps_fingerprint,omitzero"`
+	PanelRelease   string                       `json:"panel_release,omitempty"`
+	HostRelease    string                       `json:"host_release,omitempty"`
 	ServiceImpacts map[string]map[string]string `json:"service_impacts"`
 	HostID         util.UUID                    `json:"host_id"`
 	Architecture   string                       `json:"architecture"`
@@ -305,12 +344,13 @@ type PlannedComponent struct {
 	Baseline  []Migration      `json:"baseline"`
 }
 type Plan struct {
-	ID         util.UUID          `json:"id"`
-	Inventory  Inventory          `json:"inventory"`
-	Release    Release            `json:"release"`
-	Components []PlannedComponent `json:"components"`
-	Order      []Step             `json:"order"`
-	NodeIDs    []util.UUID        `json:"node_ids"`
+	NodeInstallations map[util.UUID]util.UUID `json:"node_installations,omitempty"`
+	ID                util.UUID               `json:"id"`
+	Inventory         Inventory               `json:"inventory"`
+	Release           Release                 `json:"release"`
+	Components        []PlannedComponent      `json:"components"`
+	Order             []Step                  `json:"order"`
+	NodeIDs           []util.UUID             `json:"node_ids"`
 }
 
 func Prepare(inv Inventory, r Release, serverVersion string, self bool) (Plan, error) {
@@ -416,6 +456,10 @@ func Prepare(inv Inventory, r Release, serverVersion string, self bool) (Plan, e
 			} else {
 				pending[m.Label] = true
 			}
+		}
+		if c == Masque && (pending["masque-agent/20261206T231052Z-post-upgrade-transport-server.sh"] || pending["masque-agent/20261203T180001Z-post-reload-authorization-port.sh"]) && !slices.Contains(pc.Stops, "laz-masque.service") {
+			pc.Stops = append(pc.Stops, "laz-masque.service")
+			sort.Strings(pc.Stops)
 		}
 		selected[c] = pending
 		p.Components = append(p.Components, pc)

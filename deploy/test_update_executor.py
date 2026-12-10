@@ -73,6 +73,24 @@ class Executor(unittest.TestCase):
             ex.resume(str(self.work),identity,attempt)
         self.assertEqual(self.state()['state'],'failed')
 
+    def test_resume_systemd_unavailable_then_accepts_observer_once(self):
+        identity = self.plan['id']
+        old, attempt = '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'
+        state = self.state() | dict(checkpoint_version=2, attempt=old, state='failed')
+        ex.save(str(self.work/'state.json'), state)
+        down = SimpleNamespace(returncode=1, stdout='')
+        running = SimpleNamespace(returncode=0, stdout='LoadState=loaded\nActiveState=active\nJob=0')
+        with patch.object(ex.subprocess, 'run', side_effect=[down, running]) as systemctl:
+            with self.assertRaisesRegex(RuntimeError, 'ownership'):
+                ex.resume(str(self.work), identity, attempt)
+            self.assertEqual(self.state(), state)
+            ex.resume(str(self.work), identity, attempt)
+            self.assertEqual(self.state()['observer_attempt'], attempt)
+            ex.resume(str(self.work), identity, attempt)
+            with self.assertRaisesRegex(RuntimeError, "Stale release attempt"):
+                ex.resume(str(self.work), identity, old)
+            self.assertEqual(systemctl.call_count, 2)
+
     def test_resume_repairs_missing_executor_files_before_start(self):
         identity=self.plan['id']; attempt='22222222-2222-4222-8222-222222222222'
         state=self.state(); state.update(checkpoint_version=2,state='failed',base='fixture')
@@ -86,6 +104,56 @@ class Executor(unittest.TestCase):
         with patch.object(ex,'EXECUTOR_SOURCE','executor fixture',create=True), patch.object(ex,'LIFECYCLE_SOURCE','lifecycle fixture',create=True), patch.object(ex,'download_assets'), patch.object(ex.subprocess,'run',side_effect=command):
             ex.resume(str(self.work),identity,attempt)
         self.assertEqual(self.state()['state'],'resuming')
+
+    def test_resume_reclaims_unpublished_block_and_records_download_failure(self):
+        identity = self.plan['id']
+        attempt = '22222222-2222-4222-8222-222222222222'
+        state = self.state() | dict(checkpoint_version=2, base='https://mirror.test/download/v1', state='interrupted')
+        ex.save(str(self.work/'state.json'), state)
+        for name in ('executor.py', 'lifecycle.py'):
+            (self.work/name).write_text('fixture')
+        def unavailable(*args):
+            self.assertEqual(self.state()['attempt'], attempt)
+            self.assertEqual(ex.read(str(self.root/'update-block.json'))['operation_id'], identity)
+            raise RuntimeError('mirror unavailable')
+        with patch.object(ex.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout='LoadState=not-found')), patch.object(ex, 'download_assets', side_effect=unavailable) as download:
+            with self.assertRaisesRegex(RuntimeError, 'mirror unavailable'):
+                ex.resume(str(self.work), identity, attempt)
+            ex.resume(str(self.work), identity, attempt)
+            download.assert_called_once()
+        self.assertEqual(self.state()['observer_attempt'], attempt)
+        self.assertEqual(self.state()['state'], 'failed')
+        self.assertIn('mirror unavailable', self.state()['error'])
+
+    def test_stop_is_repeated_before_pending_replacement(self):
+        with patch.object(ex,'replace_binary',side_effect=RuntimeError('interrupted')):
+            with self.assertRaisesRegex(RuntimeError,'interrupted'):
+                ex.execute(str(self.work))
+        self.assertIn('stop/agent.service', self.state()['completed'])
+        ex.save(str(self.work/'state.json'),self.state() | {'state':'resuming'})
+        self.commands.clear()
+        replace = ex.replace_binary
+        def require_stop(*args):
+            self.assertIn(['systemctl','stop','agent.service'],self.commands)
+            replace(*args)
+        with patch.object(ex,'replace_binary',side_effect=require_stop):
+            ex.execute(str(self.work))
+        self.assertEqual(self.state()['completed'].count('stop/agent.service'),1)
+
+    def test_resume_restarts_and_verifies_primary_and_dependent_after_readiness_failure(self):
+        before={'agent.service':'active','dependent.service':'active'}
+        def fail_readiness(directory,args,label):
+            if label=='local readiness':
+                raise RuntimeError('service down')
+        with patch.object(ex,'affected_services',return_value=before), patch.object(ex,'run',side_effect=fail_readiness):
+            with self.assertRaisesRegex(RuntimeError,'service down'):
+                ex.execute(str(self.work))
+        self.assertIn('restore/dependent.service',self.state()['completed'])
+        ex.save(str(self.work/'state.json'),self.state() | {'state':'resuming'})
+        ex.execute(str(self.work))
+        for unit in before:
+            self.assertIn(['systemctl','start',unit],self.commands)
+            self.assertIn(['systemctl','is-active','--quiet',unit],self.commands)
 
     def test_inventory_fields_cannot_be_forged_with_a_copied_fingerprint(self):
         expected = self.plan['inventory'] | {'components':[{'component':'hysteria-agent','version':'1.0.0'}]}
@@ -179,16 +247,40 @@ class ServiceLifecycle(unittest.TestCase):
         with patch.object(ex,'probe',side_effect=probe):
             self.assertEqual(ex.affected_services(['routing.service']),states)
 
-    def test_routing_requires_both_rule_and_iptables(self):
+    def test_cascade_routing_requires_live_default_for_each_enabled_family(self):
+        rule = '10123: from all fwmark 0x20000000/0x20000000 lookup 51823'
+        fallback = 'unreachable default metric 32760'
+        route = 'default dev lz-awg-out metric 10'
         with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory)
-            (root/'ip').write_text('#!/bin/sh\nprintf "%s\\n" "$RULE"\nexit "$IP_EXIT"\n')
+            root = Path(directory)
+            (root/'ip').write_text('''#!/bin/sh
+case "$*" in
+ "-4 rule show"|"-6 rule show") echo "$RULE" ;;
+ "-4 route show table 51823 default") echo "$ROUTE4" ;;
+ "-6 route show table 51823 default") echo "$ROUTE6" ;;
+ *) exit 2 ;;
+esac
+''')
             (root/'iptables').write_text('#!/bin/sh\nexit "$IPTABLES_EXIT"\n')
-            for name in ('ip','iptables'):(root/name).chmod(0o755)
-            for rule,ip_exit,iptables_exit,success in [('lookup 51823','0','0',True),('lookup 123','0','0',False),('lookup 51823','1','0',False),('lookup 51823','0','1',False)]:
-                with self.subTest(rule=rule,ip_exit=ip_exit,iptables_exit=iptables_exit):
-                    result=subprocess.run(['bash','-c',ex.ROUTING_CHECK],env=os.environ|{'PATH':directory+os.pathsep+os.environ['PATH'],'RULE':rule,'IP_EXIT':ip_exit,'IPTABLES_EXIT':iptables_exit},capture_output=True)
-                    self.assertEqual(result.returncode == 0,success)
+            (root/'ip6tables').symlink_to('iptables')
+            for name in ('ip', 'iptables'):
+                (root/name).chmod(0o755)
+            for families, v4, v6, good_rule, firewall, success in [
+                    (['4'], route, '', True, 0, True),
+                    (['4','6'], route, route, True, 0, True),
+                    (['4'], '', '', True, 0, False),
+                    (['4','6'], route, '', True, 0, False),
+                    (['4'], route + ' linkdown', '', True, 0, False),
+                    (['4'], 'default dev eth0', '', True, 0, False),
+                    (['4'], route, '', False, 0, False),
+                    (['4'], route, '', True, 1, False)]:
+                with self.subTest(families=families, v4=v4, v6=v6, good_rule=good_rule, firewall=firewall):
+                    env = os.environ | dict(PATH=directory+os.pathsep+os.environ['PATH'],
+                                            RULE=rule if good_rule else 'lookup 123', IPTABLES_EXIT=str(firewall),
+                                            ROUTE4=v4+'\n'+fallback, ROUTE6=v6+'\n'+fallback)
+                    result = subprocess.run(['bash','-c',ex.ROUTING_CHECK,'cascade-readiness',*families[1:]],
+                                            env=env, capture_output=True)
+                    self.assertEqual(result.returncode == 0, success, result.stderr)
 
 class StreamingOutput(unittest.TestCase):
     def setUp(self):
@@ -214,7 +306,7 @@ class StreamingOutput(unittest.TestCase):
         process=Mock()
         process.stdout.read1.side_effect=read
         process.wait.return_value=17
-        with patch.object(ex,'EXECUTION_SECRETS',['canary-value']),patch.object(ex.subprocess,'Popen',return_value=process):
+        with patch.object(ex,'EXECUTION_SECRETS',['canary-value']),patch.object(ex.os,'killpg'),patch.object(ex.subprocess,'Popen',return_value=process):
             with self.assertRaisesRegex(RuntimeError,'exit 17'):
                 ex.run(str(self.root),['command'],'fixture')
         self.assertIn('diagnostic:',snapshots[1]['output'])
@@ -248,10 +340,11 @@ class StreamingOutput(unittest.TestCase):
                 error=OSError('read failed canary-value')
                 process=Mock()
                 process.stdout.read1.side_effect=[b'diagnostic before failure\n',error]
+                process.pid=12345
                 process.poll.return_value=code
                 # A second cleanup failure must not replace the reader error.
                 process.stdout.close.side_effect=OSError('close also failed')
-                with patch.object(ex,'EXECUTION_SECRETS',['canary-value']),patch.object(ex.subprocess,'Popen',return_value=process):
+                with patch.object(ex,'EXECUTION_SECRETS',['canary-value']),patch.object(ex.os,'killpg'),patch.object(ex.subprocess,'Popen',return_value=process):
                     with self.assertRaises(OSError) as raised:
                         ex.run(str(self.root),['command'],'fixture')
                 self.assertIs(raised.exception,error)
@@ -269,12 +362,33 @@ class StreamingOutput(unittest.TestCase):
                 ex.journal_interrupted(str(self.root))
                 self.assertEqual(self.state(),action)
 
+    def test_log_write_failure_stops_the_process_group(self):
+        changed = self.root / 'late-mutation'
+        pidfile = self.root / 'child-pid'
+        original = ex.journal_emit
+        def emit(directory, action, output=''):
+            if output and action['state'] == 'running':
+                raise OSError('journal write failed')
+            original(directory, action, output)
+        program = '(sleep 1; touch "$1") & echo $! > "$2"; echo ready; wait'
+        with patch.object(ex, 'journal_emit', side_effect=emit), patch.object(ex.subprocess, 'Popen', wraps=subprocess.Popen) as popen:
+            real_popen = popen._mock_wraps
+            # The worker inherits fd 7 from the host lock in production.
+            popen.side_effect = lambda *a, **kw: real_popen(*a, **(kw | {'pass_fds': ()}))
+            with self.assertRaisesRegex(OSError, 'journal write failed'):
+                ex.run(str(self.root), ['sh','-c',program,'test',str(changed),str(pidfile)], 'failure')
+        if sys.platform == 'linux':
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(pidfile.read_text()), 0)
+        self.assertFalse(changed.exists())
+
     def test_wait_failure_still_finishes_the_action(self):
         process=Mock()
         process.stdout.read1.side_effect=[b'diagnostic\n',b'']
         process.wait.side_effect=OSError('wait failed')
+        process.pid=12345
         process.poll.return_value=None
-        with patch.object(ex.subprocess,'Popen',return_value=process):
+        with patch.object(ex.os,'killpg'),patch.object(ex.subprocess,'Popen',return_value=process):
             with self.assertRaisesRegex(OSError,'wait failed'):
                 ex.run(str(self.root),['command'],'fixture')
         self.assertEqual(self.state()['state'],'failed')
@@ -286,7 +400,7 @@ class StreamingOutput(unittest.TestCase):
         process.stdout.read1.side_effect=[b'diagnostic\n',b'']
         process.wait.return_value=0
         process.stdout.close.side_effect=OSError('close failed')
-        with patch.object(ex.subprocess,'Popen',return_value=process):
+        with patch.object(ex.os,'killpg'),patch.object(ex.subprocess,'Popen',return_value=process):
             with self.assertRaisesRegex(OSError,'close failed'):
                 ex.run(str(self.root),['command'],'fixture')
         self.assertEqual(self.state()['state'],'failed')
@@ -298,7 +412,7 @@ class StreamingOutput(unittest.TestCase):
         prefix=b'x'*(ex.OUTPUT_LIMIT-len(b'canary-'))
         process.stdout.read1.side_effect=[prefix+b'canary-',b'value',b'']
         process.wait.return_value=0
-        with patch.object(ex,'EXECUTION_SECRETS',['canary-value']),patch.object(ex.subprocess,'Popen',return_value=process):
+        with patch.object(ex,'EXECUTION_SECRETS',['canary-value']),patch.object(ex.os,'killpg'),patch.object(ex.subprocess,'Popen',return_value=process):
             ex.run(str(self.root),['command'],'fixture')
         self.assertNotIn('canary-',self.state()['output'])
         self.assertFalse(self.state()['truncated'])
@@ -311,7 +425,7 @@ class StreamingOutput(unittest.TestCase):
                 process=Mock()
                 process.stdout.read1.side_effect=[raw[i:i+4096] for i in range(0,len(raw),4096)]+[b'']
                 process.wait.return_value=0
-                with patch.object(ex.subprocess,'Popen',return_value=process):
+                with patch.object(ex.os,'killpg'),patch.object(ex.subprocess,'Popen',return_value=process):
                     ex.run(str(self.root),['command'],'fixture')
                 expected=raw.decode() if size <= 12000 else raw[:6000].decode()+ex.OUTPUT_OMITTED+raw[-6000:].decode()
                 self.assertEqual(self.state()['output'],expected)
@@ -354,6 +468,12 @@ import test_update_migrations as shared
 shared.life.private_directory=lambda path:Path(path).mkdir(parents=True,exist_ok=True)
 fd=os.open(os.devnull,os.O_RDONLY)
 os.dup2(fd,7)
+popen=shared.executor.subprocess.Popen
+def record_child(*args, **kwargs):
+    child=popen(*args, **kwargs)
+    Path(sys.argv[2], 'child-group').write_text(str(child.pid))
+    return child
+shared.executor.subprocess.Popen=record_child
 shared.executor.run(sys.argv[2],[sys.executable,'-c',"import os,time; os.write(1,b'live stdout\\n'+b'x'*15000); os.write(2,b'live stderr'); time.sleep(60)"],'fixture')
 """
         process=subprocess.Popen([sys.executable,'-c',worker,str(shared.ROOT/'deploy'),str(self.root)],start_new_session=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
@@ -374,6 +494,10 @@ shared.executor.run(sys.argv[2],[sys.executable,'-c',"import os,time; os.write(1
         finally:
             if process.poll() is None:
                 os.killpg(process.pid,signal.SIGKILL)
+            child_group = self.root / 'child-group'
+            if child_group.exists():
+                try: os.killpg(int(child_group.read_text()),signal.SIGKILL)
+                except ProcessLookupError: pass
             process.communicate(timeout=5)
         self.assertIn('live stdout',self.state()['output'])
         self.assertIn('live stderr',self.state()['output'])

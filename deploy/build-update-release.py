@@ -22,7 +22,7 @@ def build(version, output):
         path = output / name
         return dict(name=name, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
     components, order = {}, []
-    tags = subprocess.check_output(['git', 'tag', '--list', 'v*'], cwd=ROOT, text=True).splitlines()
+    tags = subprocess.check_output(['git', 'tag', '--merged', 'HEAD', '--list', 'v*'], cwd=ROOT, text=True).splitlines()
     for component in policy['component_order']:
         migration = catalogue[component]
         baseline = {}

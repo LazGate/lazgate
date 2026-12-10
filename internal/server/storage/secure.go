@@ -57,6 +57,10 @@ func (s *SecureStore) GetAuthIdentity(id util.UUID) (model.AuthIdentity, error) 
 func (s *SecureStore) UpdateAuthIdentity(identity model.AuthIdentity) (model.AuthIdentity, error) {
 	return s.inner.UpdateAuthIdentity(identity)
 }
+func (s *SecureStore) ListAdminIdentityProfilesChecked() ([]model.AdminIdentityProfile, error) {
+	return s.inner.ListAdminIdentityProfilesChecked()
+}
+
 func (s *SecureStore) ListAdminIdentityProfiles() []model.AdminIdentityProfile {
 	return s.inner.ListAdminIdentityProfiles()
 }

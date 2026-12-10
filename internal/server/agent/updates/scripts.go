@@ -1,12 +1,17 @@
 package updates
 
 import (
+	"bytes"
+	"compress/zlib"
+	"context"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning/uninstall"
@@ -52,7 +57,74 @@ func LaunchScript(p Plan, base string) (string, error) {
 	source += "\nimport base64\nwith life.locked():\n    launch(json.loads(base64.b64decode('" + base64.StdEncoding.EncodeToString(raw) + "')), " + string(url) + ", " + string(executor) + ", " + string(lifecycle) + ")\n"
 	return pythonScript(source), nil
 }
+
+// Every poll must also work during an interrupted launch, before on-host scripts exist.
+var controlSource = sync.OnceValue(func() string {
+	var payload bytes.Buffer
+	w := zlib.NewWriter(&payload)
+	lifecycle, _ := json.Marshal(uninstall.PythonSource())
+	_, _ = w.Write([]byte("import sys,types\nlifecycle=types.ModuleType('lifecycle')\nexec(" + string(lifecycle) + ",lifecycle.__dict__)\nsys.modules['lifecycle']=lifecycle\n" + executorSource))
+	_ = w.Close()
+	return "import base64,zlib\nexec(zlib.decompress(base64.b64decode('" + base64.StdEncoding.EncodeToString(payload.Bytes()) + "')))"
+})
+
+const missingControlSource = "LAZGATE_CONTROL_SOURCE_REQUIRED"
+
+// Launch saves these two files before starting the worker. Execute only the
+// exact verified bytes, including when a panel upgrade overlaps a remote job.
+var pageSource = sync.OnceValue(func() string {
+	lifecycle := uninstall.PythonSource()
+	return fmt.Sprintf(`import hashlib, pathlib, sys, types
+directory = pathlib.Path('/var/lib/lazgate/updates', sys.argv[2])
+def verified(name, size, checksum):
+    try:
+        with (directory / name).open('rb') as stream:
+            body = stream.read(size + 1)
+    except FileNotFoundError:
+        return None
+    if len(body) == size and hashlib.sha256(body).hexdigest() == checksum:
+        return body
+executor = verified('executor.py', %d, '%x')
+lifecycle = verified('lifecycle.py', %d, '%x')
+if executor is None or lifecycle is None:
+    print('%s')
+else:
+    module = types.ModuleType('lifecycle')
+    exec(lifecycle, module.__dict__)
+    sys.modules['lifecycle'] = module
+    exec(executor)
+`, len(executorSource), sha256.Sum256([]byte(executorSource)), len(lifecycle), sha256.Sum256([]byte(lifecycle)), missingControlSource)
+})
+
 func ControlScript(id util.UUID, action string, through ...int64) (string, error) {
+	if action == "observe" || action == "journal-ack" {
+		return controlScript(pageSource(), id, action, through...)
+	}
+	return StandaloneControlScript(id, action, through...)
+}
+
+// StandaloneControlScript also observes preparations that predate the installed scripts.
+func StandaloneControlScript(id util.UUID, action string, through ...int64) (string, error) {
+	return controlScript(controlSource(), id, action, through...)
+}
+
+func (s *Service) ReadJournalPage(ctx context.Context, node, id util.UUID, action string, through ...int64) (string, error) {
+	script, err := ControlScript(id, action, through...)
+	if err != nil {
+		return "", err
+	}
+	out, err := s.Run(ctx, node, script)
+	if err != nil || strings.TrimSpace(out) != missingControlSource {
+		return out, err
+	}
+	script, err = StandaloneControlScript(id, action, through...)
+	if err != nil {
+		return "", err
+	}
+	return s.Run(ctx, node, script)
+}
+
+func controlScript(source string, id util.UUID, action string, through ...int64) (string, error) {
 	if id.IsZero() {
 		return "", errors.New("missing update identity")
 	}
@@ -61,12 +133,12 @@ func ControlScript(id util.UUID, action string, through ...int64) (string, error
 		if len(through) != 1 || through[0] < 0 {
 			return "", errors.New("invalid journal acknowledgement")
 		}
-		return pythonScript(pythonSource(), "journal-ack", id.String(), fmt.Sprint(through[0])), nil
+		return pythonScript(source, "journal-ack", id.String(), fmt.Sprint(through[0])), nil
 	case "observe", "confirm", "ack", "receipt", "fail-confirmation":
 	default:
 		return "", errors.New("unsupported update control action")
 	}
-	return pythonScript(pythonSource(), action, id.String()), nil
+	return pythonScript(source, action, id.String()), nil
 }
 
 func ResumeScript(id, attempt util.UUID) (string, error) {
@@ -85,5 +157,5 @@ func AttemptControlScript(id, attempt util.UUID, action string) (string, error) 
 	default:
 		return "", errors.New("unsupported attempt control action")
 	}
-	return pythonScript(pythonSource(), action, id.String(), attempt.String()), nil
+	return pythonScript(controlSource(), action, id.String(), attempt.String()), nil
 }

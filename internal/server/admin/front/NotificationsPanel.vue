@@ -38,7 +38,7 @@ watch(unread,()=>load());watch(session.notificationsRevision,()=>load());onMount
  <div class="notification-list" :aria-busy="loading">
   <ElEmpty v-if="!items.length&&loaded" :description="uiText('No notifications')" :image-size="48" />
   <article v-for="item in items" :key="item.id" :class="{'is-unread':!item.read}">
-   <ElButton text class="notification-link" :disabled="mutating" @click="read(item)"><span><strong>{{notificationTitle(item)}}</strong><span>{{notificationSubject(item)}}</span><time>{{formatDateTime(item.created_ms,locale)}}</time></span><ChevronRight :size="16" aria-hidden="true" /></ElButton>
+   <ElButton text class="notification-link" :disabled="mutating" @click="read(item)"><span><span v-if="item.kind==='release'" class="release-notice">{{uiText('New version available')}} <strong>{{item.subject}}</strong></span><template v-else><strong>{{notificationTitle(item)}}</strong><span>{{notificationSubject(item)}}</span></template><time>{{formatDateTime(item.created_ms,locale)}}</time></span><ChevronRight :size="16" aria-hidden="true" /></ElButton>
    <span v-if="!item.read" class="unread-label">{{uiText(message("Unread", "notification"))}}</span>
   </article>
   <ElButton v-if="more" :loading="loading" @click="load(true)">{{uiText("Show more")}}</ElButton>
@@ -52,4 +52,5 @@ watch(unread,()=>load());watch(session.notificationsRevision,()=>load());onMount
 .notification-tools{margin:8px 0;}.notification-list{max-height: min(60vh, 520px);overflow-y:auto;}
 article{border-bottom:1px solid var(--el-border-color-lighter);padding:8px 0;}article.is-unread{border-left:2px solid var(--el-color-primary);padding-left:8px;}
 .notification-link{width:100%;height:auto;padding:4px;text-align:left;white-space:normal;}.notification-link :deep(>span){display:flex;width:100%;justify-content:space-between;gap:8px;}.notification-link span span,.notification-link strong,.notification-link time{display:block;overflow-wrap:anywhere;line-height:1.5;}.notification-link svg{flex-shrink:0;}.notification-link time,.unread-label{font-size:12px;color:var(--el-text-color-secondary);}.unread-label{padding-left:4px;}
+.notification-link .release-notice strong{display:inline}
 </style>

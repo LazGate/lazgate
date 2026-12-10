@@ -1,7 +1,7 @@
 import { uiText } from '@shared/uiText';
 import { problemSubject, problemTitle, type Problem } from './administration/problems';
 export interface Notification {
- id:string; kind:string; phase:'opened'|'resolved'|'restored'; subject:string;
+ id:string; kind:string; phase:'opened'|'resolved'|'restored'|'available'; subject:string;
  problem_id?:string; node_id?:string; operation_id?:string; created_ms:number; read:boolean;
 }
 export function notificationTitle(n:Notification):string {
@@ -11,6 +11,7 @@ export function notificationTitle(n:Notification):string {
 }
 export const notificationSubject=(n:Notification)=>problemSubject(n as unknown as Problem);
 export function notificationPath(n:Notification):string {
+ if(n.kind==='release')return '/administration/updates';
  if(n.operation_id)return `/nodes/operations/${encodeURIComponent(n.operation_id)}`;
  if(n.node_id)return `/nodes/${encodeURIComponent(n.node_id)}`;
  return n.problem_id?`/administration?problem=${encodeURIComponent(n.problem_id)}`:'/administration';

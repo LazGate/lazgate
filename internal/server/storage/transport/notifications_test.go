@@ -143,6 +143,7 @@ func TestPostgresNotifications(t *testing.T) {
 		t.Fatal(e)
 	}
 	testNotificationsLifecycle(t, q, s)
+	testCatalogAndReleaseNotifications(t, q, s)
 }
 
 func TestNotificationsAtomicWithProblems(t *testing.T) {

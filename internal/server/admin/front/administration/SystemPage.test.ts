@@ -41,9 +41,10 @@ it.each(['ru', 'en'] as const)('shows real summary, honest placeholders and refr
   await vi.waitFor(() => expect(json).toHaveBeenCalledTimes(11));
 });
 
-it('hides management actions from a viewer', async () => {
+it('shows only the updates summary in the viewer menu', async () => {
   const { host } = await mount('en', false);
-  expect(host.querySelector('[aria-label="Actions"]')).toBeNull();
+  host.querySelector<HTMLButtonElement>('[aria-label="Actions"]')!.click();
+  await vi.waitFor(() => expect(Array.from(document.querySelectorAll('[role="menuitem"]'), item => item.textContent?.trim())).toEqual(['Updates']));
 });
 
 it('returns from administration to the dashboard', async () => {

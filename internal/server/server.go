@@ -118,16 +118,28 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 	if !ok {
 		return nil, errors.New("server operation journal is required")
 	}
-	if publisher, ok := completer.(interface{ SetOperationRecipients(func() []util.UUID) }); ok {
-		publisher.SetOperationRecipients(func() []util.UUID {
-			var recipients []util.UUID
-			for _, admin := range st.ListAdminIdentityProfiles() {
-				principal := adminauthsvc.Principal{Permissions: adminauthsvc.PermissionsForRole(adminauthsvc.Role(admin.Profile.Role))}
-				if admin.Identity.Status == model.StatusActive && admin.Profile.Status == model.StatusActive && adminauthsvc.HasPermission(principal, adminauthsvc.PermissionAdminRead) {
-					recipients = append(recipients, admin.Identity.ID)
-				}
+	recipients := func(profiles []model.AdminIdentityProfile) []util.UUID {
+		var ids []util.UUID
+		for _, admin := range profiles {
+			principal := adminauthsvc.Principal{Permissions: adminauthsvc.PermissionsForRole(adminauthsvc.Role(admin.Profile.Role))}
+			if admin.Identity.Status == model.StatusActive && admin.Profile.Status == model.StatusActive && adminauthsvc.HasPermission(principal, adminauthsvc.PermissionAdminRead) {
+				ids = append(ids, admin.Identity.ID)
 			}
-			return recipients
+		}
+		return ids
+	}
+	if publisher, ok := completer.(interface{ SetOperationRecipients(func() []util.UUID) }); ok {
+		publisher.SetOperationRecipients(func() []util.UUID { return recipients(st.ListAdminIdentityProfiles()) })
+	}
+	if publisher, ok := completer.(interface {
+		SetReleaseRecipients(func() ([]util.UUID, error))
+	}); ok {
+		publisher.SetReleaseRecipients(func() ([]util.UUID, error) {
+			profiles, err := st.ListAdminIdentityProfilesChecked()
+			if err != nil {
+				return nil, err
+			}
+			return recipients(profiles), nil
 		})
 	}
 	nodeInstall := agenthysteria.NewInstaller(st)
@@ -193,16 +205,22 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 	worker.Register("awg.install.bootstrap", workqueue.BootstrapHandlerFunc(awgInstall.HandleBootstrap))
 	worker.Register("masque.install.bootstrap", workqueue.BootstrapHandlerFunc(masqueInstall.HandleBootstrap))
 	worker.Register(workqueue.InstallSystem, workqueue.InstallSystemHandler{Trust: st})
-	releaseService := &updates.Service{Store: st, Source: updates.Source{Base: cfg.AgentDownloadBase}, ServerVersion: cfg.SystemInfo.Version, ConfirmMasque: masqueInstall.ConfirmConfiguration, ConfirmHysteria: (agenthysteria.SettingsOperation{Store: st, Hub: hysteriaAgent}).ConfirmInstalled, ConfirmAmnezia: (agentamnezia.SettingsOperation{Store: st, Hub: amneziaAgent}).ConfirmInstalled}
+	releaseService := &updates.Service{ReleaseCompleted: make(chan struct{}, 1), Store: st, Source: updates.Source{Base: cfg.AgentDownloadBase}, ServerVersion: cfg.SystemInfo.Version, ConfirmMasque: masqueInstall.ConfirmConfiguration, ConfirmHysteria: (agenthysteria.SettingsOperation{Store: st, Hub: hysteriaAgent}).ConfirmInstalled, ConfirmAmnezia: (agentamnezia.SettingsOperation{Store: st, Hub: amneziaAgent}).ConfirmInstalled}
+	releaseService.Catalog, _ = completer.(updates.CatalogStore)
 	releaseJournal, _ := completer.(provisioning.ActionRecorder)
-	for _, step := range []string{workqueue.ReleaseNotStarted, workqueue.ReleaseResume, workqueue.ReleaseLaunch, workqueue.ReleaseObserve, workqueue.ReleaseConfirm, workqueue.ReleaseAck} {
-		worker.Register(step, workqueue.ReleaseUpdateHandler{Service: releaseService, Journal: releaseJournal})
+	for _, step := range []string{workqueue.ReleaseAdmission, workqueue.ReleaseNotStarted, workqueue.ReleaseResume, workqueue.ReleaseLaunch, workqueue.ReleaseObserve, workqueue.ReleaseConfirm, workqueue.ReleaseAck} {
+		worker.Register(step, workqueue.ReleaseUpdateHandler{Service: releaseService, Journal: releaseJournal, Operations: operations})
 	}
 	markerJournal, ok := completer.(workqueue.MarkerJournal)
 	if !ok {
 		return nil, errors.New("operation marker journal is required")
 	}
-	worker.Markers = &workqueue.RemoteMarkers{Journal: markerJournal, Store: st}
+	worker.Markers = &workqueue.RemoteMarkers{Journal: markerJournal, Store: st, ReleaseCompleted: func() {
+		select {
+		case releaseService.ReleaseCompleted <- struct{}{}:
+		default:
+		}
+	}}
 	worker.Register(workqueue.FinishOperationMarker, worker.Markers)
 	worker.Reconcile = agentSettingsHandler.Reconcile
 	worker.Problems = problemStore
@@ -329,6 +347,10 @@ func (s *Server) RunWorkers(ctx context.Context) <-chan struct{} {
 	go func() {
 		defer close(done)
 		var wg sync.WaitGroup
+		if s.updates != nil && s.updates.Catalog != nil {
+			wg.Add(1)
+			go func() { defer wg.Done(); s.updates.RunCatalog(ctx) }()
+		}
 		if s.availability != nil {
 			wg.Add(1)
 			go func() { defer wg.Done(); s.availability.Run(ctx) }()
