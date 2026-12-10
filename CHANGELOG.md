@@ -2,6 +2,20 @@
 
 [English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
 
+## 0.1.9
+
+### Changed
+
+- The update log identifies the service being stopped, the systemd configuration
+  files being checked, and the executable being replaced. New entries that
+  compare component versions also show the expected version.
+- Action cards show the server address, user, and execution method together.
+  Panel updates record the IP address of the panel’s outgoing interface. Older
+  entries recorded as `localhost` display `127.0.0.1`.
+- Expanding a command result shows short output immediately. When only a
+  preview is shown, **Full output** expands the log in the card. The link can
+  also be opened in a separate tab and the text saved from the browser.
+
 ## 0.1.8
 
 ### Added
