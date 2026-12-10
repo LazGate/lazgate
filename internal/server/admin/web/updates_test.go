@@ -184,7 +184,7 @@ func TestReleaseSummaryPermissions(t *testing.T) {
 		for _, tc := range []struct {
 			method, path string
 			want         int
-		}{{"GET", "/updates", 200}, {"GET", "/updates?inspect=panel", 403}, {"GET", "/updates?inspect=" + util.New().String(), 403}, {"POST", "/updates", 403}} {
+		}{{"GET", "/updates", 200}, {"GET", "/updates?inspect=panel", 403}, {"GET", "/updates?inspect=" + util.New().String(), 403}, {"POST", "/updates", 403}, {"POST", "/updates?check=1", 403}} {
 			r := httptest.NewRequest(tc.method, tc.path, nil)
 			w := httptest.NewRecorder()
 			a.releaseUpdates(w, r.WithContext(admin.WithPrincipal(r.Context(), admin.Principal{Role: role, Permissions: admin.PermissionsForRole(role)})))

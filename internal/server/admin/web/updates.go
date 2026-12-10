@@ -75,6 +75,14 @@ func (a *App) releaseUpdates(w http.ResponseWriter, r *http.Request) {
 		httpx.JSON(w, 200, map[string]any{"catalog": cat, "nodes": nodes, "releases": versions})
 		return
 	}
+	if r.Method == http.MethodPost && r.URL.Query().Has("check") {
+		if err := a.updates.CheckNow(r.Context()); err != nil {
+			httpx.Error(w, http.StatusServiceUnavailable, "Release catalog check failed")
+			return
+		}
+		httpx.JSON(w, http.StatusOK, map[string]bool{"checked": true})
+		return
+	}
 	var input struct {
 		updateChoice
 		Targets []updateChoice `json:"targets"`

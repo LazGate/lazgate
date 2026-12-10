@@ -25,17 +25,19 @@ type Store interface {
 	GetAmneziaWGNodeConfig(util.UUID) (model.AmneziaWGNodeConfig, error)
 }
 type Service struct {
-	ReleaseCompleted chan struct{}
-	panelMu          sync.Mutex
-	runningRelease   string
-	Catalog          CatalogStore
-	Store            Store
-	Source           Source
-	ServerVersion    string
-	RunRemote        func(context.Context, util.UUID, string) (string, error)
-	ConfirmMasque    func(context.Context, util.UUID, util.UUID) error
-	ConfirmHysteria  func(context.Context, util.UUID, util.UUID) error
-	ConfirmAmnezia   func(context.Context, util.UUID, util.UUID) error
+	ReleaseCompleted  chan struct{}
+	catalogChecksOnce sync.Once
+	catalogChecks     chan chan error
+	panelMu           sync.Mutex
+	runningRelease    string
+	Catalog           CatalogStore
+	Store             Store
+	Source            Source
+	ServerVersion     string
+	RunRemote         func(context.Context, util.UUID, string) (string, error)
+	ConfirmMasque     func(context.Context, util.UUID, util.UUID) error
+	ConfirmHysteria   func(context.Context, util.UUID, util.UUID) error
+	ConfirmAmnezia    func(context.Context, util.UUID, util.UUID) error
 }
 
 func (s *Service) Run(ctx context.Context, node util.UUID, script string) (string, error) {

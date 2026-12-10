@@ -19,10 +19,7 @@ async function mount(currentPanelSupportsLower = false, journal: object[] = [], 
   let finish!: () => void;
   const slow = new Promise<void>(resolve => {finish=resolve});
   const json = vi.fn(async (path:string, req?:{method?:string;body?:{targets:{node_id:string|null;version:string}[]}}):Promise<unknown> => {
-    if (path === '/updates?summary=1') {
-      pending=false;
-      return {catalog:{checked_ms:1, panel:{current:'0.1.5',available:'0.1.7'}}};
-    }
+    if (path === '/updates?check=1' && req?.method === 'POST') {pending=false;return {checked:true}}
     if (path === '/nodes/operations?kind=release') return [...journal];
     if (req?.method === 'POST') return req.body!.targets.map((c,i) => ({
       id:String(i), components:[], order:[], node_ids:c.node_id?['a','b']:[],
@@ -123,63 +120,65 @@ it('reinspects shared host rows when an active release drops out of the journal 
   }
 });
 
-it.each([true,false])('refreshes after the first catalog check (readOnly=%s)', async readOnly => {
+it.each([true,false])('leaves a pending catalog idle until a user action (readOnly=%s)', async readOnly => {
   vi.useFakeTimers();
-  const {el,json,finish,operationsRevision}=await mount(false,[],{readOnly,pending:true});
+  const {el,json,finish}=await mount(false,[],{readOnly,pending:true});
   finish();
-  await nextTick();
+  await vi.advanceTimersByTimeAsync(0);
   expect(el.textContent).toContain('Успешных проверок релизов ещё не было');
-  await vi.advanceTimersByTimeAsync(3000);
-  expect(el.textContent).not.toContain('Успешных проверок релизов ещё не было');
-  operationsRevision.value++;
-  await nextTick();
+  const count = json.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(json.mock.calls).toHaveLength(count);
+  const check = [...el.querySelectorAll('button')].find(b => b.textContent?.includes('Проверить сейчас'));
   if (readOnly) {
-    expect(el.querySelector('strong')?.textContent).toBe('0.1.7');
-    expect(el.querySelector('select')).toBeNull();
-    expect(json.mock.calls.map(([url])=>url)).toEqual(['/updates','/updates?summary=1']);
+    expect(check).toBeUndefined();
   } else {
-    expect(json.mock.calls.filter(([url])=>url==='/updates?inspect=panel')).toHaveLength(2);
+    check!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(json).toHaveBeenCalledWith('/updates?check=1', expect.objectContaining({method:'POST'}));
+    expect(el.textContent).not.toContain('Успешных проверок релизов ещё не было');
   }
-  await vi.advanceTimersByTimeAsync(6000);
-  expect(json.mock.calls.filter(([url])=>url==='/updates?summary=1')).toHaveLength(1);
 });
 
 it('reloads changed catalog options and keeps a supported manual choice', async () => {
   vi.useFakeTimers();
-  const {json,select,pick,finish}=await mount();
+  const {el,json,select,pick,finish}=await mount();
   finish();
   await pick('a','0.1.6');
   const original=json.getMockImplementation()!;
   const catalog={checked_ms:2, panel:{current:'0.1.5',available:'0.1.8'}};
   json.mockImplementation(async (path, req) => {
-    if(path==='/updates?summary=1') return {catalog};
     if(path==='/updates') return {catalog,nodes:[{id:'a',name:'Берлин'}]};
     if(path==='/updates?inspect=panel') return {host_id:'local',current:'0.1.5',options:[{...options[0],version:'0.1.8'},...options]};
     if(path==='/updates?inspect=a') return {host_id:'shared',current:'0.1.4',options:options.map(o=>({...o,panels:['0.1.8']}))};
     return original(path,req);
   });
-  await vi.advanceTimersByTimeAsync(30000);
+  const check = [...el.querySelectorAll('button')].find(b => b.textContent?.includes('Проверить сейчас'))!;
+  check.click();
+  await vi.advanceTimersByTimeAsync(0);
   expect(select('panel').value).toBe('0.1.8');
   expect(select('a').value).toBe('0.1.6');
   await vi.advanceTimersByTimeAsync(30000);
   expect(json.mock.calls.filter(([url])=>url==='/updates?inspect=panel')).toHaveLength(2);
 });
 
-it('retains the last table and keyboard focus while retrying a failed background refresh', async () => {
+it('reloads the saved table after a failed manual check and waits for another action', async () => {
   vi.useFakeTimers();
-  const {json,select,finish}=await mount();
+  const {el,json,select,finish}=await mount();
   finish();
-  select('panel').focus();
   const original=json.getMockImplementation()!;
-  let fail=true;
   json.mockImplementation(async (path, req)=>{
-    if (path === '/updates' && fail) {fail=false;throw new Error('offline')}
+    if (path === '/updates?check=1') throw new Error('offline');
     return original(path,req);
   });
-  await vi.advanceTimersByTimeAsync(30000);
+  const button = [...el.querySelectorAll('button')].find(b => b.textContent?.includes('Проверить сейчас'))!;
+  button.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(button.disabled).toBe(false);
+  expect(el.textContent).toContain('Не удалось выполнить запрос');
   expect(select('panel').value).toBe('0.1.7');
-  expect(document.activeElement).toBe(select('panel'));
-  await vi.advanceTimersByTimeAsync(3000);
-  expect(json.mock.calls.filter(([path])=>path==='/updates')).toHaveLength(3);
-  expect(document.activeElement).toBe(select('panel'));
+  expect(json.mock.calls.filter(([path])=>path==='/updates')).toHaveLength(2);
+  const count = json.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(json.mock.calls).toHaveLength(count);
 });

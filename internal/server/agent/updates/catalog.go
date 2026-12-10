@@ -262,6 +262,27 @@ func (s *Service) refresh(ctx context.Context) (string, error) {
 	return s.savePanelSummary(ctx, cat)
 }
 
+func (s *Service) catalogCheckRequests() chan chan error {
+	s.catalogChecksOnce.Do(func() { s.catalogChecks = make(chan chan error) })
+	return s.catalogChecks
+}
+
+// CheckNow uses the catalog worker so scheduled and manual checks share retry and notification state.
+func (s *Service) CheckNow(ctx context.Context) error {
+	result := make(chan error, 1)
+	select {
+	case s.catalogCheckRequests() <- result:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case err := <-result:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (s *Service) RunCatalog(ctx context.Context) {
 	daily := time.NewTicker(24 * time.Hour)
 	defer daily.Stop()
@@ -277,7 +298,7 @@ func (s *Service) RunCatalog(ctx context.Context) {
 			}
 		}
 	}
-	check := func() {
+	check := func() error {
 		sourceRetry = nil
 		version, err := s.refresh(ctx)
 		if err != nil {
@@ -290,10 +311,11 @@ func (s *Service) RunCatalog(ctx context.Context) {
 				summaryRetry = time.After(time.Minute)
 			}
 			slog.Warn("release check failed", "error", err)
-			return
+			return err
 		}
 		summaryRetry = nil
 		deliver(version)
+		return nil
 	}
 	rebuild := func() {
 		notifyRetry = nil
@@ -316,6 +338,8 @@ func (s *Service) RunCatalog(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case result := <-s.catalogCheckRequests():
+			result <- check()
 		case <-daily.C:
 			check()
 		case <-sourceRetry:

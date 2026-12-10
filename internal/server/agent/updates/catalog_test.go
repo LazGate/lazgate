@@ -96,14 +96,17 @@ func TestCatalogScheduleAndPageReads(t *testing.T) {
 				t.Fatal(cat, err)
 			}
 		}
+		if err := svc.CheckNow(ctx); err != nil {
+			t.Fatal(err)
+		}
 		time.Sleep(24*time.Hour - time.Second)
 		synctest.Wait()
-		if cache.requests.Load() != 1 || cache.checks.Load() != 1 {
+		if cache.requests.Load() != 2 || cache.checks.Load() != 2 {
 			t.Fatal(cache)
 		}
 		time.Sleep(time.Second)
 		synctest.Wait()
-		if cache.requests.Load() != 2 || cache.checks.Load() != 2 {
+		if cache.requests.Load() != 3 || cache.checks.Load() != 3 {
 			t.Fatal(cache)
 		}
 	})

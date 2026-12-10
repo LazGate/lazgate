@@ -114,7 +114,7 @@ installation before enabling cleanup and preserves unrecognized resources.
 For a native installation, set the mirror using `LAZ_AGENT_DOWNLOAD_BASE` in the root-owned `/opt/lazgate/.env`. Restart both `lazgate.service` and `lazgate-updater.service` after changing the address.
 
 The panel checks the release catalog on startup and every 24 hours. The page
-shows the last successful check. While open, it checks the saved catalog every 30 seconds and keeps each selected version while it remains compatible. If a release descriptor is invalid, releases with valid descriptors remain available. A notification opens the table when a
+shows the last successful check. **Check now** runs the same check on demand, including notifications. When it finishes, the page reloads the table and keeps compatible selections. If a release descriptor is invalid, releases with valid descriptors remain available. A notification opens the table when a
 compatible panel update becomes available.
 
 If SSH disconnects during the check before launch, select **Continue** to check the VPS against the approved plan again. If its inventory has changed, prepare a new plan. After a VPS reboot, check

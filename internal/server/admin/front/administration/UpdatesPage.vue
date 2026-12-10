@@ -36,7 +36,8 @@ const review = ref<{targets: Choice[]; plans: Plan[]; skipped: string[]; names: 
 const dialog = ref(false);
 let request: AbortController | undefined;
 let journalRequest: AbortController | undefined;
-let catalogTimer: ReturnType<typeof setTimeout> | undefined;
+let checkRequest: AbortController | undefined;
+const checking = ref(false);
 const display = (version?: string) => version?.replace(/^v/, '') || '—';
 const host = (id: string) => id === panelID ? panelID : inspections.value[id]?.host_id || id;
 function selected(id: string, options: Option[]) {
@@ -84,33 +85,31 @@ async function loadJournal() {
     }
   } catch (e) { if (!signal.aborted) journalError.value = publicError(e,t) }
 }
-function watchCatalog(signal: AbortSignal) {
-  const previous = catalog.value;
-  const pending = !previous?.checked_ms && !previous?.error && !previous?.check_failed;
-  catalogTimer = setTimeout(async () => {
-    try {
-      const {catalog: result} = await session.json<{catalog: Catalog}>('/updates?summary=1', {signal});
-      if (signal.aborted) return;
-      const changed = result.checked_ms !== previous?.checked_ms ||
-        !!result.check_failed !== !!(previous?.error || previous?.check_failed) ||
-        result.panel?.current !== previous?.panel?.current ||
-        result.panel?.available !== previous?.panel?.available ||
-        !!result.panel?.inspection_failed !== !!previous?.panel?.inspection_failed;
-      if (changed && canManage.value) { void load(); return }
-      if (!canManage.value) catalog.value = result;
-    } catch { if (signal.aborted) return }
-    watchCatalog(signal);
-  }, pending ? 3000 : 30000);
+async function checkNow() {
+  if (checking.value || busy.value) return;
+  checking.value = true;
+  checkRequest = new AbortController();
+  const {signal} = checkRequest;
+  let failure = '';
+  try {
+    await session.json('/updates?check=1', {method:'POST', signal});
+  } catch (e) {
+    failure = publicError(e,t);
+  }
+  if (signal.aborted) return;
+  try {
+    await load();
+    if (failure && !signal.aborted) error.value = failure;
+  } finally { checking.value = false }
 }
 async function load() {
-  clearTimeout(catalogTimer); request?.abort(); request = new AbortController();
+  request?.abort(); request = new AbortController();
   const {signal} = request;
   loading.value = true; error.value = '';
   try {
     const data = await session.json<{catalog: Catalog; nodes: Target[]}>('/updates', {signal});
     if (signal.aborted) return;
     catalog.value = data.catalog;
-    watchCatalog(signal);
     if (!canManage.value) return;
     targets.value = [{id:panelID, name:serviceName.value}, ...(data.nodes || [])];
     await nextTick(); focusNode();
@@ -135,7 +134,7 @@ async function load() {
       }
     }
   } catch(e) {
-    if (!signal.aborted) { error.value = publicError(e,t); clearTimeout(catalogTimer); catalogTimer = setTimeout(load, 3000) }
+    if (!signal.aborted) error.value = publicError(e,t);
   }
   finally { if (!signal.aborted) loading.value = false }
 }
@@ -174,11 +173,12 @@ async function start() {
 watch(()=>route.query.node_id,focusNode);
 watch(session.operationsRevision, loadJournal);
 onMounted(()=>{void load();void loadJournal()});
-onUnmounted(()=>{clearTimeout(catalogTimer);request?.abort(); journalRequest?.abort()});
+onUnmounted(()=>{checkRequest?.abort(); request?.abort(); journalRequest?.abort()});
 </script>
 <template>
-  <PageHeader :title="uiText('Updates')" back="/administration" refresh :loading="loading" :disabled="busy" @refresh="load" />
+  <PageHeader :title="uiText('Updates')" back="/administration" :refresh="!canManage" :loading="loading" :disabled="busy" @refresh="load" />
   <ElAlert v-if="error || journalError" :title="error || journalError" type="error" :closable="false" />
+  <ElButton v-if="canManage" :loading="checking" :disabled="busy" @click="checkNow">{{ uiText('Check now') }}</ElButton>
   <p v-if="catalog">{{ catalog.checked_ms ? uiText('Last successful release check: {time}', {time:formatDateTime(catalog.checked_ms)}) : uiText('No successful release check yet') }}</p>
   <ElAlert v-if="catalog?.error" :title="catalog.error" type="warning" :closable="false" />
   <ElAlert v-if="catalog?.check_failed" :title="uiText('Release catalog check failed')" type="warning" :closable="false" />
@@ -189,7 +189,7 @@ onUnmounted(()=>{clearTimeout(catalogTimer);request?.abort(); journalRequest?.ab
     <p v-else-if="catalog?.checked_ms">{{ uiText('No updates available') }}</p>
   </template>
   <template v-else>
-  <ElButton type="primary" :disabled="loading || busy || !eligible.length" @click="prepare(eligible,true)">{{ uiText('Update all') }}</ElButton>
+  <ElButton type="primary" :disabled="checking || loading || busy || !eligible.length" @click="prepare(eligible,true)">{{ uiText('Update all') }}</ElButton>
   <div class="table-wrap">
     <table>
       <thead><tr><th>{{ uiText('Update target') }}</th><th>{{ uiText('Current version') }}</th><th>{{ uiText('New version') }}</th><th>{{ uiText('Action') }}</th></tr></thead>
@@ -211,7 +211,7 @@ onUnmounted(()=>{clearTimeout(catalogTimer);request?.abort(); journalRequest?.ab
           <RouterLink v-if="active(row.id)" :to="'/nodes/operations/'+active(row.id)!.id">{{ operationState(active(row.id)!.state) }}</RouterLink>
           <ElButton v-else-if="inspections[row.id]?.error" :disabled="loading || busy" @click="load">{{ uiText('Check again') }}</ElButton>
           <template v-else-if="selected(row.id,options(row.id))">
-            <ElButton :disabled="busy || !selected(row.id,options(row.id))?.immediate" @click="prepare([row])">{{ uiText('Update now') }}</ElButton>
+            <ElButton :disabled="checking || busy || !selected(row.id,options(row.id))?.immediate" @click="prepare([row])">{{ uiText('Update now') }}</ElButton>
             <small v-if="!selected(row.id,options(row.id))?.immediate">{{ uiText('First update “{name}” to {version}',{name:serviceName,version:display(panel?.version)}) }}</small>
           </template>
         </td>
