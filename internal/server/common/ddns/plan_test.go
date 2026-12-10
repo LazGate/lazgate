@@ -429,3 +429,16 @@ func TestPreviewRefreshRejectsChangedIdentityAndStartedPlans(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallationPreviewRejectsReservedNameBeforeAndAfterConfirmation(t *testing.T) {
+	s, st, _, in := planFixture()
+	ctx := context.Background()
+	p := confirm(t, s, in)
+	st.host = &Host{Name: p.Name, EntryID: in.EntryID, NodeID: util.New()}
+	if _, err := s.InstallationPreview(ctx, in); !errors.Is(err, ErrInstallationNameReserved) {
+		t.Fatalf("preview of reserved name: %v", err)
+	}
+	if err := s.CheckPreview(ctx, in, p.Target); !errors.Is(err, ErrInstallationNameReserved) {
+		t.Fatalf("check after confirmation: %v", err)
+	}
+}

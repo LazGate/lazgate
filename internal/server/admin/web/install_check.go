@@ -21,6 +21,7 @@ import (
 	masquenative "laz/internal/server/agent/masque/native"
 	"laz/internal/server/agent/preflight"
 	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/common/ddns"
 	"laz/internal/server/common/model"
 )
 
@@ -285,7 +286,11 @@ func (a *App) writeInstallationCheck(w http.ResponseWriter, r *http.Request, p p
 		if err == nil {
 			err = a.networkDNS().CheckPreview(ctx, &resolved, p.SSH.Host)
 		}
-		report.Add(preflight.Check{ID: "ddns-plan", Title: "План DNS", Recommendation: "Обновите просмотр имени и подтвердите план изменений адресов."}, err)
+		recommendation := "Обновите просмотр имени и подтвердите план изменений адресов."
+		if errors.Is(err, ddns.ErrInstallationNameReserved) {
+			recommendation = "Проверьте, какой установке принадлежит имя, или выберите другое имя."
+		}
+		report.Add(preflight.Check{ID: "ddns-plan", Title: "План DNS", Recommendation: recommendation}, err)
 	}
 	a.saveInstallationCheck(w, r, report, input)
 }

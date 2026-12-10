@@ -196,7 +196,11 @@ func (a *App) ddnsInspectInstallation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	plan, err := a.ddns.Preview(ctx, &in.Installation)
+	preview := a.ddns.Preview
+	if in.SSH != nil {
+		preview = a.ddns.InstallationPreview
+	}
+	plan, err := preview(ctx, &in.Installation)
 	if err != nil {
 		ddnsError(w, err)
 		return

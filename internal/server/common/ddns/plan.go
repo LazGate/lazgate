@@ -156,6 +156,26 @@ func stateAfter(state []Record, action Action) []Record {
 	}
 	return append(out, action.After...)
 }
+var ErrInstallationNameReserved = errors.New("DDNS: имя уже зарезервировано в LazGate")
+
+// InstallationPreview checks local ownership before offering a new installation plan.
+func (s *Service) InstallationPreview(ctx context.Context, in *Installation) (Plan, error) {
+	name, err := s.InstallationName(ctx, in)
+	if err != nil {
+		return Plan{}, err
+	}
+	if hs, ok := s.store.(EditableHostStore); ok {
+		host, err := hs.GetDDNSHost(ctx, name)
+		if err != nil {
+			return Plan{}, err
+		}
+		if host != nil {
+			return Plan{}, fmt.Errorf("%w: %s", ErrInstallationNameReserved, name)
+		}
+	}
+	return s.Preview(ctx, in)
+}
+
 func (s *Service) Preview(ctx context.Context, in *Installation) (Plan, error) {
 	name, err := s.InstallationName(ctx, in)
 	if err != nil {
@@ -561,18 +581,9 @@ func (s *Service) refreshPreview(ctx context.Context, in *Installation, target s
 			return Plan{}, fmt.Errorf("%w: изменился целевой сервер", ErrPlanChanged)
 		}
 	}
-	current, err := s.Preview(ctx, in)
+	current, err := s.InstallationPreview(ctx, in)
 	if err != nil {
 		return Plan{}, err
-	}
-	if hs, ok := s.store.(EditableHostStore); ok {
-		h, err := hs.GetDDNSHost(ctx, current.Name)
-		if err != nil {
-			return Plan{}, err
-		}
-		if h != nil {
-			return Plan{}, ErrOccupied
-		}
 	}
 	if in.PlanID.IsZero() {
 		if len(current.Initial) > 0 {
