@@ -1864,8 +1864,7 @@
   "Inspection failed: {names}": "Не удалось обследовать: {names}",
   "Checking…": "Проверяем…",
   "Check again": "Проверить ещё раз",
-  "Clear selection": "Снять выбор",
-  "Select a release": "Выберите релиз",
+  "Do not update": "Не обновлять",
   "Panel compatibility could not be verified": "Не удалось проверить совместимость панели",
   "Release catalog check failed": "Не удалось проверить каталог релизов"
 }

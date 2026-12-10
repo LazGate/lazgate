@@ -74,8 +74,10 @@ it.each(['Enter','click'])('returns to administration from a direct link using %
 });
 
 it('uses the installed panel ceiling when the panel is skipped', async () => {
-  const {el,row,finish,json}=await mount(true);
-  row('panel').querySelector<HTMLButtonElement>('td button')!.click();
+  const {el,row,select,pick,finish,json}=await mount(true);
+  expect(select('panel').value).toBe('0.1.7');
+  await pick('panel','');
+  expect(select('panel').selectedOptions[0]?.textContent).toBe('Не обновлять');
   finish();
   await vi.waitFor(()=>expect(row('c').textContent).toContain('SSH unavailable'));
   expect(row('a').querySelector('select')?.value).toBe('0.1.6');
@@ -84,8 +86,8 @@ it('uses the installed panel ceiling when the panel is skipped', async () => {
   await vi.waitFor(()=>expect(json).toHaveBeenCalledWith('/updates',{method:'POST',body:{panel_version:undefined,targets:[{node_id:'a',version:'0.1.6'}]}}));
 });
 it('disables the batch when clearing the panel removes all server options', async () => {
-  const {el,row,finish}=await mount();
-  row('panel').querySelector<HTMLButtonElement>('td button')!.click();
+  const {el,row,pick,finish}=await mount();
+  await pick('panel','');
   finish();
   await vi.waitFor(()=>expect(row('a').textContent).toContain('Нет доступных обновлений'));
   expect(row('a').querySelector('button')).toBeNull();

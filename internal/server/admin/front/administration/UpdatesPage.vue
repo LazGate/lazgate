@@ -199,11 +199,10 @@ onUnmounted(()=>{checkRequest?.abort(); request?.abort(); journalRequest?.abort(
           <span v-if="active(row.id)?.release_version">{{ display(active(row.id)?.release_version) }}</span>
           <span v-else-if="!inspections[row.id]">{{ uiText('Checking…') }}</span>
           <span v-else-if="inspections[row.id].error">{{ inspections[row.id].error }}</span>
-          <template v-else-if="options(row.id).length"><select :aria-label="uiText('New version for {name}',{name:row.name})" :disabled="busy || !!active(row.id)" :value="selected(row.id,options(row.id))?.version || ''" @change="pick(row.id,($event.target as HTMLSelectElement).value)">
-            <option v-if="row.id===panelID && !panel" disabled hidden value="">{{ uiText('Select a release') }}</option>
+          <select v-else-if="options(row.id).length" :aria-label="uiText('New version for {name}',{name:row.name})" :disabled="busy || !!active(row.id)" :value="selected(row.id,options(row.id))?.version || ''" @change="pick(row.id,($event.target as HTMLSelectElement).value)">
+            <option v-if="row.id===panelID" value="">{{ uiText('Do not update') }}</option>
             <option v-for="o in options(row.id)" :key="o.version" :value="o.version">{{ display(o.version) }}</option>
           </select>
-          <ElButton v-if="row.id===panelID && panel" text :disabled="busy" @click="pick(panelID,'')">{{ uiText('Clear selection') }}</ElButton></template>
           <span v-else-if="catalog?.checked_ms">{{ uiText('No updates available') }}</span>
           <span v-else>—</span>
         </td>
