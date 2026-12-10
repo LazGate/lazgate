@@ -2,6 +2,19 @@
 
 [English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
 
+## 0.1.10
+
+### Added
+
+- In Administration → Updates, users with update management permissions can
+  select **Check now** to check the release catalog and compatibility. The panel
+  sends notifications using the same rules as the daily check.
+
+### Changed
+
+- The open Updates page no longer polls the catalog. After a manual check, the
+  table refreshes and keeps selected versions that are still compatible.
+
 ## 0.1.9
 
 ### Changed
