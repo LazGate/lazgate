@@ -68,11 +68,19 @@ def compile_script(steps):
     return ''.join(output)
 
 
+def release_baseline_tags(repo):
+    # Rewording a commit changes its ID but preserves the entire released tree.
+    git = ['git', '-C', str(repo)]
+    history = set(subprocess.check_output([*git, 'log', '--format=%T', 'HEAD'], text=True).splitlines())
+    tags = subprocess.check_output([*git, 'tag', '--list', 'v*'], text=True).splitlines()
+    return [tag for tag in tags if subprocess.check_output(
+        [*git, 'rev-parse', tag + '^{tree}'], text=True).strip() in history]
+
+
 def check_released(repo, root):
-    # Only releases in this checkout’s ancestry can establish its migration history.
     relative = root.relative_to(repo).as_posix()
     git = ['git', '-C', str(repo)]
-    ancestors = set(subprocess.check_output([*git, 'tag', '--merged', 'HEAD', '--list', 'v*'], text=True).splitlines())
+    ancestors = set(release_baseline_tags(repo))
     tags = subprocess.check_output([*git, 'tag', '--list', 'v*'], text=True).splitlines()
     for tag in tags:
         paths = subprocess.check_output(['git', '-C', str(repo), 'ls-tree', '-r', '--name-only', tag, '--', relative], text=True).splitlines()
