@@ -47,7 +47,7 @@ func (a *App) requireInstallationEgress(requirements *preflight.FirewallRequirem
 	}
 	if target != "" {
 		requirements.Endpoints = append(requirements.Endpoints, provisioning.FirewallEndpoint{
-			Address: target, Reason: "управляющее соединение gRPC агента с LazGate",
+			Address: target, Reason: "Agent management connection to the panel over gRPC",
 		})
 	}
 	if a.agentDownloadBase != "" {
@@ -60,7 +60,7 @@ func (a *App) checkHysteriaInstallation(w http.ResponseWriter, r *http.Request, 
 	p.IPv6, p.DDNS, p.Certificate = in.OutgoingIPv6, in.DDNS, true
 	p.Domain = in.InstallationDomain()
 	p.Dependencies = append(p.Dependencies, provisioning.CertificateDependencies...)
-	p.Commands = append(p.Commands, preflight.Command{ID: "artifacts", Title: "VPN and agent artifacts", Script: provisioning.ArtifactSources(hynative.ArtifactURL, hynative.ReleaseURL+"/hashes.txt", strings.TrimRight(a.agentDownloadBase, "/")+"/lazgate-hysteria-agent-linux-{arch}"), Recommendation: "Publish the matching LazGate companion artifacts and check HTTPS access; curl is required."})
+	p.Commands = append(p.Commands, preflight.Command{ID: "artifacts", Title: "VPN and agent artifacts", Script: provisioning.ArtifactSources(hynative.ArtifactURL, hynative.ReleaseURL+"/hashes.txt", strings.TrimRight(a.agentDownloadBase, "/")+"/lazgate-hysteria-agent-linux-{arch}"), Recommendation: "Publish the matching agent files and check HTTPS access. The server requires curl."})
 	listenPort := in.EffectiveListenPort()
 	p.Ports = preflight.HysteriaPorts(in.Settings, listenPort)
 	requirements := preflight.HysteriaFirewallRequirements(in.Settings, listenPort, in.MasqueradeURL)
@@ -181,7 +181,7 @@ func (a *App) checkMasqueInstallation(w http.ResponseWriter, r *http.Request, in
 	p := a.installCheckBase(in.NodeName, in.SSHHost, in.BootstrapUser, in.BootstrapPassword, in.SSHPort)
 	p.IPv6, p.DDNS, p.Certificate = in.OutgoingIPv6, in.DDNS, true
 	p.Dependencies = masquenative.Dependencies
-	p.Commands = append(p.Commands, preflight.Command{ID: "artifacts", Title: "VPN and agent artifacts", Script: provisioning.ArtifactSources("https://github.com/ro-gri/laz-masque-server/releases/download/"+masquenative.Release+"/laz-masque-server-"+masquenative.Release+"-linux-{machine}.tar.gz", strings.TrimRight(a.agentDownloadBase, "/")+"/lazgate-masque-agent-linux-{arch}"), Recommendation: "Check HTTPS access to the pinned MASQUE and LazGate release assets; curl is required."})
+	p.Commands = append(p.Commands, preflight.Command{ID: "artifacts", Title: "VPN and agent artifacts", Script: provisioning.ArtifactSources("https://github.com/ro-gri/laz-masque-server/releases/download/"+masquenative.Release+"/laz-masque-server-"+masquenative.Release+"-linux-{machine}.tar.gz", strings.TrimRight(a.agentDownloadBase, "/")+"/lazgate-masque-agent-linux-{arch}"), Recommendation: "Check HTTPS access to the required MASQUE and agent release files. The server requires curl."})
 	p.Validate = func() error { return in.Validate() }
 	p.Firewall = &preflight.FirewallRequirements{Listeners: []preflight.FirewallListener{
 		{Transport: firewall.TCP, Address: ":80", Reason: "HTTP-01 ACME"},

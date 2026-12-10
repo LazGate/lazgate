@@ -103,7 +103,7 @@ func checkUFW(ctx context.Context, r *Report, p Installation, outgoingIPv6 bool,
 	}
 	add(check, e)
 	if e == nil && policy.Mode == firewall.UFWAbsent {
-		observe(provisioning.UFWPlanFactID, "LazGate firewall planner", []firewall.PlanEntry{}, nil)
+		observe(provisioning.UFWPlanFactID, "Panel firewall planner", []firewall.PlanEntry{}, nil)
 	}
 	if e == nil && policy.Mode != firewall.UFWAbsent {
 		_, hooksErr := run(provisioning.ObservationContext(ctx), firewall.CheckStockUFWHooks)
@@ -145,7 +145,7 @@ func checkUFW(ctx context.Context, r *Report, p Installation, outgoingIPv6 bool,
 		if plan == nil && err == nil {
 			plan = []firewall.PlanEntry{}
 		}
-		observe(provisioning.UFWPlanFactID, "LazGate firewall planner", plan, err)
+		observe(provisioning.UFWPlanFactID, "Panel firewall planner", plan, err)
 		if err != nil {
 			add(Check{ID: "ufw-plan", Title: "Требования VPN к UFW"}, err)
 		}

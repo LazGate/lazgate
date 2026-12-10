@@ -91,6 +91,9 @@ func (a *App) serveWebFile(w http.ResponseWriter, path string) {
 		}
 		name = settings.Name
 	}
+	if name == "LazGate" {
+		name = ""
+	}
 	body = strings.ReplaceAll(body, "__APP_NAME__", html.EscapeString(name))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)

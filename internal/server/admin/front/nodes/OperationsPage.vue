@@ -10,7 +10,7 @@ import { ElAlert, ElButton, ElSkeleton, ElTableColumn } from 'element-plus';
 import AppTable from '@shared/AppTable';
 import { publicError } from '@shared/error';
 import OperationProgress from './OperationProgress.vue';
-import { operationState as state, operationKind, type Operation } from './operationProgress';
+import { operationState as state, operationKind, operationTarget, type Operation } from './operationProgress';
 import { adminContext } from '../context';
 import PageHeader from '../PageHeader.vue';
 
@@ -101,7 +101,7 @@ const editingAddresses = ref(false);
 </script>
 
 <template>
-  <PageHeader :title="operation ? `${operationKind(operation.kind)} · ${operation.node_name}` : route.params.operationId ? uiText('Operation') : uiText('Operation log')" :back="route.params.operationId ? journal : filterNode ? `/nodes/${encodeURIComponent(filterNode)}` : '/nodes'" refresh :loading="loading" @refresh="load" />
+  <PageHeader :title="operation ? `${operationKind(operation.kind)} · ${operationTarget(operation)}` : route.params.operationId ? uiText('Operation') : uiText('Operation log')" :back="route.params.operationId ? journal : filterNode ? `/nodes/${encodeURIComponent(filterNode)}` : '/nodes'" refresh :loading="loading" @refresh="load" />
   <ElAlert v-if="error" :title="error" type="error" :closable="false" />
   <ElSkeleton v-else-if="!loaded" :rows="5" animated />
   <section v-else-if="operation">
@@ -132,7 +132,7 @@ const editingAddresses = ref(false);
     <ElButton v-if="operation.state === 'restore_failed' && session.can('nodes:write')" :loading="retrying" @click="retryRollback">{{ uiText(['cascade.cleanup','settings.cascade_cleanup'].includes(operation.current_step) ? "Retry finalization" : "Retry restore") }}</ElButton>
   </section>
   <AppTable v-else :data="rows" row-key="id" scrollbar-always-on>
-    <ElTableColumn :label="uiText('Server')" min-width="150"><template #default="{ row }"><RouterLink :to="{ path: `/nodes/operations/${encodeURIComponent(row.id)}`, query: filterNode ? { node: filterNode } : {} }">{{ row.node_name }}</RouterLink></template></ElTableColumn>
+    <ElTableColumn :label="uiText('Server')" min-width="150"><template #default="{ row }"><RouterLink :to="{ path: `/nodes/operations/${encodeURIComponent(row.id)}`, query: filterNode ? { node: filterNode } : {} }">{{ operationTarget(row as Operation) }}</RouterLink></template></ElTableColumn>
     <ElTableColumn :label="uiText('Operation')" min-width="150"><template #default="{ row }">{{ operationKind(row.kind) }}</template></ElTableColumn>
     <ElTableColumn :label="uiText('Status')" min-width="135"><template #default="{ row }">{{ state(row.state) }}</template></ElTableColumn>
     <ElTableColumn :label="uiText('Start time')" min-width="160"><template #default="{ row }">{{ date(row.started_at_ms) }}</template></ElTableColumn>

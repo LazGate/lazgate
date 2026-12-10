@@ -327,7 +327,7 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 			if e = h.Service.Ready(ctx, p.Plan, p.StartedAt); e != nil {
 
 				r := Result{Status: queue.StatusPending, RetryAt: time.Now().Add(5 * time.Second), PublicReason: e.Error()}
-				action := provisioning.Action{ID: p.OperationID.Derive("release/readiness/" + p.RetryID.String()), Kind: "wait", Name: "Wait for expected agent versions and configuration confirmation", Step: ReleaseObserve, Executor: "LazGate", State: "waiting", StartedAtMS: p.StartedAt.UnixMilli(), Output: diagnostics.Text(e.Error())}
+				action := provisioning.Action{ID: p.OperationID.Derive("release/readiness/" + p.RetryID.String()), Kind: "wait", Name: "Wait for expected agent versions and configuration confirmation", Step: ReleaseObserve, Executor: "Panel", State: "waiting", StartedAtMS: p.StartedAt.UnixMilli(), Output: diagnostics.Text(e.Error())}
 				if err := h.Journal.RecordAction(ctx, m.ID, action); err != nil {
 					return Result{}, err
 				}
@@ -337,7 +337,7 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 				}
 				return r, nil
 			}
-			action := provisioning.Action{ID: p.OperationID.Derive("release/readiness/" + p.RetryID.String()), Kind: "wait", Name: "Expected versions and configuration confirmed", Step: ReleaseObserve, Executor: "LazGate", State: "done", StartedAtMS: p.StartedAt.UnixMilli(), FinishedAtMS: time.Now().UnixMilli()}
+			action := provisioning.Action{ID: p.OperationID.Derive("release/readiness/" + p.RetryID.String()), Kind: "wait", Name: "Expected versions and configuration confirmed", Step: ReleaseObserve, Executor: "Panel", State: "done", StartedAtMS: p.StartedAt.UnixMilli(), FinishedAtMS: time.Now().UnixMilli()}
 			if err := h.Journal.RecordAction(ctx, m.ID, action); err != nil {
 				return Result{}, err
 			}
@@ -367,7 +367,7 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 		if e != nil {
 			p.ConfirmError = diagnostics.Text(e.Error())
 			if h.Journal != nil {
-				a := provisioning.Action{ID: p.OperationID.Derive(fmt.Sprintf("release/finalization/%s/%d", p.RetryID.String(), p.ConfirmAttempts)), Kind: "wait", Name: "Finalize release", Step: ReleaseConfirm, Executor: "LazGate", State: "failed", StartedAtMS: time.Now().UnixMilli(), FinishedAtMS: time.Now().UnixMilli(), Output: p.ConfirmError}
+				a := provisioning.Action{ID: p.OperationID.Derive(fmt.Sprintf("release/finalization/%s/%d", p.RetryID.String(), p.ConfirmAttempts)), Kind: "wait", Name: "Finalize release", Step: ReleaseConfirm, Executor: "Panel", State: "failed", StartedAtMS: time.Now().UnixMilli(), FinishedAtMS: time.Now().UnixMilli(), Output: p.ConfirmError}
 				if err := h.Journal.RecordAction(ctx, m.ID, a); err != nil {
 					return Result{}, err
 				}

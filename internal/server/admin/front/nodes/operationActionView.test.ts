@@ -54,7 +54,7 @@ it('keeps command failures and their safe multiline output visible without treat
 it('labels HTTP status separately from a shell exit code', () => {
   const view = mount({ ...base, kind: 'http', executor: 'LazGate', host: 'dynv6.com', command: 'POST /records', state: 'done', http_status: 201, finished_at_ms: 2000 });
   try {
-    expect(view.host.querySelector('.action-heading')?.textContent).toContain('LazGate → API dynv6.comPOST /records');
+    expect(view.host.querySelector('.action-heading')?.textContent).toContain('Панель → API dynv6.comPOST /records');
     expect(view.host.querySelector('.action-result')?.textContent).toContain('HTTP 201');
     expect(view.host.textContent).not.toContain('Bash');
     expect(view.host.textContent).not.toContain('Код:');

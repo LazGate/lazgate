@@ -20,11 +20,14 @@ export interface Operation {
   id: string; node_id: string; node_name: string; kind: string; state: string; current_step: string;
   started_at_ms: number; finished_at_ms?: number; steps?: OperationStep[];
 }
+export function operationTarget(op: Pick<Operation, 'kind' | 'node_name'>) {
+  return op.kind === 'release.lazgate' && op.node_name === 'LazGate' ? serviceName.value : op.node_name;
+}
 export const inProgress = (state: string) => ['running', 'waiting', 'restoring'].includes(state);
 export const operationState = (state: string) => uiText(({ cancelled: "Cancelled", running: "In progress", waiting: "Awaiting server confirmation", done: message("Completed", "operation"), applied: "Done", failed: "Error", expired: "Timed out", restoring: "Restoring", restored: "Previous settings restored", restore_failed: "Restore failed" }[state] || state));
 export const operationKind = (kind: string) => kind.endsWith('.reinstall') ? (kind === 'cascade.reinstall' ? 'Очистка и переустановка каскада' : 'Очистка и переустановка VPN') : uiText(({
   'firewall.transit.reconcile': 'Актуализация маршрутов UFW',
-  'release.vps': 'Server component update', 'release.lazgate': 'LazGate update',
+  'release.vps': 'Server component update', 'release.lazgate': 'Panel update',
   'node.resume': message("Returning to service", "operation"),
 	'cascade.update':"Cascade routing",
   'agent.settings': "VPN statistics and health check settings",
@@ -110,6 +113,18 @@ function settingsFailureReason(reason: string): string | undefined {
 }
 
 export function operationReason(code: string): string {
+  const incompatible = /^node (.+): agent compatibility with the new (?:LazGate|panel version) is not confirmed$/.exec(code);
+  if (incompatible) return uiText('Agent compatibility with the new panel version is unconfirmed for {node}', {node: incompatible[1]!});
+  const recheck = /^Could not revalidate the plan: ([\s\S]+)\. Retry after a temporary failure; if the host changed, review a new plan$/.exec(code);
+  if (recheck) return uiText('Could not revalidate the plan: {reason}. Retry after a temporary failure; if the host changed, review a new plan', {reason: operationReason(recheck[1]!)});
+  const dependency = /^Panel update ([a-f0-9-]+) did not complete: ([\s\S]+)$/.exec(code);
+  if (dependency) return uiText('Panel update {id} did not complete', {id: dependency[1]!}) + ': ' + operationReason(dependency[2]!);
+  const delivery = /^(Waiting to deliver finalization failure|Waiting to acknowledge failed executor); ([\s\S]*)$/.exec(code);
+  if (delivery) return uiText(delivery[1]!) + '. ' + operationReason(delivery[2]!);
+  const reconnect = /^waiting for agent ([\w.-]+) to reconnect$/.exec(code);
+  if (reconnect) return uiText('Waiting for agent {agent} to reconnect', {agent: reconnect[1]!});
+  const version = /^waiting for ([\w.-]+) version ([\w.+-]+)$/.exec(code);
+  if (version) return uiText('Waiting for {agent} version {version}', {agent: version[1]!, version: version[2]!});
   const check = /^(Параметры конфигурации|Сетевые параметры|Совместимость с каскадом|Связь с сервером|Доступ к серверу|Итоговая конфигурация)( \([^\n]+\))?: ([\s\S]*)$/.exec(code);
   if (check) return `${uiText(check[1]!)}${check[2] || ''}: ${operationReason(check[3]!)}`;
   const subnets = /^Подсети исходного и выходного серверов пересекаются: (\S+) и (\S+)$/.exec(code);
@@ -117,6 +132,9 @@ export function operationReason(code: string): string {
   // Only split the backend's known phase/reason format; native diagnostics stay intact.
   const separator = code.indexOf(': ');
   const phase = serverMessage(code.slice(0, separator));
+  if (separator >= 0 && ['Waiting to acknowledge successful executor', 'Launch acknowledgement unavailable; observing saved host state', 'Waiting to observe the existing executor; no actions are restarted', 'No executor was launched'].includes(phase)) {
+    return uiText(phase) + ': ' + code.slice(separator + 2);
+  }
   if (separator >= 0 && settingsFailurePhases.has(phase)) {
     const reason = settingsFailureReason(code.slice(separator + 2));
     if (reason !== undefined) return phase === "VPN settings applied"

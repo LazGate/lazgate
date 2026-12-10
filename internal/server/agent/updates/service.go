@@ -250,7 +250,7 @@ func (s *Service) inspectHost(inv Inventory, node util.UUID) (inspectedHost, err
 		if node.IsZero() {
 			runtime, e := s.Store.GetNodeRuntime(a.ID)
 			if _, ve := Version(runtime.AgentVersion); e != nil || ve != nil {
-				return host, fmt.Errorf("node %s: agent compatibility with the new LazGate is not confirmed", n.Name)
+				return host, fmt.Errorf("node %s: agent compatibility with the new panel version is not confirmed", n.Name)
 			}
 			host.agents = append(host.agents, runtime)
 		}
@@ -270,7 +270,7 @@ func (s *Service) inspectHost(inv Inventory, node util.UUID) (inspectedHost, err
 func (s *Service) Ready(ctx context.Context, p Plan, since time.Time) error {
 	if len(p.Components) == 1 && p.Components[0].Installed.Component == LazGate {
 		if n, e := Compare(s.ServerVersion, p.Components[0].Target.Version); e != nil || n != 0 {
-			return errors.New("waiting for LazGate to start the expected version")
+			return errors.New("waiting for the panel to start the expected version")
 		}
 		return nil
 	}

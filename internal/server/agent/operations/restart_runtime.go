@@ -20,7 +20,7 @@ func NewRestartHandler(requesters map[model.NodeType]agentcommon.RuntimeRequeste
 		command := &pb.RuntimeCommand{Id: protocol.ToProtoUUID(p.ID), Type: p.Command, ExpiresMs: p.Deadline.UnixMilli()}
 		requester := requesters[p.NodeType]
 		if requester == nil {
-			return "Протокол не поддерживает перезапуск через LazGate", nil
+			return "This protocol does not support restarting from the panel", nil
 		}
 		response, err := requester.RequestRuntime(ctx, p.NodeID, p.ID, "runtime_command", command)
 

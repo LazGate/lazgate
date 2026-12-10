@@ -65,6 +65,6 @@ func projectHysteriaWebRule(ctx context.Context, run RunCommand, installation ut
 		projected, err := policy.WithoutListener(flow)
 		return projected, true, err
 	default:
-		return policy, false, fmt.Errorf("не удалось подтвердить принадлежащее LazGate правило %s", flow)
+		return policy, false, fmt.Errorf("не удалось подтвердить принадлежащее панели правило %s", flow)
 	}
 }

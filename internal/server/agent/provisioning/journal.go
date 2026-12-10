@@ -80,7 +80,7 @@ func WithActionRecorder(ctx context.Context, recorder ActionRecorder, messageID 
 		if err := CheckInstallationCancellation(ctx); err != nil {
 			return nil, err
 		}
-		action := Action{ID: util.New(), Kind: "http", Name: "DNS provider API", Step: step, Executor: "LazGate", Host: host, Command: method + " " + path, State: "running", StartedAtMS: time.Now().UnixMilli()}
+		action := Action{ID: util.New(), Kind: "http", Name: "DNS provider API", Step: step, Executor: "Panel", Host: host, Command: method + " " + path, State: "running", StartedAtMS: time.Now().UnixMilli()}
 		if err := recorder.RecordAction(ctx, messageID, action); err != nil {
 			return nil, err
 		}

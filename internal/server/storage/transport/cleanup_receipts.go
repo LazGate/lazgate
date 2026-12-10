@@ -89,7 +89,7 @@ func (s *Store) ReceiveCleanupReceipt(ctx context.Context, receipt provisioning.
 		return nil
 	}
 	step := "cleanup.confirm." + id.String()
-	rows = append(rows, provisioning.Action{ID: id, Step: step, Kind: "cleanup_stage", Name: "confirm", Executor: "LazGate", StartedAtMS: started, FinishedAtMS: now, State: "done"},
+	rows = append(rows, provisioning.Action{ID: id, Step: step, Kind: "cleanup_stage", Name: "confirm", Executor: "Panel", StartedAtMS: started, FinishedAtMS: now, State: "done"},
 		provisioning.Action{ID: id.Derive("delivery"), Step: step, Kind: "http", Name: "Получение сохранённого результата с VPS", Command: "POST /api/v1/vpn-cleanup/receipt", HTTPStatus: 200, Executor: "VPS", StartedAtMS: started, FinishedAtMS: now, State: "done"})
 	for _, row := range rows {
 		if err = s.writeOperationAction(ctx, tx, operation, row); err != nil {

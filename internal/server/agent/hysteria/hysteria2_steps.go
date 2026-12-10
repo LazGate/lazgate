@@ -308,7 +308,7 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 		r.start(stepType)
 		state.Node, err = i.registerNode(state)
 		if err == nil {
-			r.ok(stepType, "Сервер зарегистрирован в LazGate.")
+			r.ok(stepType, "The server is registered with the panel.")
 		}
 	case StepTypeWaitAgent:
 		err = r.waitAgent(ctx, state.InstallationID, state.NodeID)
@@ -447,13 +447,13 @@ func inferStepType(name string) string {
 		return StepTypeWriteConfig
 	case "Регистрация сервера", "Регистрация node", "Registering node":
 		return StepTypeRegisterNode
-	case "Установка LazGate Agent", "Installing LazGate Agent":
+	case "Installing the management agent", "Установка LazGate Agent", "Installing LazGate Agent":
 		return StepTypeInstallAgent
 	case "Запуск сервиса Hysteria2", "Starting Hysteria2 service":
 		return StepTypeStartService
 	case "Проверка сервиса", "Verifying service":
 		return StepTypeVerify
-	case "Ожидание LazGate Agent", "Waiting for LazGate Agent":
+	case "Waiting for the management agent", "Ожидание LazGate Agent", "Waiting for LazGate Agent":
 		return StepTypeWaitAgent
 	case "Готово", "Done":
 		return StepTypeDone

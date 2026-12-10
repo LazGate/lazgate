@@ -123,7 +123,7 @@ func hysteriaInstallFailure(step string, detail string) string {
 	case StepTypeWriteConfig:
 		return "Не удалось записать конфигурацию Hysteria2"
 	case StepTypeRegisterNode:
-		return "Не удалось зарегистрировать сервер в LazGate"
+		return "Не удалось зарегистрировать сервер в панели"
 	case StepTypeInstallAgent:
 		return "Не удалось установить агент Hysteria2"
 	case StepTypeStartService:
@@ -131,7 +131,7 @@ func hysteriaInstallFailure(step string, detail string) string {
 	case StepTypeVerify:
 		return "Hysteria2 не прошла проверку готовности"
 	case StepTypeWaitAgent:
-		return "Агент Hysteria2 не подключился к LazGate"
+		return "Агент Hysteria2 не подключился к панели"
 	default:
 		return "Не удалось завершить установку Hysteria2"
 	}

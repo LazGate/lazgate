@@ -310,13 +310,13 @@ func stepDisplayName(stepType string) string {
 	case StepTypeRegisterNode:
 		return "Регистрация сервера"
 	case StepTypeInstallAgent:
-		return "Установка LazGate Agent"
+		return "Installing the management agent"
 	case StepTypeStartService:
 		return "Запуск сервиса Hysteria2"
 	case StepTypeVerify:
 		return "Проверка сервиса"
 	case StepTypeWaitAgent:
-		return "Ожидание LazGate Agent"
+		return "Waiting for the management agent"
 	case StepTypeDone:
 		return "Готово"
 	default:
@@ -358,7 +358,7 @@ func (r *runner) waitAgent(ctx context.Context, installationID util.UUID, nodeID
 		case <-time.After(3 * time.Second):
 		}
 	}
-	err := errors.New("агент не подключился обратно к LazGate вовремя")
+	err := errors.New("The agent did not reconnect to the panel in time")
 	r.fail(StepTypeWaitAgent, err)
 	return r.SafeError(err)
 }
@@ -527,7 +527,7 @@ func (r *runner) installAgent(ctx context.Context, conn *ssh.Client, nodeID util
 		r.fail(StepTypeInstallAgent, err)
 		return r.SafeError(err)
 	}
-	r.ok(StepTypeInstallAgent, "LazGate Agent установлен и запущен.")
+	r.ok(StepTypeInstallAgent, "The management agent is installed and running.")
 	return nil
 }
 func (r *runner) startService(ctx context.Context, conn *ssh.Client, serviceName string) error {

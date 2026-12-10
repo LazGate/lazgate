@@ -67,7 +67,7 @@ func (s *Store) continuationCheckpoint(ctx context.Context, tx *sql.Tx, op opera
 		return queue.Message{}, "", errors.New("installation cleanup was requested; checkpoint cannot be resumed")
 	}
 	if version != 1 {
-		return queue.Message{}, "", errors.New("Версия checkpoint не поддерживается этим LazGate")
+		return queue.Message{}, "", errors.New("This panel does not support the saved checkpoint version")
 	}
 	plain, err := s.box.Decrypt([]byte(raw))
 	if err != nil {

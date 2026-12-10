@@ -19,7 +19,7 @@ it('updates reactive text and preserves the service name literally', () => {
 
 it('uses a fallback for an empty name', () => {
   setServiceName('  ');
-  expect(serviceName.value).toBe('LazGate');
+  expect(serviceName.value).toBe('Panel');
 });
 
 it('interpolates the name in connection messages in both locales', () => {

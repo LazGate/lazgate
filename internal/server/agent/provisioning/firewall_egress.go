@@ -183,7 +183,7 @@ func ObserveInstallationEgress(ctx context.Context, run RunCommand, certificate 
 			observations = append(observations, err)
 			continue
 		}
-		endpoints = append(endpoints, FirewallEndpoint{target, "загрузка компонентов LazGate"})
+		endpoints = append(endpoints, FirewallEndpoint{target, "Download panel components"})
 	}
 	for _, endpoint := range endpoints {
 		resolved, err := endpointFlows(ctx, run, endpoint)

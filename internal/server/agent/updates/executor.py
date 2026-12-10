@@ -344,7 +344,7 @@ def inventory(ignore=None):
         if component == 'lazgate':
             life.safe('/opt/lazgate/.lazgate-installation', False)
             if pathlib.Path('/opt/lazgate/.lazgate-installation').read_text().strip() != 'native-v1':
-                raise RuntimeError('unrecognized LazGate installation')
+                raise RuntimeError('unrecognized panel installation')
         version = probe([binary, '--version'])
         if not re.fullmatch(r'v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?', version):
             raise RuntimeError('unknown binary version: ' + component)

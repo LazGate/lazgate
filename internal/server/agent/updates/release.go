@@ -176,7 +176,7 @@ func (r Release) Validate() error {
 				}
 			}
 		} else if len(v.UpdaterBinaries) > 0 {
-			return errors.New("updater artifacts belong only to LazGate")
+			return errors.New("updater artifacts belong only to the panel")
 		}
 		if v.ConfigurationOnly != (c == HysteriaCascade) || (v.ConfigurationOnly && (len(v.Binaries) > 0 || v.Uninstaller != nil)) {
 			return errors.New("invalid configuration-only component")
@@ -365,7 +365,7 @@ func Prepare(inv Inventory, r Release, serverVersion string, self bool) (Plan, e
 		return p, errors.New("incomplete physical host inventory")
 	}
 	if !self && !r.ServerCompatibility.Contains(serverVersion) {
-		return p, errors.New("LazGate version is incompatible; update LazGate or use an intermediate release")
+		return p, errors.New("Panel version is incompatible; update the panel or use an intermediate release")
 	}
 	selected := map[Component]map[string]bool{}
 	for _, installed := range inv.Components {

@@ -3,7 +3,7 @@ import { computed, inject, ref, watch } from 'vue';
 import { adminContext } from '../context';
 import { uiText, uiLanguage } from '@shared/uiText';
 import { formatDateTime } from '@shared/datetime';
-import { elapsedTime, type OperationAction } from './operationProgress';
+import { elapsedTime, operationReason, type OperationAction } from './operationProgress';
 
 import { operationActionTitle } from './operationActionTitle';
 
@@ -66,15 +66,24 @@ const shell = computed(() => {
   }
   return uiText('Unknown');
 });
+const executor = computed(() => {
+  const name = props.action.executor;
+  if (name === 'LazGate' || name === 'Panel') return uiText('Panel');
+  return name === 'VPS systemd' ? 'systemd' : name;
+});
 const description = computed(() => operationActionTitle(props.action));
-const reason = computed(() => status.value.tone === 'error' ? props.action.output?.trim().split('\n').at(-1)?.slice(0, 240) : '');
+const output = computed(() => {
+  const text = fullText.value ?? props.action.output;
+  return props.action.kind === 'wait' && text ? operationReason(text) : text;
+});
+const reason = computed(() => status.value.tone === 'error' ? output.value?.trim().split('\n').at(-1)?.slice(0, 240) : '');
 </script>
 
 <template>
   <article class="execution-action" :data-state="status.tone">
     <div class="action-heading">
-      <span v-if="ssh || action.kind === 'filesystem'" class="executor"><span>{{ address }}</span><span>{{ action.executor }}</span><code>{{ ssh ? shell : uiText('File system') }}</code></span>
-      <span v-else>{{ action.executor === 'VPS systemd' ? 'systemd' : action.executor }} → {{ action.kind === 'http' ? 'API' : uiText(action.kind || 'Action') }} {{ action.host }}</span>
+      <span v-if="ssh || action.kind === 'filesystem'" class="executor"><span>{{ address }}</span><span>{{ executor }}</span><code>{{ ssh ? shell : uiText('File system') }}</code></span>
+      <span v-else>{{ executor }} → {{ action.kind === 'http' ? 'API' : uiText(action.kind || 'Action') }} {{ action.host }}</span>
       <span>{{ description }}</span>
       <strong class="action-status" role="status">{{ uiText(status.text) }}</strong>
     </div>
@@ -88,7 +97,7 @@ const reason = computed(() => status.value.tone === 'error' ? props.action.outpu
 
       <span v-if="ssh && action.exit_code === undefined && action.state !== 'running'" class="muted">{{ uiText('No exit status received') }}</span>
     </div>
-    <pre v-if="fullText || (fullText === undefined && action.output)" class="action-output">{{ fullText ?? action.output }}</pre>
+    <pre v-if="fullText || (fullText === undefined && action.output)" class="action-output">{{ output }}</pre>
     <span v-if="action.truncated && fullText === undefined" class="muted">{{ uiText('Output truncated') }}</span>
     <a v-if="hasMoreOutput" :href="session!.prefix + '/api/v1' + outputPath" target="_blank" rel="noopener noreferrer"
        :aria-expanded="expandedOutput" @click.exact.prevent="expandedOutput = !expandedOutput">{{ uiText('Full output') }}</a>

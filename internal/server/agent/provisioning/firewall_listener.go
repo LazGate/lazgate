@@ -114,7 +114,7 @@ func ensureUFWRules(ctx context.Context, run, fresh RunCommand, component uninst
 		switch strings.TrimSpace(raw) {
 		case "LAZGATE_UFW_RECORD absent":
 			if current.NeedsRecovery() || entry.NeedsAllow() && !current.NeedsAllow() {
-				return fmt.Errorf("UFW для %s: %s; отсутствует доказанное намерение LazGate для восстановления", entry.Flow, current.Detail)
+				return fmt.Errorf("UFW для %s: %s; отсутствует сохранённое намерение панели для восстановления", entry.Flow, current.Detail)
 			}
 			if !entry.NeedsAllow() {
 				continue

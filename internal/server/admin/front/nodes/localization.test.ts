@@ -60,3 +60,14 @@ it('switches mounted progress, counts and durations while preserving the server 
     expect(host.textContent).toContain('Продолжительность 1 мин 1 сек');
   } finally { app.unmount() }
 });
+
+it('localizes saved release results and the panel operation label', () => {
+  const result = 'All installed components verified; release update completed';
+  uiLanguage.value = 'ru';
+  expect(operationReason(result)).toBe('Все установленные компоненты проверены. Обновление завершено.');
+  expect(operationReason('waiting for LazGate to start the expected version')).toBe('Ожидаем запуска панели с ожидаемой версией');
+  expect(operationKind('release.lazgate')).toBe('Обновление панели');
+  uiLanguage.value = 'en';
+  expect(operationReason(result)).toBe(result);
+  expect(operationKind('release.lazgate')).toBe('Panel update');
+});

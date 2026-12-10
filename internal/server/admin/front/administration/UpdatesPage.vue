@@ -3,7 +3,7 @@ import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from '
 import { useRoute } from 'vue-router';
 import { ElAlert, ElButton, ElDialog } from 'element-plus';
 import { adminContext } from '../context';
-import { operationState } from '../nodes/operationProgress';
+import { operationReason, operationTarget, operationState } from '../nodes/operationProgress';
 import { serviceName } from '@shared/serviceName';
 import { formatDateTime } from '@shared/datetime';
 import { uiText } from '@shared/uiText';
@@ -198,7 +198,7 @@ onUnmounted(()=>{checkRequest?.abort(); request?.abort(); journalRequest?.abort(
         <td>
           <span v-if="active(row.id)?.release_version">{{ display(active(row.id)?.release_version) }}</span>
           <span v-else-if="!inspections[row.id]">{{ uiText('Checking…') }}</span>
-          <span v-else-if="inspections[row.id].error">{{ inspections[row.id].error }}</span>
+          <span v-else-if="inspections[row.id].error">{{ operationReason(inspections[row.id].error!) }}</span>
           <select v-else-if="options(row.id).length" :aria-label="uiText('New version for {name}',{name:row.name})" :disabled="busy || !!active(row.id)" :value="selected(row.id,options(row.id))?.version || ''" @change="pick(row.id,($event.target as HTMLSelectElement).value)">
             <option v-if="row.id===panelID" value="">{{ uiText('Do not update') }}</option>
             <option v-for="o in options(row.id)" :key="o.version" :value="o.version">{{ display(o.version) }}</option>
@@ -217,7 +217,7 @@ onUnmounted(()=>{checkRequest?.abort(); request?.abort(); journalRequest?.abort(
       </tr></tbody>
     </table>
   </div>
-  <ul v-if="operations.length"><li v-for="op in operations" :key="op.id"><RouterLink :to="'/nodes/operations/'+op.id">{{ op.node_name }}<template v-if="op.release_version"> → {{ display(op.release_version) }}</template> — {{ operationState(op.state) }}</RouterLink></li></ul>
+  <ul v-if="operations.length"><li v-for="op in operations" :key="op.id"><RouterLink :to="'/nodes/operations/'+op.id">{{ operationTarget(op) }}<template v-if="op.release_version"> → {{ display(op.release_version) }}</template> — {{ operationState(op.state) }}</RouterLink></li></ul>
   <ElDialog v-model="dialog" :title="uiText('Review updates')" width="min(620px,95vw)">
     <template v-if="review">
       <section v-for="(plan,i) in review.plans" :key="plan.id"><h3>{{ review.names[i] }} → {{ display(review.targets[i].version) }}</h3>

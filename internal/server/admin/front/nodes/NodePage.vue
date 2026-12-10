@@ -159,7 +159,7 @@ function selectAction(action: string) {
   if (action === 'cleanup-vps' || action === 'adopt-uninstall') {
     const adopt = action === 'adopt-uninstall';
     confirmation.value = { title: uiText(adopt ? "Prepare legacy cleanup?" : "Remove the VPN installation from the server?"),
-      message: uiText(adopt ? "Verify installer ownership and save removal procedures. No services will be removed." : "VPN services and unused LazGate components will be removed. The node registration and operation history will be kept."),
+      message: uiText(adopt ? "Verify installer ownership and save removal procedures. No services will be removed." : "VPN services and unused panel components will be removed. The node registration and operation history will be kept."),
       confirm: uiText(adopt ? "Prepare legacy cleanup" : "Remove VPN installation"), action: async () => {
         busy.value = true;
         try {

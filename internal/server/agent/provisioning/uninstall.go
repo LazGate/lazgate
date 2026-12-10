@@ -88,7 +88,7 @@ func RunUninstall(ctx context.Context, conn *ssh.Client, component uninstall.Com
 	unit := "lazgate-cleanup-" + installation.String()
 	command, details := stagedCleanupCommand(conn, unit, "cleanup-vpn.sh", script)
 	if len(delivery) > 0 {
-		details.Command += "\n# stdin: данные подтверждения квитанции LazGate"
+		details.Command += "\n# stdin: данные подтверждения квитанции панели"
 	}
 	finish, err := beginSSHAction(withActionName(ctx, "Clean VPS; preserve node registration"), "root", details)
 	if err != nil {

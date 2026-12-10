@@ -76,7 +76,7 @@ func CheckInstallation(ctx context.Context, p Installation, run func(context.Con
 				status = provisioning.FactError
 			}
 			value, _ := json.Marshal(check)
-			snapshot.Facts = append(snapshot.Facts, provisioning.ServerFact{ID: check.ID, Status: status, ObservedAt: observed, Source: "LazGate preflight / SSH", Value: value})
+			snapshot.Facts = append(snapshot.Facts, provisioning.ServerFact{ID: check.ID, Status: status, ObservedAt: observed, Source: "Panel preflight / SSH", Value: value})
 			seen[check.ID] = true
 		}
 		for _, command := range p.Commands {
@@ -120,7 +120,7 @@ func CheckInstallation(ctx context.Context, p Installation, run func(context.Con
 			}
 		}
 		add(Check{ID: "domain", Title: "Домен указывает на сервер", Recommendation: "Настройте DNS домена на IP сервера и повторите проверку перед установкой."}, dnsErr)
-		observe("domain_addresses", "LazGate DNS resolver", addresses, dnsErr)
+		observe("domain_addresses", "Panel DNS resolver", addresses, dnsErr)
 		if dnsErr != nil {
 			return r
 		}

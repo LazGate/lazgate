@@ -6,7 +6,7 @@ import { Check, Clock, LoaderCircle, X, Minus } from '@lucide/vue';
 import OperationAction from './OperationAction.vue';
 import DDNSRecovery from './DDNSRecovery.vue';
 import { formatDateTime } from '@shared/datetime';
-import { stageActions, elapsedTime, inProgress, operationReason, operationState, progressSteps, stepDescription, stepName, stepGroup, type Operation, type ProgressStep } from './operationProgress';
+import { stageActions, elapsedTime, inProgress, operationReason, operationTarget, operationState, progressSteps, stepDescription, stepName, stepGroup, type Operation, type ProgressStep } from './operationProgress';
 
 const props = defineProps<{ operation: Operation }>();
 const rows = computed(() => progressSteps(props.operation));
@@ -51,7 +51,7 @@ const statuses = { success: "Done", active: "In progress", error: "Error", pendi
 <template>
   <div class="operation-progress">
     <div class="operation-summary">
-      <div><span class="muted">{{ uiText("Server") }}</span><strong>{{ operation.node_name || uiText("New server") }}</strong></div>
+      <div><span class="muted">{{ uiText("Server") }}</span><strong>{{ operationTarget(operation) || uiText("New server") }}</strong></div>
       <div><span class="muted">{{ uiText("Start time") }}</span><span>{{ formatDateTime(operation.started_at_ms, uiLanguage) }}</span></div>
       <div class="operation-state" :class="overallTone" role="status"><LoaderCircle v-if="active" class="spin" aria-hidden="true" /><Check v-else-if="overallTone === 'success'" aria-hidden="true" /><X v-else aria-hidden="true" />{{ operationState(operation.state) }}</div>
     </div>
