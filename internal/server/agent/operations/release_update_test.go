@@ -549,3 +549,24 @@ func TestReleaseConfirmRejectsUnverifiedNewUDPWithRecordedAction(t *testing.T) {
 	}
 	t.Fatal("blocked UDP check not recorded")
 }
+
+func TestPartialReleaseReportsObservedVersions(t *testing.T) {
+	id := util.New()
+	p := ReleaseUpdate{OperationID: id, NodeID: util.New(), Plan: updates.Plan{ID: id, Components: []updates.PlannedComponent{
+		{Installed: updates.Installed{Component: updates.Hysteria, InstallationID: util.New()}, Target: updates.ComponentRelease{Version: "v2.0.0"}},
+		{Installed: updates.Installed{Component: updates.Cascade, InstallationID: util.New()}, Target: updates.ComponentRelease{Version: "v2.0.0"}},
+	}}}
+	h := ReleaseUpdateHandler{Journal: &updateRecorder{}, Service: &updates.Service{RunRemote: func(context.Context, util.UUID, string) (string, error) {
+		return `{"state":"running","components":{"hysteria-agent":{"actual_version":"v2.0.0"},"cascade":{"actual_version":"v1.0.0"}}}`, nil
+	}}}
+	r, err := h.Handle(t.Context(), p.Message(ReleaseObserve))
+	if err != nil || r.RetryAt.IsZero() {
+		t.Fatal(r, err)
+	}
+	for component, want := range map[string]string{"hysteria-agent": "v2.0.0", "cascade": "v1.0.0"} {
+		got, ok := r.ConfigurationEvidence["version."+component].(map[string]any)
+		if !ok || got["version"] != want {
+			t.Fatal("unobserved version", r.ConfigurationEvidence)
+		}
+	}
+}

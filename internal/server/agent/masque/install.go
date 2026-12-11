@@ -311,10 +311,26 @@ func (i *Installer) Handle(ctx context.Context, m queue.Message) (operations.Res
 	}
 	for n, step := range InstallSteps {
 		if step == m.Type {
-			if n+1 == len(InstallSteps) {
-				return operations.Result{Status: queue.StatusApplied}, nil
+			var evidence map[string]any
+			if m.Type == "masque.install.addresses" {
+				evidence = map[string]any{"resolved_addresses": operations.DNSConfiguration(s.Input.DDNS), "outgoing_ipv6": s.OutgoingIPv6, "bind_ipv6": s.BindIPv6}
 			}
-			return operations.Result{Status: queue.StatusApplied, Next: []queue.Message{s.message(InstallSteps[n+1])}}, nil
+			if m.Type == "masque.install.dns_wait" && s.Input.DDNS != nil {
+				evidence = map[string]any{"ddns": operations.DNSConfiguration(s.Input.DDNS)}
+			}
+			if n+1 == len(InstallSteps) {
+				if st, ok := i.store.(interface {
+					GetMasqueNodeConfig(util.UUID) (model.MasqueNodeConfig, error)
+				}); ok {
+					config, e := st.GetMasqueNodeConfig(s.NodeID)
+					if e != nil {
+						return operations.Result{}, e
+					}
+					evidence = map[string]any{"installed": operations.ProtocolConfiguration(nil, nil, &config)}
+				}
+				return operations.Result{ConfigurationEvidence: evidence, Status: queue.StatusApplied}, nil
+			}
+			return operations.Result{ConfigurationEvidence: evidence, Status: queue.StatusApplied, Next: []queue.Message{s.message(InstallSteps[n+1])}}, nil
 		}
 	}
 	return operations.Result{Status: queue.StatusFailed, PublicReason: "unknown MASQUE installation step"}, nil

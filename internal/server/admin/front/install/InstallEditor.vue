@@ -6,12 +6,14 @@ import { passwordInputAttributes } from '@shared/passwordInput';
 import { computed, inject, nextTick, onBeforeUnmount, reactive, ref, toRef, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { useI18n } from '@shared/i18n';
-import { ElAlert, ElButton, ElDescriptions, ElDescriptionsItem, ElForm, ElFormItem, ElInput, ElInputNumber, ElOption, ElSelect, ElRadio, ElRadioGroup, ElStep, ElSteps, type FormInstance } from 'element-plus';
+import { ElAlert, ElButton, ElForm, ElFormItem, ElInput, ElInputNumber, ElOption, ElSelect, ElRadio, ElRadioGroup, ElStep, ElSteps, type FormInstance } from 'element-plus';
 import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue';
 import { adminContext } from '../context';
 import { publicError } from '@shared/error';
 import { APIError } from '@shared/api';
 import serverDiagnostics from '@shared/locales/serverDiagnostics.json';
+import ConfigurationView from '../settings/ConfigurationView.vue';
+import {reviewValues} from '../settings/configuration';
 import ConfirmDialog from '@shared/ConfirmDialog.vue';
 import SettingsEditor from '../settings/SettingsEditor.vue';
 import MasqueSettings from '../settings/MasqueSettings.vue';
@@ -24,7 +26,7 @@ import FieldHelp from '@shared/FieldHelp.vue';
 import { hysteriaHelp } from '../settings/hysteriaHelp';
 import { amneziaErrors, amneziaSections } from '../settings/amnezia';
 import { hysteriaErrors, hysteriaSections } from '../settings/hysteria';
-import { fieldError, amneziaDraft } from '../settings/model';
+import { fieldError, amneziaDraft, hysteriaDraft } from '../settings/model';
 import { defaults, identityErrors, installPayload, parseIP, type Identity, type Protocol } from './model';
 import { useCountry } from './geo';
 
@@ -71,6 +73,13 @@ function sectionValid(id: string) { return !sectionErrors.value.get(id) }
 const serverErrors = computed(() => { const errors = identityErrors(identity); if (installationID) delete errors.bootstrap_password; return errors });
 const controller = new AbortController();
 const address=usePublicAddress(protocol,identity,draft,session,controller.signal);
+const baseline = defaults(protocol, JSON.parse(document.getElementById('hysteria-defaults')!.textContent!));
+const reviewProtocol = awg ? 'amneziawg' : masque ? 'masque' : 'hysteria2';
+const configuration = computed(() => ({
+ version:1, kind:reviewProtocol+'.install', name:identity.node_name,
+ requested:reviewValues(reviewProtocol,{...installPayload(protocol, identity, draft.value, allowUpgrade.value), region:geo.region.value, enable_ufw:enableUFW.value, ddns:ddnsPayload(address.value)}),
+ defaults:reviewValues(reviewProtocol,{...installPayload(protocol,{...identity,ssh_host:'',ssh_port:22,bootstrap_user:'root',bootstrap_password:'',region:''},baseline,undefined),enable_ufw:false,ddns:null})
+}));
 async function loadInstallationInput() {
  if (!installationID) return;
  try {
@@ -82,7 +91,7 @@ async function loadInstallationInput() {
   const input = saved.input;
   Object.assign(identity, Object.fromEntries(Object.keys(identity).filter(key => key in input).map(key => [key, input[key]])));
   if (awg) Object.assign(draft.value, input.settings || (saved.config ? amneziaDraft(saved.config) : {}));
-  else { draft.value.settings = input.settings || draft.value.settings; draft.value.endpoint_host = input.public_domain || ''; draft.value.endpoint_port = input.hysteria_port || 443; draft.value.file_set_id = input.file_set_id; }
+  else { if(input.settings) draft.value.settings = masque ? input.settings : hysteriaDraft({settings:input.settings}).settings; draft.value.endpoint_host = input.public_domain || ''; draft.value.endpoint_port = input.hysteria_port || 443; draft.value.file_set_id = input.file_set_id; }
   if (input.ddns) Object.assign(address.value,input.ddns,{mode:'ddns'}); else Object.assign(address.value,{mode:'manual',manual:input.public_domain || input.settings?.endpoint_host || input.endpoint_host || ''});
   draft.value.outgoing_ipv6 = input.outgoing_ipv6 || 'auto'; draft.value.obfs_password_set = true; draft.value.header_protection_key_set = true;
   allowUpgrade.value = input.allow_package_upgrade === true;
@@ -252,8 +261,7 @@ async function leave() { leaving.value = true; await router.push(leaveTarget) }
       <ElAlert v-if="awg && active === 'main'" :title="uiText('Allow incoming UDP traffic on the selected port in your provider’s firewall. VPN availability is checked after installation.')" type="warning" :closable="false" show-icon class="form-notice" />
       <div class="install-actions"><ElButton :disabled="busy" @click="router.push('/nodes')">{{ uiText("Cancel") }}</ElButton><div class="modal-actions"><ElButton :disabled="busy" :icon="ArrowLeft" @click="backSettings">{{ uiText("Back") }}</ElButton><ElButton v-if="sectionIndex < sections.length - 1" native-type="submit" :disabled="busy" :icon="ArrowRight">{{ uiText("Next") }}</ElButton><ElButton type="primary" :disabled="busy" @click="finishSettings">{{ uiText("Finish configuration") }}</ElButton></div></div>
     </ElForm>
-    <section v-else-if="step === reviewStep"><h2>{{ uiText("Review before installation") }}</h2><ElDescriptions :column="1"><ElDescriptionsItem :label="uiText('Server name')">{{ identity.node_name }}</ElDescriptionsItem><ElDescriptionsItem :label="uiText('Region')">{{ geo.countries.value.find(c => c.value === geo.region.value)?.label || uiText("Not specified") }}</ElDescriptionsItem><ElDescriptionsItem label="SSH">{{ identity.bootstrap_user }}@{{ identity.ssh_host }}:{{ identity.ssh_port }}</ElDescriptionsItem><ElDescriptionsItem :label="awg || masque ? uiText('Public address') : uiText('Server domain name')">{{ draft.endpoint_host }}</ElDescriptionsItem><template v-if="address.value.mode==='ddns'"><ElDescriptionsItem v-if="address.value.ip_mode!=='v6'" label="IPv4">{{address.value.ipv4==='auto'?uiText("Automatic"):address.value.ipv4}}</ElDescriptionsItem><ElDescriptionsItem v-if="address.value.ip_mode!=='v4'" label="IPv6">{{address.value.ipv6==='auto'?uiText("Automatic"):address.value.ipv6}}</ElDescriptionsItem></template><ElDescriptionsItem :label="uiText(masque ? 'Ports' : 'Public UDP port')">{{ masque ? draft.settings.listeners.map((item: { transport: string; port: number }) => `${item.transport.toUpperCase()}: ${item.port}`).join(', ') : draft.endpoint_port }}</ElDescriptionsItem><ElDescriptionsItem v-if="awg" :label="uiText('VPN subnet')">{{ draft.server_ipv4 }}/{{ draft.prefix }}</ElDescriptionsItem></ElDescriptions>
-      <ElDescriptions :column="1"><ElDescriptionsItem :label="uiText('Allow outbound IPv6')">{{ uiText(draft.outgoing_ipv6 === 'on' ? "Yes" : draft.outgoing_ipv6 === 'off' ? "No" : "Automatic") }}</ElDescriptionsItem></ElDescriptions>
+    <section v-else-if="step === reviewStep"><h2>{{ uiText("Review before installation") }}</h2><ConfigurationView :view="configuration" />
       <ElForm label-position="top"><ElFormItem :label="uiText('Allow system package upgrades')" required :error="allowUpgrade === undefined && error ? uiText('Choose whether to allow system package upgrades') : undefined">
         <ElRadioGroup v-model="allowUpgrade" :disabled="pending"><ElRadio :value="true">{{uiText('Allow')}}</ElRadio><ElRadio :value="false">{{uiText('Do not allow')}}</ElRadio></ElRadioGroup>
         <p>{{uiText('Without system updates, compatibility and stability may be reduced. Updating packages can disrupt services or SSH access. If allowed, the panel may reboot the server automatically and resume installation. Allow only if these risks are acceptable.')}}</p>
@@ -266,6 +274,7 @@ async function leave() { leaving.value = true; await router.push(leaveTarget) }
       <div class="install-actions"><ElButton :disabled="pending" @click="router.push('/nodes')">{{ uiText("Cancel") }}</ElButton><div class="modal-actions"><ElButton :disabled="pending" :icon="ArrowLeft" @click="go(step - 1)">{{ uiText("Back") }}</ElButton><ElButton v-if="installationID" type="primary" :loading="pending" @click="saveInstallationInput">{{ enableUFW!==savedUFW && !editReview?.ok ? uiText('Run checks') : 'Сохранить' }}</ElButton><ElButton v-else type="primary" :loading="pending" @click="install(true)">{{ uiText("Run checks") }}</ElButton></div></div>
     </section>
     <section v-else-if="step===checkStep" aria-live="polite">
+      <ConfigurationView v-if="checkReport?.ok" :view="checkReport.configuration ?? configuration" />
       <p v-if="pending">{{uiText("Running checks and refreshing the package index. No packages are installed.")}}</p>
       <PreflightReport v-if="checkReport" :report="checkReport" />
       <label v-if="observedUFW==='inactive' || observedUFW==='absent'">

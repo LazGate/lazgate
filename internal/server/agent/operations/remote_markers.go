@@ -379,7 +379,7 @@ func (r *RemoteMarkers) Finalize(ctx context.Context, m queue.Message, result Re
 	if err != nil {
 		return result, err
 	}
-	return Result{Status: queue.StatusApplied, PublicReason: result.PublicReason, Next: []queue.Message{{ID: util.New(), ActorID: queue.ServerActorID, Type: FinishOperationMarker, Payload: raw, Status: queue.StatusPending, AvailableAt: time.Now(), ExpirationBase: time.Now()}}}, nil
+	return Result{ConfigurationEvidence: result.ConfigurationEvidence, Status: queue.StatusApplied, PublicReason: result.PublicReason, Next: []queue.Message{{ID: util.New(), ActorID: queue.ServerActorID, Type: FinishOperationMarker, Payload: raw, Status: queue.StatusPending, AvailableAt: time.Now(), ExpirationBase: time.Now()}}}, nil
 }
 func (r *RemoteMarkers) Handle(ctx context.Context, m queue.Message) (Result, error) {
 	var p markerFinish

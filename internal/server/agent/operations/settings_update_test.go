@@ -57,11 +57,11 @@ func TestSettingsUpdateRequiresAcknowledgementBeforePublishing(t *testing.T) {
 		},
 		Publish: func(SettingsUpdate) (string, error) { return "", nil },
 	}
-	if r, err := handler.Handle(ctx, msg); !errors.Is(err, offline) || r.RetryAt.IsZero() || len(r.Next) != 0 {
+	if r, err := handler.Handle(ctx, msg); len(r.ConfigurationEvidence) > 0 || !errors.Is(err, offline) || r.RetryAt.IsZero() || len(r.Next) != 0 {
 		t.Fatalf("offline: %+v, %v", r, err)
 	}
 	r, err := handler.Handle(ctx, msg)
-	if err != nil || len(r.Next) != 1 || r.Next[0].Type != SettingsPublish {
+	if err != nil || r.ConfigurationEvidence["applied"] == nil || len(r.Next) != 1 || r.Next[0].Type != SettingsPublish {
 		t.Fatalf("confirmed: %+v, %v", r, err)
 	}
 	r, err = handler.Handle(ctx, r.Next[0])
@@ -87,7 +87,7 @@ func TestSettingsUpdateRejectionSchedulesRollbackInsteadOfPublishing(t *testing.
 		t.Fatalf("rejected: %+v, %v", r, err)
 	}
 	r, err = handler.Handle(ctx, r.Next[0])
-	if err != nil || r.OperationState != "restored" || r.KeepOperationLock {
+	if err != nil || r.ConfigurationEvidence["restored"] == nil || r.OperationState != "restored" || r.KeepOperationLock {
 		t.Fatalf("restored: %+v, %v", r, err)
 	}
 }

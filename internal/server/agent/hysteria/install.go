@@ -104,6 +104,7 @@ type Step struct {
 }
 
 type runner struct {
+	confirmed   *model.Hysteria2NodeConfig
 	Input       InstallInput
 	ServerCAPEM string
 	SharedCaddy bool
@@ -234,6 +235,14 @@ func normalize(input Hysteria2Request) Hysteria2Request {
 	return input
 }
 
+// EffectiveInstallationRequest includes the endpoint generated for an omitted domain.
+func (input Hysteria2Request) EffectiveInstallationRequest() Hysteria2Request {
+	input = normalize(input)
+	if input.PublicDomain == "" {
+		input.PublicDomain = generatedDomainForHost(input.SSHHost)
+	}
+	return input
+}
 func normalizeCommand(command Hysteria2Command) Hysteria2Command {
 	command.Request = normalize(command.Request)
 	command.ServerURL = strings.TrimRight(strings.TrimSpace(command.ServerURL), "/")
@@ -350,6 +359,7 @@ func (r *runner) waitAgent(ctx context.Context, installationID util.UUID, nodeID
 					return err
 				}
 			}
+			r.confirmed = &config
 			r.ok(StepTypeWaitAgent, "Agent подключился, heartbeat получен.")
 			return nil
 		}

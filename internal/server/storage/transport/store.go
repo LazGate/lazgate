@@ -30,6 +30,7 @@ func DefaultCleanupPolicy() CleanupPolicy {
 }
 
 type Store struct {
+	configurationStore  workqueue.ConfigurationStore
 	problemMu           sync.Mutex
 	problemResolved     map[string]bool
 	rebind              func(string) string

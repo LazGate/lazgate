@@ -119,5 +119,5 @@ func (m FirewallTransitMonitor) Handle(ctx context.Context, msg queue.Message) (
 	if err != nil {
 		return Result{Status: queue.StatusFailed, PublicReason: err.Error()}, nil
 	}
-	return Result{Status: queue.StatusApplied}, nil
+	return Result{ConfigurationEvidence: map[string]any{"reconcile_transit": "done"}, Status: queue.StatusApplied}, nil
 }

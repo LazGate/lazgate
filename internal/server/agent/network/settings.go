@@ -102,6 +102,7 @@ func (s Settings) Prepare(ctx context.Context, p *operations.SettingsUpdate) (st
 	if reason, err := s.ConfigureNetwork(p, enabled); reason != "" || err != nil {
 		return reason, err
 	}
+	p.ResolvedOutgoingIPv6 = &enabled
 	p.ResolvedDDNS = resolved
 	p.DNSDeadlineMS = time.Now().Add(dnsPropagationTimeout).UnixMilli()
 	return "", nil

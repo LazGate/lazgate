@@ -6,6 +6,8 @@ import (
 	"errors"
 	"laz/internal/common/queue"
 	"laz/internal/common/util"
+	agentnetwork "laz/internal/server/agent/network"
+	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/common/storageerrors"
 	"log/slog"
 	"net/http"
@@ -77,7 +79,7 @@ func (a *App) startOperation(w http.ResponseWriter, r *http.Request, op workqueu
 	return true
 }
 
-func (a *App) reserveInstall(w http.ResponseWriter, r *http.Request, op workqueue.Operation, host string) bool {
+func (a *App) reserveInstall(w http.ResponseWriter, r *http.Request, op workqueue.Operation, host string, input any) bool {
 	addr, err := netip.ParseAddr(strings.TrimSpace(host))
 	if err != nil || addr.Zone() != "" {
 		httpx.Error(w, http.StatusBadRequest, "Укажите IP-адрес сервера")
@@ -89,6 +91,11 @@ func (a *App) reserveInstall(w http.ResponseWriter, r *http.Request, op workqueu
 	}
 	principal, _ := adminauth.PrincipalFromContext(r.Context())
 	op.Initiator = principal.IdentityID
+	op.AdmissionConfiguration, err = installationReview(input)
+	if err != nil {
+		httpx.PrivateError(w, 500, "Invalid installation configuration", err)
+		return false
+	}
 	err = a.operations.ReserveBootstrap(r.Context(), op, "host:"+addr.Unmap().String())
 	if errors.Is(err, workqueue.ErrOperationBusy) {
 		httpx.Error(w, http.StatusConflict, "На этом IP уже выполняется установка")
@@ -217,6 +224,14 @@ func (a *App) scheduleSettings(w http.ResponseWriter, r *http.Request, node mode
 			httpx.StoreError(w, err)
 			return
 		}
+		if source, ok := a.store.(provisioning.NetworkSettingsStore); ok {
+			enabled := payload.PreviousMasque != nil && payload.PreviousMasque.OutgoingIPv6 || payload.PreviousAmnezia != nil && payload.PreviousAmnezia.OutgoingIPv6 || payload.PreviousHysteria != nil && hysteriasettings.OutgoingIPv6Enabled(*payload.PreviousHysteria)
+			payload.PreviousNetwork, err = agentnetwork.View(r.Context(), source, a.networkDNS(), node.ID, previousEndpoint, enabled)
+			if err != nil {
+				httpx.StoreError(w, err)
+				return
+			}
+		}
 		endpoint := ""
 		if payload.Masque != nil {
 			endpoint = payload.Masque.EndpointHost
@@ -330,6 +345,22 @@ func (a *App) getNodeOperation(w http.ResponseWriter, r *http.Request) {
 		httpx.StoreError(w, err)
 		return
 	}
+	if raw := r.URL.Query().Get("attempt_id"); raw != "" {
+		attemptID, ok := httpx.ParseUUID(w, raw)
+		if !ok {
+			return
+		}
+		for _, attempt := range op.Attempts {
+			if attempt.ID == attemptID {
+				w.Header().Set("Cache-Control", "no-store")
+				httpx.JSON(w, 200, attempt)
+				return
+			}
+		}
+		httpx.Error(w, 404, "Attempt not found")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	if op.Kind == "cascade.update" || op.Kind == "cascade.reinstall" {
 		if st, ok := a.store.(cascade.Store); ok {
 			state, e := st.CascadeState(r.Context())
@@ -421,7 +452,16 @@ func (a *App) retryOperationRollback(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusServiceUnavailable, "Журнал операций недоступен")
 		return
 	}
-	if err := a.operations.RetryRollback(r.Context(), id); err != nil {
+	var err error
+	if journal, ok := a.operations.(interface {
+		RetryRollbackAs(context.Context, util.UUID, util.UUID) error
+	}); ok {
+		principal, _ := adminauth.PrincipalFromContext(r.Context())
+		err = journal.RetryRollbackAs(r.Context(), id, principal.IdentityID)
+	} else {
+		err = a.operations.RetryRollback(r.Context(), id)
+	}
+	if err != nil {
 		httpx.StoreError(w, err)
 		return
 	}

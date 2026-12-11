@@ -57,7 +57,11 @@ func (h CascadeReinstallationHandler) Handle(ctx context.Context, m queue.Messag
 	p.UpdateTunnel, p.UpdateRouting = true, true
 	p.Detach = false
 	p.Reapply = false
-	return Result{Status: queue.StatusApplied, Next: []queue.Message{p.Message(next)}}, nil
+	r := Result{Status: queue.StatusApplied, Next: []queue.Message{p.Message(next)}}
+	if m.Type == CascadeReinstallRouting || m.Type == CascadeReinstallTunnel {
+		r.ConfigurationEvidence = map[string]any{m.Type: "done"}
+	}
+	return r, nil
 }
 
 func MarkerSource(m queue.Message) (queue.Message, error) {

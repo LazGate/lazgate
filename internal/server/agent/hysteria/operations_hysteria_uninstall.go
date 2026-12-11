@@ -77,8 +77,9 @@ func (h HysteriaUninstallHandler) Handle(ctx context.Context, msg transportstore
 		return agentoperations.Result{Status: transportstore.StatusApplied, Events: []model.Event{hysteriaUninstallEvent(payload.OperationID, payload.State, eventPrefix+".done", "Установка принята в механизм очистки. Удаление не выполнялось.")}}, nil
 	}
 	return agentoperations.Result{
-		Status: transportstore.StatusApplied,
-		Events: []model.Event{hysteriaUninstallEvent(payload.OperationID, payload.State, eventPrefix+".done", hysteriaRemovalMessage(true))},
+		Status:                transportstore.StatusApplied,
+		ConfigurationEvidence: map[string]any{"vps_cleanup": payload.State.InstallationID, "remove_registration": false},
+		Events:                []model.Event{hysteriaUninstallEvent(payload.OperationID, payload.State, eventPrefix+".done", hysteriaRemovalMessage(true))},
 	}, nil
 }
 

@@ -74,11 +74,22 @@ type ReleaseUpdateHandler struct {
 	Journal    provisioning.ActionRecorder
 }
 
-func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Result, error) {
+func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (result Result, err error) {
 	var p ReleaseUpdate
 	if e := json.Unmarshal(m.Payload, &p); e != nil || p.OperationID.IsZero() || p.Plan.ID != p.OperationID {
 		return Result{Status: queue.StatusFailed, PublicReason: "Invalid release update state"}, nil
 	}
+	versions := map[string]any{}
+	observed := func(c updates.Installed, version string) {
+		if v, err := updates.Version(version); err == nil && c.Component.Valid() {
+			versions["version."+string(c.Component)] = map[string]any{"installation_id": c.InstallationID, "version": v}
+		}
+	}
+	defer func() {
+		if len(versions) > 0 {
+			result.ConfigurationEvidence = versions
+		}
+	}()
 	next := func(kind string, delay time.Duration) Result {
 		msg := p.Message(kind)
 		msg.AvailableAt = time.Now().Add(delay)
@@ -296,6 +307,9 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 		}
 
 		var state struct {
+			Components map[string]struct {
+				Actual string `json:"actual_version"`
+			} `json:"components"`
 			CheckpointVersion int                       `json:"checkpoint_version"`
 			Attempt           util.UUID                 `json:"attempt"`
 			PreviousAttempts  []util.UUID               `json:"previous_attempts"`
@@ -307,6 +321,13 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 		}
 		if e = json.Unmarshal([]byte(raw), &state); e != nil {
 			return fail(e), nil
+		}
+		for _, c := range p.Plan.Components {
+			if record, ok := state.Components[string(c.Installed.Component)]; ok {
+				if version, e := updates.Version(record.Actual); e == nil {
+					observed(c.Installed, version)
+				}
+			}
 		}
 		if state.State == "not_started" {
 			return next(ReleaseNotStarted, 0), nil
@@ -388,7 +409,7 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 			if confirmationExpired() {
 				return confirmationFailure(), nil
 			}
-			if e = h.Service.Ready(ctx, p.Plan, p.StartedAt); e != nil {
+			if e = h.Service.ReadyWithVersions(ctx, p.Plan, p.StartedAt, observed); e != nil {
 
 				r := Result{Status: queue.StatusPending, RetryAt: time.Now().Add(5 * time.Second), PublicReason: e.Error()}
 				action := provisioning.Action{ID: p.OperationID.Derive("release/readiness/" + p.RetryID.String()), Kind: "wait", Name: "Wait for expected agent versions and configuration confirmation", Step: ReleaseObserve, Executor: "Panel", State: "waiting", StartedAtMS: p.StartedAt.UnixMilli(), Output: diagnostics.Text(e.Error())}
@@ -424,7 +445,7 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 			return next(ReleaseObserve, 0), nil
 		}
 		p.ConfirmAttempts++
-		e := h.Service.Ready(ctx, p.Plan, p.StartedAt)
+		e := h.Service.ReadyWithVersions(ctx, p.Plan, p.StartedAt, observed)
 		if e == nil && !p.NodeID.IsZero() && (p.Plan.Inventory.UFWMode != "" || p.Plan.Firewall != nil) {
 			e = h.Service.VerifyUpdatedPaths(ctx, p.NodeID, p.Plan)
 		}

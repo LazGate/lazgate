@@ -32,6 +32,14 @@ func TestSettingsExpiryRollsBackAndKeepsLockWhenRollbackExpires(t *testing.T) {
 }
 
 func TestPostgresOperationExpiry(t *testing.T) {
+	s := postgresOperationStore(t)
+	for _, kind := range []string{"hysteria2.update", "amneziawg.update"} {
+		testSettingsExpiry(t, s, kind)
+	}
+}
+
+func postgresOperationStore(t *testing.T) *Store {
+	t.Helper()
 	base := os.Getenv("LAZ_TEST_POSTGRES_URL")
 	if base == "" {
 		t.Skip("LAZ_TEST_POSTGRES_URL required")
@@ -40,12 +48,12 @@ func TestPostgresOperationExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { db.Close() })
 	schema := fmt.Sprintf("expiry_%d", time.Now().UnixNano())
 	if _, err := db.Exec("create schema " + schema); err != nil {
 		t.Fatal(err)
 	}
-	defer db.Exec("drop schema " + schema + " cascade")
+	t.Cleanup(func() { db.Exec("drop schema " + schema + " cascade") })
 	u, err := url.Parse(base)
 	if err != nil {
 		t.Fatal(err)
@@ -57,14 +65,12 @@ func TestPostgresOperationExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer raw.Close()
+	t.Cleanup(func() { raw.Close() })
 	s, err := New(raw, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"hysteria2.update", "amneziawg.update"} {
-		testSettingsExpiry(t, s, kind)
-	}
+	return s
 }
 
 func testSettingsExpiry(t *testing.T, s *Store, kind string) {

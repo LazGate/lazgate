@@ -47,7 +47,7 @@ func (a *App) installAWGNode(w http.ResponseWriter, r *http.Request) {
 	}
 	id := store.NewID("op")
 	op := workqueue.Operation{ID: id, NodeName: input.NodeName, Kind: "amneziawg.install"}
-	if !a.reserveInstall(w, r, op, input.SSHHost) {
+	if !a.reserveInstall(w, r, op, input.SSHHost, input) {
 		return
 	}
 	principal, _ := adminauth.PrincipalFromContext(r.Context())

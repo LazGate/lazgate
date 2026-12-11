@@ -269,7 +269,14 @@ func (s *Service) inspectHost(inv Inventory, node util.UUID) (inspectedHost, err
 }
 
 func (s *Service) Ready(ctx context.Context, p Plan, since time.Time) error {
+	return s.ReadyWithVersions(ctx, p, since, func(Installed, string) {})
+}
+
+// ReadyWithVersions reports fresh observations even when a later readiness
+// check fails. The version and configuration acknowledgements are independent.
+func (s *Service) ReadyWithVersions(ctx context.Context, p Plan, since time.Time, observed func(Installed, string)) error {
 	if len(p.Components) == 1 && p.Components[0].Installed.Component == LazGate {
+		observed(p.Components[0].Installed, s.ServerVersion)
 		if n, e := Compare(s.ServerVersion, p.Components[0].Target.Version); e != nil || n != 0 {
 			return errors.New("waiting for the panel to start the expected version")
 		}
@@ -287,6 +294,7 @@ func (s *Service) Ready(ctx context.Context, p Plan, since time.Time) error {
 		if runtime.AgentStatus != "online" || runtime.LastHeartbeatAt.Before(since) || time.Since(runtime.LastHeartbeatAt) > model.NodeHeartbeatFreshness {
 			return fmt.Errorf("waiting for agent %s to reconnect", c.Installed.Component)
 		}
+		observed(c.Installed, runtime.AgentVersion)
 		if n, e := Compare(runtime.AgentVersion, c.Target.Version); e != nil || n != 0 {
 			return fmt.Errorf("waiting for %s version %s", c.Installed.Component, c.Target.Version)
 		}

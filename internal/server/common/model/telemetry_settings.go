@@ -6,7 +6,7 @@ import (
 )
 
 // OperationJournalRetention is internal policy; only completed operations expire.
-const OperationJournalRetention = 30 * 24 * time.Hour
+const OperationJournalRetention = 180 * 24 * time.Hour
 
 func (s ApplicationSettings) WithTelemetryDefaults() ApplicationSettings {
 	if s.MonitoringCountries == nil {

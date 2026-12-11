@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfigurationView from '../settings/ConfigurationView.vue';
 import AddressChangeDialog from './AddressChangeDialog.vue';
 import { uiText } from '@shared/uiText';
 import { formatDateTime } from '@shared/datetime';
@@ -22,6 +23,30 @@ const { t, locale } = useI18n();
 const operation = ref<Operation>(), rows = ref<Operation[]>([]), error = ref(''), loaded = ref(false);
 const retrying = ref(false);
 const selectedAttempt = ref('');
+const attemptView=computed(()=>operation.value?.attempts?.find(a=>a.id===(selectedAttempt.value||operation.value?.attempt_id)));
+const removal=computed(()=>['vpn.cleanup','hysteria2.uninstall','vpn.cleanup.adopt'].includes(operation.value?.kind ?? ''));
+const pendingConfirmations=computed(()=>{
+ const attempt=attemptView.value, request=attempt?.configuration?.requested;
+ if(!request)return [];
+ const facts=attempt?.confirmed ?? {}, pending:string[]=[];
+ if(request.outgoing_ipv6==='auto' && !('outgoing_ipv6' in facts))pending.push(uiText('Allow outbound IPv6'));
+ const dns=request.network?.ddns ?? request.ddns;
+ if(dns && !facts.ddns)pending.push('DNS');
+ if(Array.isArray(request.components))for(const item of request.components){
+  if(!facts['version.'+item.component])pending.push(item.component);
+ }
+ return pending;
+});
+const confirmedGroups = computed(() => {
+ const attempt=attemptView.value;
+ const groups=new Map<number,Record<string,unknown>>();
+ for (const [field,value] of Object.entries(attempt?.confirmed ?? {})){
+   const number=attempt?.confirmed_by?.[field] ?? attempt?.number ?? 1;
+   if(!groups.has(number))groups.set(number,{});
+   groups.get(number)![field]=value;
+ }
+ return [...groups].sort(([a],[b])=>a-b);
+});
 const visibleOperation = computed(() => {
  const op = operation.value; if (!op) return undefined;
  if (!selectedAttempt.value && op.actions?.some(a => a.kind === 'cleanup_stage')) return op;
@@ -31,7 +56,7 @@ const visibleOperation = computed(() => {
  const steps = op.steps?.filter(s => s.attempt_id === attempt || first && !s.attempt_id);
  const historical = attempt !== op.attempt_id;
  return {...op, actions: op.actions?.filter(a => a.attempt_id === attempt || first && !a.attempt_id), steps,
-   ...(historical ? {state: steps?.at(-1)?.state === 'applied' ? 'done' : 'failed', current_step: steps?.at(-1)?.type || op.attempts?.find(a => a.id === attempt)?.step || op.current_step} : {})};
+   ...(historical ? {state: attemptView.value?.outcome || (steps?.at(-1)?.state === 'applied' ? 'done' : 'failed'), current_step: steps?.at(-1)?.type || op.attempts?.find(a => a.id === attempt)?.step || op.current_step} : {})};
 });
 const actionSubject = computed(() => {
  const kind = operation.value?.kind || '';
@@ -127,6 +152,17 @@ const editingAddresses = ref(false);
     </div>
     <p id="operation-continue-note" v-if="operation.continuation?.available && session.can('nodes:write') && (!operation.kind.startsWith('release.') || session.can('settings:write'))">* Продолжение начнётся с остановившегося этапа. Изменения настроек завершённых этапов не применятся повторно.</p>
     <details class="operation-attempts" v-if="operation.attempts?.length"><summary>Попытки операции</summary><ElButton v-if="selectedAttempt && operation.actions?.some(a => a.kind === 'cleanup_stage')" @click="selectedAttempt = ''">Все запуски этапов</ElButton><p v-for="attempt in operation.attempts" :key="attempt.id"><ElButton @click="selectedAttempt = attempt.id">{{ attempt.number }} · {{ date(attempt.started_at_ms) }} · {{ attempt.step }}</ElButton></p></details>
+    <section v-if="attemptView?.configuration" :key="attemptView.id"><h2>{{ uiText('Configuration') }}</h2>
+      <p>{{ state(attemptView.outcome || operation.state) }}</p>
+      <RouterLink v-if="attemptView.source_operation_id" :to="'/nodes/operations/'+attemptView.source_operation_id">{{ uiText('Original operation') }}</RouterLink>
+      <ConfigurationView v-if="attemptView.configuration.cleanup" result heading="Cleanup plan" :view="{...attemptView.configuration,before:undefined,defaults:undefined,requested:attemptView.configuration.cleanup}"/>
+      <ConfigurationView v-if="removal && attemptView.configuration.before" heading="Configuration before cleanup" :view="{...attemptView.configuration,before:undefined,requested:attemptView.configuration.before}"/>
+      <ConfigurationView :heading="removal ? 'Cleanup plan' : undefined" :view="removal ? {...attemptView.configuration,before:undefined} : attemptView.configuration"/>
+      <h3 v-if="!attemptView.confirmed">{{ uiText('Confirmed results') }}</h3>
+      <ConfigurationView v-for="[number,confirmed] in confirmedGroups" :key="number" result :heading="uiText('Confirmed results')+' · '+uiText('Attempt')+' '+number" :view="{...attemptView.configuration, before:undefined,defaults:undefined,requested:confirmed}"/>
+      <p v-if="!attemptView.confirmed">{{ uiText('Awaiting confirmation') }}</p>
+      <p v-for="field in pendingConfirmations" :key="field">{{ field }} — {{ uiText('Pending discovery') }}</p>
+    </section>
     <RouterLink v-if="operation.state === 'done' && operation.kind !== 'vpn.cleanup' && !/\.uninstall$/.test(operation.kind)" :to="operation.kind==='cascade.update' ? (operation.cascade_id?`/cascades/${operation.cascade_id}`:'/cascades') : `/nodes/${encodeURIComponent(operation.node_id)}`"><ElButton>{{ uiText(operation.kind==='cascade.update'?"Cascades":"Go to server") }}</ElButton></RouterLink>
     <RouterLink v-if="(!operation.kind.includes('.addresses.') || !operation.continuation?.available) && (operation.state === 'restored' || ['failed', 'expired'].includes(operation.state) && ['settings.check','settings.cascade_prepare'].includes(operation.current_step) || ['failed','expired'].includes(operation.state) && (operation.kind.includes('.addresses.') || operation.kind==='cascade.update')) && session.can('nodes:write')" :to="operation.kind==='cascade.update' ? {path:operation.cascade_id?`/cascades/${operation.cascade_id}/edit`:'/cascades/new',query:{retry:operation.id,node_id:operation.node_id}} : operation.kind.includes('.addresses.') ? {path:`/nodes/${encodeURIComponent(operation.node_id)}`,query:{addresses:operation.id}} : { path: `/nodes/${encodeURIComponent(operation.node_id)}/settings`, query: { retry: operation.id } }"><ElButton type="primary">{{ uiText("Fix and retry") }}</ElButton></RouterLink>
     <ElButton v-if="operation.state === 'restore_failed' && session.can('nodes:write')" :loading="retrying" @click="retryRollback">{{ uiText(['cascade.cleanup','settings.cascade_cleanup'].includes(operation.current_step) ? "Retry finalization" : "Retry restore") }}</ElButton>

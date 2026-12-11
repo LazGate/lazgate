@@ -34,29 +34,32 @@ const (
 var SettingsSteps = []string{SettingsCheck, SettingsNetwork, SettingsDNS, SettingsDNSWait, SettingsCascadePrepare, SettingsApply, SettingsTunnelApply, SettingsTunnelVerify, SettingsRoutingApply, SettingsRoutingVerify, SettingsCleanup, SettingsPublish, SettingsCascadeCleanup, SettingsRollback}
 
 type SettingsUpdate struct {
-	GroupDecision       bool                          `json:"group_decision,omitempty"`
-	DeferRecoveryCommit bool                          `json:"defer_recovery_commit,omitempty"`
-	RecoveryAttempt     util.UUID                     `json:"recovery_attempt,omitempty"`
-	PreviousRecovery    util.UUID                     `json:"previous_recovery,omitempty"`
-	RefreshNetwork      bool                          `json:"refresh_network,omitempty"`
-	RefreshRelated      bool                          `json:"refresh_related,omitempty"`
-	Related             []CascadeUpdate               `json:"related,omitempty"`
-	TemporarySSHIP      string                        `json:"temporary_ssh_ip,omitempty"`
-	Resuming            bool                          `json:"resuming,omitempty"`
-	Masque              *model.MasqueNodeConfig       `json:"masque,omitempty"`
-	PreviousMasque      *model.MasqueNodeConfig       `json:"previous_masque,omitempty"`
-	AddressChange       *AddressChange                `json:"address_change,omitempty"`
-	Network             *provisioning.NetworkSettings `json:"network,omitempty"`
-	ResolvedDDNS        *ddns.Installation            `json:"resolved_ddns,omitempty"`
-	PreviousDDNS        *ddns.Installation            `json:"previous_ddns,omitempty"`
-	DNSDeadlineMS       int64                         `json:"dns_deadline_ms,omitempty"`
-	OperationID         util.UUID                     `json:"operation_id"`
-	NodeID              util.UUID                     `json:"node_id"`
-	Initiator           util.UUID                     `json:"initiator"`
-	Hysteria            *model.Hysteria2NodeConfig    `json:"hysteria,omitempty"`
-	PreviousHysteria    *model.Hysteria2NodeConfig    `json:"previous_hysteria,omitempty"`
-	Amnezia             *model.AmneziaWGNodeConfig    `json:"amnezia,omitempty"`
-	PreviousAmnezia     *model.AmneziaWGNodeConfig    `json:"previous_amnezia,omitempty"`
+	ResolvedOutgoingIPv6 *bool                         `json:"resolved_outgoing_ipv6,omitempty"`
+	PreviousAddresses    *AddressChange                `json:"previous_addresses,omitempty"`
+	PreviousNetwork      *provisioning.NetworkSettings `json:"previous_network,omitempty"`
+	GroupDecision        bool                          `json:"group_decision,omitempty"`
+	DeferRecoveryCommit  bool                          `json:"defer_recovery_commit,omitempty"`
+	RecoveryAttempt      util.UUID                     `json:"recovery_attempt,omitempty"`
+	PreviousRecovery     util.UUID                     `json:"previous_recovery,omitempty"`
+	RefreshNetwork       bool                          `json:"refresh_network,omitempty"`
+	RefreshRelated       bool                          `json:"refresh_related,omitempty"`
+	Related              []CascadeUpdate               `json:"related,omitempty"`
+	TemporarySSHIP       string                        `json:"temporary_ssh_ip,omitempty"`
+	Resuming             bool                          `json:"resuming,omitempty"`
+	Masque               *model.MasqueNodeConfig       `json:"masque,omitempty"`
+	PreviousMasque       *model.MasqueNodeConfig       `json:"previous_masque,omitempty"`
+	AddressChange        *AddressChange                `json:"address_change,omitempty"`
+	Network              *provisioning.NetworkSettings `json:"network,omitempty"`
+	ResolvedDDNS         *ddns.Installation            `json:"resolved_ddns,omitempty"`
+	PreviousDDNS         *ddns.Installation            `json:"previous_ddns,omitempty"`
+	DNSDeadlineMS        int64                         `json:"dns_deadline_ms,omitempty"`
+	OperationID          util.UUID                     `json:"operation_id"`
+	NodeID               util.UUID                     `json:"node_id"`
+	Initiator            util.UUID                     `json:"initiator"`
+	Hysteria             *model.Hysteria2NodeConfig    `json:"hysteria,omitempty"`
+	PreviousHysteria     *model.Hysteria2NodeConfig    `json:"previous_hysteria,omitempty"`
+	Amnezia              *model.AmneziaWGNodeConfig    `json:"amnezia,omitempty"`
+	PreviousAmnezia      *model.AmneziaWGNodeConfig    `json:"previous_amnezia,omitempty"`
 }
 
 func (p SettingsUpdate) RecoveryID() util.UUID {
@@ -450,6 +453,25 @@ func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (R
 		if reason != "" {
 			result.OperationState = "restore_failed"
 			result.KeepOperationLock = true
+		}
+	}
+	if err == nil && reason == "" && next != SettingsRollback {
+		switch msg.Type {
+		case SettingsDNSWait:
+			if p.ResolvedDDNS != nil {
+				result.ConfigurationEvidence = map[string]any{"ddns": DNSConfiguration(p.ResolvedDDNS)}
+			}
+		case SettingsNetwork:
+			result.ConfigurationEvidence = map[string]any{"outgoing_ipv6": p.ResolvedOutgoingIPv6}
+			if a := p.AddressChange; a != nil && a.Resolved != nil {
+				result.ConfigurationEvidence["resolved_addresses"] = DNSConfiguration(a.Resolved)
+			}
+		case SettingsApply, SettingsPublish:
+			if next != SettingsApply {
+				result.ConfigurationEvidence = map[string]any{"applied": ProtocolConfiguration(p.Hysteria, p.Amnezia, p.Masque)}
+			}
+		case SettingsRollback:
+			result.ConfigurationEvidence = map[string]any{"restored": ProtocolConfiguration(p.PreviousHysteria, p.PreviousAmnezia, p.PreviousMasque)}
 		}
 	}
 	result.Events = []model.Event{{

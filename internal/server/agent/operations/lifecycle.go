@@ -252,6 +252,9 @@ func (l *Lifecycle) Handle(ctx context.Context, msg queue.Message) (Result, erro
 		return Result{Status: queue.StatusFailed, PublicReason: reason}, nil
 	}
 	r := Result{Status: queue.StatusApplied}
+	if msg.Type == ResumeApply {
+		r.ConfigurationEvidence = map[string]any{"applied": ProtocolConfiguration(p.Hysteria, p.Amnezia, p.Masque)}
+	}
 	if next != "" {
 		r.Next = []queue.Message{p.Message(next)}
 	}

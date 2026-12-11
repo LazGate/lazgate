@@ -28,14 +28,15 @@ type StoredCompletion interface {
 }
 
 type Result struct {
-	OperationState    string
-	KeepOperationLock bool
-	PublicReason      string
-	Status            transportstore.Status
-	Output            []byte
-	Next              []transportstore.Message
-	Events            []model.Event
-	RetryAt           time.Time
+	ConfigurationEvidence map[string]any `json:"configuration_evidence,omitempty"`
+	OperationState        string
+	KeepOperationLock     bool
+	PublicReason          string
+	Status                transportstore.Status
+	Output                []byte
+	Next                  []transportstore.Message
+	Events                []model.Event
+	RetryAt               time.Time
 }
 
 type Completer interface {
@@ -177,6 +178,10 @@ func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
 	}
 	_ = json.Unmarshal(msg.Payload, &observation)
 	workCtx = provisioning.WithStages(workCtx, observation.OperationID, observation.RetryID)
+	dnsObservations := map[string]any{}
+	workCtx = ddns.WithPlanObserver(workCtx, func(p ddns.PlanObservation) {
+		dnsObservations["dns_plan."+p.Name] = map[string]any{"id": p.PlanID, "entry_id": p.EntryID, "entry_name": p.EntryName, "name": p.Name, "observed": addressRecords(p.Observed), "desired": addressRecords(p.Desired)}
+	})
 	workCtx = ddns.WithOperation(workCtx, observation.OperationID)
 	workCtx = provisioning.WithCertificateRetry(workCtx, observation.RetryID)
 	if observation.Snapshot != nil {
@@ -225,6 +230,7 @@ func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
 			}
 		}
 	}
+	observedEvidence := result.ConfigurationEvidence
 	if control, ok := w.completer.(InstallationCancellation); ok && intercepted == nil {
 		requested, checkErr := control.InstallationCancelled(ctx, msg.ID)
 		if checkErr != nil {
@@ -241,9 +247,21 @@ func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
 		result = Result{Status: transportstore.StatusPending, RetryAt: time.Now().Add(10 * time.Second), PublicReason: reason}
 		err = nil
 	}
+	if len(observedEvidence) > 0 && result.ConfigurationEvidence == nil {
+		result.ConfigurationEvidence = observedEvidence
+	}
 	if err == nil && intercepted == nil && w.Markers != nil {
 		result, err = w.Markers.Finalize(workCtx, msg, result)
 	}
+	if len(dnsObservations) > 0 {
+		if result.ConfigurationEvidence == nil {
+			result.ConfigurationEvidence = map[string]any{}
+		}
+		for key, value := range dnsObservations {
+			result.ConfigurationEvidence[key] = value
+		}
+	}
+
 	cancel()
 	if err != nil {
 		retryAt := result.RetryAt

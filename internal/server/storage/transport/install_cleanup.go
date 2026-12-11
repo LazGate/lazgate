@@ -124,6 +124,9 @@ func (s *Store) startInstallationCleanup(ctx context.Context, source, id, initia
 	if err = s.startOperationTx(ctx, tx, op, checkpoint.LockKey, first); err != nil {
 		return err
 	}
+	if err = s.linkConfigurationSource(ctx, tx, source, id); err != nil {
+		return err
+	}
 	if _, err = s.execTx(ctx, tx, s.bind("update server_operation_checkpoints set version=-1 where operation_id=?"), source); err != nil {
 		return err
 	}

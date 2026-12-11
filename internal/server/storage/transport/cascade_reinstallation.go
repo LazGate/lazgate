@@ -79,6 +79,9 @@ func (s *Store) StartCascadeReinstallation(ctx context.Context, source, id, init
 	if err = s.startOperationTx(ctx, tx, next, lock, p.Message(operations.CascadeReinstallPrepare)); err != nil {
 		return err
 	}
+	if err = s.linkConfigurationSource(ctx, tx, source, id); err != nil {
+		return err
+	}
 	if _, err = s.execTx(ctx, tx, s.bind(`update server_operation_checkpoints set version=-1 where operation_id=?`), source); err != nil {
 		return err
 	}

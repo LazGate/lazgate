@@ -99,7 +99,7 @@ func (h AgentSettingsHandler) Handle(ctx context.Context, msg queue.Message) (Re
 	if err = h.Store.MarkAgentSettingsApplied(p.InstallationID, ack.AppliedRevision); err != nil {
 		return Result{}, err
 	}
-	return Result{Status: queue.StatusApplied}, nil
+	return Result{ConfigurationEvidence: map[string]any{"applied": agentConfiguration(p)}, Status: queue.StatusApplied}, nil
 }
 
 func agentSettingsPublicError(reason string) string {

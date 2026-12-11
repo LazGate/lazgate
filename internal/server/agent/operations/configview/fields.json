@@ -1,0 +1,191 @@
+{
+  "hysteria2": {
+    "listen_port": "value",
+    "obfs": {
+      "type": "value",
+      "password": "presence",
+      "minPacketSize": "value",
+      "maxPacketSize": "value"
+    },
+    "masquerade": {
+      "type": "value",
+      "web_mode": "value",
+      "url": "presence",
+      "rewriteHost": "value",
+      "insecure": "value",
+      "xForwarded": "value",
+      "dir": "value",
+      "content": "presence",
+      "headers": "presence",
+      "statusCode": "value",
+      "listenHTTP": "value",
+      "listenHTTPS": "value",
+      "forceHTTPS": "value"
+    },
+    "quic": {
+      "initStreamReceiveWindow": "value",
+      "maxStreamReceiveWindow": "value",
+      "initConnReceiveWindow": "value",
+      "maxConnReceiveWindow": "value",
+      "maxIdleTimeout": "value",
+      "maxIncomingStreams": "value",
+      "disablePathMTUDiscovery": "value",
+      "disableStatelessReset": "value"
+    },
+    "bandwidth": {
+      "up": "value",
+      "down": "value",
+      "disableLossCompensation": "value"
+    },
+    "ignoreClientBandwidth": "value",
+    "congestion": {
+      "type": "value",
+      "bbrProfile": "value"
+    },
+    "disableUDP": "value",
+    "udpIdleTimeout": "value",
+    "speedTest": "value",
+    "resolver": {
+      "type": "value",
+      "addr": "address",
+      "timeout": "value",
+      "sni": "value",
+      "insecure": "value"
+    },
+    "sniff": {
+      "enable": "value",
+      "timeout": "value",
+      "rewriteDomain": "value",
+      "tcpPorts": "value",
+      "udpPorts": "value"
+    },
+    "protect_internal": "value",
+    "blocked_countries": [
+      "value"
+    ],
+    "acl_rules": [
+      "value"
+    ],
+    "outbounds": [
+      {
+        "name": "value",
+        "type": "value",
+        "mode": "value",
+        "bindIPv4": "value",
+        "bindIPv6": "value",
+        "bindDevice": "value",
+        "fastOpen": "value",
+        "addr": "address",
+        "username": "presence",
+        "password": "presence",
+        "url": "presence",
+        "insecure": "value"
+      }
+    ]
+  },
+  "masque": {
+    "auth_mode": "value",
+    "listeners": [
+      {
+        "transport": "value",
+        "port": "value"
+      }
+    ],
+    "protect_internal": "value",
+    "tcp": {
+      "enabled": "value",
+      "connect_timeout_secs": "value"
+    },
+    "udp": {
+      "enabled": "value",
+      "connect_timeout_secs": "value"
+    },
+    "ip": {
+      "enabled": "value",
+      "ipv4_pool": "value",
+      "ipv6_pool": "value",
+      "mtu": "value",
+      "offload": "value"
+    },
+    "limits": {
+      "idle_timeout_secs": "value",
+      "max_connections": "value",
+      "max_connections_per_ip": "value",
+      "max_pending_auth_per_ip": "value",
+      "max_tunnels_per_connection": "value"
+    },
+    "quic": {
+      "max_datagram_size": "value",
+      "initial_max_streams_bidi": "value",
+      "cc_algorithm": "value",
+      "initial_congestion_window_packets": "value",
+      "initial_max_data": "value",
+      "initial_max_stream_data": "value",
+      "max_connection_window": "value",
+      "max_stream_window": "value",
+      "dgram_recv_queue_len": "value",
+      "dgram_send_queue_len": "value",
+      "udp_recv_buffer_size": "value",
+      "udp_send_buffer_size": "value",
+      "enable_udp_gso": "value",
+      "enable_udp_gro": "value",
+      "discover_pmtu": "value",
+      "retry_mode": "value",
+      "retry_connection_threshold": "value",
+      "retry_token_ttl_secs": "value"
+    },
+    "http2": {
+      "initial_stream_window": "value",
+      "initial_connection_window": "value",
+      "max_concurrent_streams": "value",
+      "max_header_list_size": "value",
+      "max_send_buffer_size": "value",
+      "data_frame_budget": "value",
+      "max_datagram_size": "value"
+    }
+  },
+  "amneziawg": {
+    "protect_internal": "value",
+    "blocked_countries": [
+      "value"
+    ],
+    "endpoint_host": "value",
+    "endpoint_port": "value",
+    "dns": "value",
+    "server_ipv4": "value",
+    "prefix": "value",
+    "mtu": "value",
+    "persistent_keepalive": "value",
+    "jc": "value",
+    "jmin": "value",
+    "jmax": "value",
+    "s1": "value",
+    "s2": "value",
+    "s3": "value",
+    "s4": "value",
+    "h1": "value",
+    "h2": "value",
+    "h3": "value",
+    "h4": "value",
+    "i1": "presence",
+    "i2": "presence",
+    "i3": "presence",
+    "i4": "presence",
+    "i5": "presence",
+    "header_protection_key": "presence",
+    "content_padding_addition": "value",
+    "random_trailers": "value",
+    "disable_cookies": "value",
+    "route_mode": "value",
+    "route_networks": "value",
+    "ipv6_mode": "value",
+    "ipv6_networks": "value",
+    "timings": {
+      "RekeyAfterTime": "value",
+      "RekeyTimeout": "value",
+      "RejectAfterTime": "value",
+      "KeepaliveTimeout": "value",
+      "MaxHandshakeAttempts": "value"
+    }
+  }
+}

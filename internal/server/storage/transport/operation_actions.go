@@ -55,6 +55,15 @@ func (s *Store) writeOperationAction(ctx context.Context, tx *sql.Tx, operationI
 	if err == nil && affected != 1 {
 		return errors.New("action belongs to another operation")
 	}
+	if err == nil && action.Kind == "cleanup_stage" && action.State == "done" {
+		switch action.Name {
+		case "resources", "shared", "account", "confirm":
+			if err = s.queryRowTx(ctx, tx, s.bind("select attempt_id from server_operation_actions where id=? and operation_id=?"), action.ID, operationID).Scan(&action.AttemptID); err != nil {
+				return err
+			}
+			return s.mergeAttemptEvidence(ctx, tx, action.AttemptID, map[string]any{"cleanup." + action.Name: "done"})
+		}
+	}
 	return err
 }
 

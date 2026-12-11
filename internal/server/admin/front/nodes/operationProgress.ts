@@ -1,3 +1,4 @@
+import type { Configuration } from '../settings/configuration';
 import { message } from '@shared/uiText';
 import { uiText, serverMessage } from '@shared/uiText';
 import { serviceName } from '@shared/serviceName';
@@ -9,7 +10,7 @@ export interface Operation {
  reinstallation?: {available: boolean; reason?: string};
  continuation?: {available: boolean; reason?: string};
  attempt_id?: string | null;
- attempts?: {id: string; number: number; started_at_ms: number; step: string}[];
+ attempts?: {confirmed_by?:Record<string,number>; source_operation_id?:string; configuration?:Configuration; outcome?:string; confirmed?:Record<string,unknown>; id: string; number: number; started_at_ms: number; step: string}[];
 
  wait_reason?: string; retry_at_ms?: number;
  cleanup_operation_id?: string | null;

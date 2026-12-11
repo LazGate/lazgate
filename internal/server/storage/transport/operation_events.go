@@ -26,6 +26,9 @@ func (s *Store) operationChanged(ctx context.Context, tx *sql.Tx, id util.UUID) 
 		if err != nil {
 			return err
 		}
+		if _, err = s.execTx(ctx, tx, s.bind(`update server_operation_configurations set outcome=? where attempt_id=(select id from server_operation_attempts where operation_id=? order by number desc limit 1) and outcome<>?`), op.State, id, op.State); err != nil {
+			return err
+		}
 		if err := s.operationProblem(ctx, tx, op); err != nil {
 			return err
 		}

@@ -15,11 +15,16 @@ type ContinuationCapability struct {
 	Reason    string `json:"reason,omitempty"`
 }
 type OperationAttempt struct {
-	ID          util.UUID `json:"id"`
-	Number      int       `json:"number"`
-	Initiator   util.UUID `json:"initiator"`
-	StartedAtMS int64     `json:"started_at_ms"`
-	Step        string    `json:"step"`
+	ConfirmedBy       map[string]int  `json:"confirmed_by,omitempty"`
+	SourceOperationID util.UUID       `json:"source_operation_id,omitempty"`
+	Configuration     *Configuration  `json:"configuration,omitempty"`
+	Outcome           string          `json:"outcome,omitempty"`
+	Confirmed         json.RawMessage `json:"confirmed,omitempty"`
+	ID                util.UUID       `json:"id"`
+	Number            int             `json:"number"`
+	Initiator         util.UUID       `json:"initiator"`
+	StartedAtMS       int64           `json:"started_at_ms"`
+	Step              string          `json:"step"`
 }
 
 // ContinuationReason is an explicit adapter inventory, not arbitrary queue replay.

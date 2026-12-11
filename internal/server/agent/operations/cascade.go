@@ -224,6 +224,16 @@ func (h CascadeHandler) Handle(ctx context.Context, msg queue.Message) (Result, 
 		}
 		result.Next = []queue.Message{p.Message(next)}
 	}
+	if err == nil {
+		switch msg.Type {
+		case CascadePublish:
+			result.ConfigurationEvidence = map[string]any{"published_policy": p.Plan.Membership.Policy, "deferred": p.Deferred, "detached": p.Detach}
+		case CascadeRollback:
+			if p.Previous != nil {
+				result.ConfigurationEvidence = map[string]any{"restored_policy": p.Previous.Policy}
+			}
+		}
+	}
 	result.Events = []model.Event{{Topic: events.AdminTopic(p.Initiator), Type: "cascade.operation.changed", EntityType: "node", EntityID: p.NodeID, PayloadJSON: MustJSON(map[string]any{"operation_id": p.OperationID, "step_type": msg.Type, "status": result.Status})}}
 	return result, nil
 }

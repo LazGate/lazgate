@@ -29,8 +29,13 @@ func (s *Store) saveContinuationCheckpoint(ctx context.Context, tx *sql.Tx, id u
 	var attempt util.UUID
 	err := s.queryRowTx(ctx, tx, s.bind("select attempt_id from server_operation_checkpoints where operation_id=?"), id).Scan(&attempt)
 	if errors.Is(err, sql.ErrNoRows) {
-		attempt = util.New()
-		if _, err = s.execTx(ctx, tx, s.bind("insert into server_operation_attempts(id,operation_id,number,initiator,started_at_ms,step) values(?,?,1,?,?,?)"), attempt, id, initiator, nowMS(), m.Type); err != nil {
+		err = s.queryRowTx(ctx, tx, s.bind("select id from server_operation_attempts where operation_id=? and number=1"), id).Scan(&attempt)
+		if errors.Is(err, sql.ErrNoRows) {
+			attempt = util.New()
+			if _, err = s.execTx(ctx, tx, s.bind("insert into server_operation_attempts(id,operation_id,number,initiator,started_at_ms,step) values(?,?,1,?,?,?)"), attempt, id, initiator, nowMS(), m.Type); err != nil {
+				return err
+			}
+		} else if err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -183,20 +188,13 @@ func (s *Store) ContinueOperation(ctx context.Context, id, initiator, expected u
 	if err != nil {
 		return err
 	}
-	if _, err = s.execTx(ctx, tx, s.bind(`insert into server_operation_attempts(id,operation_id,number,initiator,started_at_ms,step)
- select ?,?,coalesce(max(number),0)+1,?,?,? from server_operation_attempts where operation_id=?`), attempt, id, initiator, nowMS(), m.Type, id); err != nil {
-		return err
-	}
-	if _, err = s.execTx(ctx, tx, s.bind("update server_operation_checkpoints set attempt_id=? where operation_id=?"), attempt, id); err != nil {
-		return err
-	}
 	if _, err = s.execTx(ctx, tx, s.bind("update server_operations set state='running',finished_at_ms=null,current_step=?,current_message_id=?,cancel_requested=0,wait_reason='',retry_at_ms=0 where id=?"), m.Type, m.ID, id); err != nil {
 		return err
 	}
 	if err = s.checkpointInstallation(ctx, tx, id, m); err != nil {
 		return err
 	}
-	if err = s.saveContinuationCheckpoint(ctx, tx, id, m); err != nil {
+	if err = s.startNextAttempt(ctx, tx, id, current, attempt, initiator, m); err != nil {
 		return err
 	}
 	if m.Type == operations.SettingsDNS || m.Type == operations.SettingsDNSWait || m.Type == operations.SettingsCleanup {
@@ -342,6 +340,27 @@ func (s *Store) ConfirmMarkerClaim(ctx context.Context, message util.UUID) error
 	n, _ := result.RowsAffected()
 	if n != 1 {
 		return errors.New("operation changed before marker confirmation")
+	}
+	return nil
+}
+
+func (s *Store) startNextAttempt(ctx context.Context, tx *sql.Tx, id, current, attempt, initiator util.UUID, m queue.Message) error {
+	var err error
+	if _, err = s.execTx(ctx, tx, s.bind(`insert into server_operation_attempts(id,operation_id,number,initiator,started_at_ms,step)
+ select ?,?,coalesce(max(number),0)+1,?,?,? from server_operation_attempts where operation_id=?`), attempt, id, initiator, nowMS(), m.Type, id); err != nil {
+		return err
+	}
+	if _, err = s.execTx(ctx, tx, s.bind("update server_operation_checkpoints set attempt_id=? where operation_id=?"), attempt, id); err != nil {
+		return err
+	}
+	if err = s.saveContinuationCheckpoint(ctx, tx, id, m); err != nil {
+		return err
+	}
+	if err := s.recordConfiguration(ctx, tx, id, m); err != nil {
+		return err
+	}
+	if _, err = s.execTx(ctx, tx, s.bind(`update server_operation_configurations set source_operation_id=(select source_operation_id from server_operation_configurations where attempt_id=?) where attempt_id=?`), current, attempt); err != nil {
+		return err
 	}
 	return nil
 }

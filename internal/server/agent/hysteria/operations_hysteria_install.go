@@ -100,7 +100,20 @@ func (h HysteriaInstallHandler) Handle(ctx context.Context, msg transportstore.M
 		AvailableAt:    time.Now().UTC(),
 		ExpirationBase: time.Now().UTC(),
 	}
-	return agentoperations.Result{Status: transportstore.StatusApplied, Next: []transportstore.Message{next}, Events: events}, nil
+	var evidence map[string]any
+	if msg.Type == StepTypeAddresses && stepResult.State.Input.DDNS != nil {
+		evidence = map[string]any{"resolved_addresses": agentoperations.DNSConfiguration(stepResult.State.Input.DDNS)}
+	}
+	if msg.Type == StepTypeWriteConfig && stepResult.State.OutgoingIPv6Enabled != nil {
+		evidence = map[string]any{"outgoing_ipv6": *stepResult.State.OutgoingIPv6Enabled, "service": stepResult.State.ServiceName}
+	}
+	if stepResult.Confirmed != nil {
+		evidence = map[string]any{"installed": agentoperations.ProtocolConfiguration(stepResult.Confirmed, nil, nil)}
+	}
+	if msg.Type == StepTypeDNSWait && stepResult.State.Input.DDNS != nil {
+		evidence = map[string]any{"ddns": agentoperations.DNSConfiguration(stepResult.State.Input.DDNS)}
+	}
+	return agentoperations.Result{ConfigurationEvidence: evidence, Status: transportstore.StatusApplied, Next: []transportstore.Message{next}, Events: events}, nil
 }
 
 func hysteriaInstallFailure(step string, detail string) string {

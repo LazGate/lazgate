@@ -118,6 +118,13 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 	if !ok {
 		return nil, errors.New("server operation journal is required")
 	}
+	if journal, ok := completer.(interface {
+		SetConfigurationStore(workqueue.ConfigurationStore)
+	}); ok {
+		if source, ok := st.(workqueue.ConfigurationStore); ok {
+			journal.SetConfigurationStore(source)
+		}
+	}
 	recipients := func(profiles []model.AdminIdentityProfile) []util.UUID {
 		var ids []util.UUID
 		for _, admin := range profiles {

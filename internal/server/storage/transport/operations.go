@@ -10,6 +10,7 @@ import (
 	"laz/internal/common/queue"
 	"laz/internal/common/util"
 	"laz/internal/server/common/storageerrors"
+	"maps"
 	"strings"
 	"time"
 
@@ -40,6 +41,22 @@ values(?,?,?,?,?,'running','install.bootstrap',?,?,?) on conflict(lock_key) do n
 	}
 	if err != nil {
 		return err
+	}
+	if op.AdmissionConfiguration != nil {
+		attempt := util.New()
+		if _, err = s.execTx(ctx, tx, s.bind("insert into server_operation_attempts(id,operation_id,number,initiator,started_at_ms,step) values(?,?,1,?,?,'install.bootstrap')"), attempt, op.ID, op.Initiator, nowMS()); err != nil {
+			return err
+		}
+		if err = op.AdmissionConfiguration.ResolveReferences(ctx, s.configurationStore); err != nil {
+			return err
+		}
+		raw, e := json.Marshal(op.AdmissionConfiguration)
+		if e != nil {
+			return e
+		}
+		if _, err = s.execTx(ctx, tx, s.bind("insert into server_operation_configurations(attempt_id,version,configuration,outcome) values(?,1,?,'running')"), attempt, string(raw)); err != nil {
+			return err
+		}
 	}
 	if err := s.operationChanged(ctx, tx, op.ID); err != nil {
 		return err
@@ -144,6 +161,9 @@ values(?,?,?,?,?,'running',?,?,?,?,?,?) on conflict(lock_key) do nothing`),
 	if err := s.saveContinuationCheckpoint(ctx, tx, op.ID, first); err != nil {
 		return err
 	}
+	if err := s.recordConfiguration(ctx, tx, op.ID, first); err != nil {
+		return err
+	}
 	if err := s.checkpointInstallation(ctx, tx, op.ID, first); err != nil {
 		return err
 	}
@@ -174,6 +194,9 @@ func (s *Store) OperationDraft(ctx context.Context, id util.UUID) (workqueue.Set
 }
 
 func (s *Store) RetryRollback(ctx context.Context, id util.UUID) error {
+	return s.RetryRollbackAs(ctx, id, util.UUID{})
+}
+func (s *Store) RetryRollbackAs(ctx context.Context, id, initiator util.UUID) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -196,7 +219,7 @@ func (s *Store) RetryRollback(ctx context.Context, id util.UUID) error {
 		return err
 	}
 	message.ID = util.New()
-	result, err := s.execTx(ctx, tx, s.bind("update server_operations set state='restoring',current_message_id=? where id=? and state='restore_failed'"), message.ID, id)
+	result, err := s.execTx(ctx, tx, s.bind("update server_operations set state='restoring',finished_at_ms=null,current_message_id=? where id=? and state='restore_failed'"), message.ID, id)
 	if err != nil {
 		return err
 	}
@@ -206,6 +229,18 @@ func (s *Store) RetryRollback(ctx context.Context, id util.UUID) error {
 	}
 	if n != 1 {
 		return storageerrors.ErrConflict
+	}
+	var previous util.UUID
+	if err = s.queryRowTx(ctx, tx, s.bind("select attempt_id from server_operation_checkpoints where operation_id=?"), id).Scan(&previous); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if initiator.IsZero() {
+		if err = s.queryRowTx(ctx, tx, s.bind("select initiator from server_operations where id=?"), id).Scan(&initiator); err != nil {
+			return err
+		}
+	}
+	if err = s.startNextAttempt(ctx, tx, id, previous, util.New(), initiator, message); err != nil {
+		return err
 	}
 	if err := s.enqueueOutboxTx(ctx, tx, message); err != nil {
 		return err
@@ -236,13 +271,13 @@ func (s *Store) ListOperations(ctx context.Context, nodeID util.UUID) ([]workque
 		query += " where (node_id=? or id in (select operation_id from server_operation_related_nodes where node_id=?))"
 		args = append(args, nodeID, nodeID)
 	}
-	query += " order by case when lock_key is null then 1 else 0 end, started_at_ms desc,id desc limit 200"
+	query += " order by case when lock_key is null then 1 else 0 end, started_at_ms desc,id desc"
 	return s.listOperations(ctx, query, args...)
 }
 
 func (s *Store) ListReleaseOperations(ctx context.Context) ([]workqueue.Operation, error) {
 	// All unfinished releases plus the recent history, independent of other jobs.
-	return s.listOperations(ctx, "select "+operationColumns+" from server_operations where kind in ('release.vps','release.lazgate') and (lock_key is not null or coalesce(finished_at_ms,0)=0 or id in (select id from server_operations where kind in ('release.vps','release.lazgate') order by started_at_ms desc,id desc limit 200)) order by started_at_ms desc,id desc")
+	return s.listOperations(ctx, "select "+operationColumns+" from server_operations where kind in ('release.vps','release.lazgate') order by started_at_ms desc,id desc")
 }
 
 func (s *Store) listOperations(ctx context.Context, query string, args ...any) ([]workqueue.Operation, error) {
@@ -263,7 +298,7 @@ func (s *Store) listOperations(ctx context.Context, query string, args ...any) (
 }
 
 func (s *Store) ListActiveOperations(ctx context.Context) ([]workqueue.Operation, error) {
-	rows, err := s.query(ctx, `select `+operationColumns+` from server_operations where finished_at_ms is null or finished_at_ms=0 or (kind like 'release.%' and lock_key is not null) order by started_at_ms desc,id desc`)
+	rows, err := s.query(ctx, `select `+operationColumns+` from server_operations where finished_at_ms is null or finished_at_ms=0 or lock_key is not null order by started_at_ms desc,id desc`)
 	if err != nil {
 		return nil, err
 	}
@@ -398,15 +433,43 @@ func (s *Store) GetOperation(ctx context.Context, id util.UUID) (workqueue.Opera
 	}
 	op.Continuation = s.continuationCapability(ctx, tx, op)
 	op.Reinstallation = s.reinstallationCapability(ctx, tx, op)
-	attempts, e := s.queryTx(ctx, tx, s.bind("select id,number,initiator,started_at_ms,step from server_operation_attempts where operation_id=? order by number"), id)
+	attempts, e := s.queryTx(ctx, tx, s.bind("select a.id,a.number,a.initiator,a.started_at_ms,a.step,coalesce(c.effective,c.configuration,''),coalesce(c.outcome,''),coalesce(c.confirmed,''),c.source_operation_id from server_operation_attempts a left join server_operation_configurations c on c.attempt_id=a.id where a.operation_id=? order by a.number"), id)
 	if e != nil {
 		return op, e
 	}
+	facts := map[string]json.RawMessage{}
+	sources := map[string]int{}
 	for attempts.Next() {
 		var attempt workqueue.OperationAttempt
-		if e = attempts.Scan(&attempt.ID, &attempt.Number, &attempt.Initiator, &attempt.StartedAtMS, &attempt.Step); e != nil {
+		var raw, confirmed string
+		if e = attempts.Scan(&attempt.ID, &attempt.Number, &attempt.Initiator, &attempt.StartedAtMS, &attempt.Step, &raw, &attempt.Outcome, &confirmed, &attempt.SourceOperationID); e != nil {
 			attempts.Close()
 			return op, e
+		}
+		if raw != "" {
+			if e = json.Unmarshal([]byte(raw), &attempt.Configuration); e != nil {
+				attempts.Close()
+				return op, e
+			}
+			if confirmed != "" && confirmed != "{}" {
+				var delta map[string]json.RawMessage
+				if e = json.Unmarshal([]byte(confirmed), &delta); e != nil {
+					attempts.Close()
+					return op, e
+				}
+				for key, value := range delta {
+					facts[key] = value
+					sources[key] = attempt.Number
+				}
+			}
+			if len(facts) > 0 {
+				attempt.Confirmed, e = json.Marshal(facts)
+				if e != nil {
+					attempts.Close()
+					return op, e
+				}
+				attempt.ConfirmedBy = maps.Clone(sources)
+			}
 		}
 		op.Attempts = append(op.Attempts, attempt)
 		op.AttemptID = attempt.ID
@@ -449,6 +512,9 @@ func (s *Store) finishOperationStep(ctx context.Context, tx *sql.Tx, msg queue.M
 	if err := s.checkpointInstallation(ctx, tx, id, msg); err != nil {
 		return err
 	}
+	if err := s.mergeConfigurationEvidence(ctx, tx, msg.ID, result.ConfigurationEvidence); err != nil {
+		return err
+	}
 	if !result.RetryAt.IsZero() {
 		if _, err := s.execTx(ctx, tx, s.bind("update server_operations set state='waiting',wait_reason=?,retry_at_ms=? where id=?"), diagnostics.Text(result.PublicReason), result.RetryAt.UnixMilli(), id); err != nil {
 			return err
@@ -469,6 +535,11 @@ func (s *Store) finishOperationStep(ctx context.Context, tx *sql.Tx, msg queue.M
 	}
 	if len(result.Next) == 1 {
 		next := result.Next[0]
+		if s.box == nil {
+			if _, err = s.execTx(ctx, tx, s.bind(`insert into server_operation_attempt_messages(message_id,attempt_id) select ?,attempt_id from server_operation_attempt_messages where message_id=? on conflict do nothing`), next.ID, msg.ID); err != nil {
+				return err
+			}
+		}
 		if err := s.saveContinuationCheckpoint(ctx, tx, id, next); err != nil {
 			return err
 		}
@@ -502,11 +573,7 @@ func (s *Store) finishOperationStep(ctx context.Context, tx *sql.Tx, msg queue.M
 		final = result.OperationState
 	}
 	if result.KeepOperationLock {
-		if strings.HasPrefix(msg.Type, "release.") {
-			_, err := s.execTx(ctx, tx, s.bind("update server_operations set state=?,finished_at_ms=? where id=?"), final, now, id)
-			return err
-		}
-		_, err := s.execTx(ctx, tx, s.bind("update server_operations set state=? where id=?"), final, id)
+		_, err := s.execTx(ctx, tx, s.bind("update server_operations set state=?,finished_at_ms=? where id=?"), final, now, id)
 		return err
 	}
 	var child util.UUID
@@ -544,12 +611,15 @@ func (s *Store) finishOperationStep(ctx context.Context, tx *sql.Tx, msg queue.M
 }
 
 func (s *Store) CleanupOperations(ctx context.Context, ttl time.Duration) error {
+	return s.cleanupOperationsAt(ctx, ttl, time.Now())
+}
+func (s *Store) cleanupOperationsAt(ctx context.Context, ttl time.Duration, at time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	now := nowMS()
+	now := at.UnixMilli()
 	expiredFilter, expiredArgs := workqueue.ExpirationPolicy().FilterSQL("m", time.UnixMilli(now), true)
 	if err := s.expireSettingsSteps(ctx, tx, now); err != nil {
 		return err
@@ -599,16 +669,38 @@ where lock_key is not null and kind not like '%.update' and state in ('running',
 	if ttl <= 0 {
 		return s.commitOutbox(tx)
 	}
-	cutoff := nowMS() - ttl.Milliseconds()
-	if _, err := s.execTx(ctx, tx, s.bind(`delete from server_operation_actions where operation_id in
-(select id from server_operations where lock_key is null and kind not like 'release.%' and state in ('done','restored') and finished_at_ms < ?)`), cutoff); err != nil {
+	cutoff := now - ttl.Milliseconds()
+	const finished = "finished_at_ms>0 and finished_at_ms<=? and state in ('done','restored','failed','restore_failed','expired','cancelled')"
+	const expiredOperations = "select id from server_operations where lock_key is null and " + finished
+	// Serialize expiry against continuation before touching any child rows.
+	if _, err = s.execTx(ctx, tx, s.bind("update server_operations set state=state where "+finished), cutoff); err != nil {
 		return err
 	}
-	if _, err := s.execTx(ctx, tx, s.bind(`delete from server_operation_results where operation_id in
-(select id from server_operations where lock_key is null and kind not like 'release.%' and state in ('done','restored') and finished_at_ms < ?)`), cutoff); err != nil {
-		return err
+	const outputRetention = 30 * 24 * time.Hour
+	if ttl > outputRetention {
+		const terminal = "select id from server_operations where lock_key is null and " + finished
+		for _, q := range []string{"delete from server_operation_output_chunks where operation_id in (" + terminal + ")", "update server_operation_actions set full_output=0,output='',command='',truncated=0 where (full_output<>0 or output<>'' or command<>'') and operation_id in (" + terminal + ")"} {
+			if _, err = s.execTx(ctx, tx, s.bind(q), now-outputRetention.Milliseconds()); err != nil {
+				return err
+			}
+		}
 	}
-	deleted, err := s.execTx(ctx, tx, s.bind("delete from server_operations where lock_key is null and kind not like 'release.%' and state in ('done','restored') and finished_at_ms < ?"), cutoff)
+	// SQLite queue connections can have foreign key enforcement disabled.
+	// Delete children in dependency order on both supported backends.
+	for _, q := range []string{
+		"delete from server_operation_configurations where attempt_id in (select id from server_operation_attempts where operation_id in (select id from server_operations where " + finished + "))",
+		"delete from server_operation_attempt_messages where attempt_id in (select id from server_operation_attempts where operation_id in (" + expiredOperations + "))",
+	} {
+		if _, err = s.execTx(ctx, tx, s.bind(q), cutoff); err != nil {
+			return err
+		}
+	}
+	for _, table := range []string{"output_chunks", "actions", "journal_cursors", "results", "checkpoints", "attempts", "related_nodes", "resources", "cleanup_receipts"} {
+		if _, err = s.execTx(ctx, tx, s.bind("delete from server_operation_"+table+" where operation_id in ("+expiredOperations+")"), cutoff); err != nil {
+			return err
+		}
+	}
+	deleted, err := s.execTx(ctx, tx, s.bind("delete from server_operations where id in ("+expiredOperations+")"), cutoff)
 	if err != nil {
 		return err
 	}

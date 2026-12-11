@@ -25,6 +25,12 @@ func (s *Store) EnqueueAgentSettings(ctx context.Context, msg queue.Message, p m
 	if n == 0 {
 		return nil
 	}
+	if err = s.saveContinuationCheckpoint(ctx, tx, msg.ID, msg); err != nil {
+		return err
+	}
+	if err = s.recordConfiguration(ctx, tx, msg.ID, msg); err != nil {
+		return err
+	}
 	if err = s.enqueueOutboxTx(ctx, tx, msg); err != nil {
 		return err
 	}

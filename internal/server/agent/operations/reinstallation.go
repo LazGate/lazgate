@@ -194,7 +194,11 @@ func (h ReinstallationHandler) Handle(ctx context.Context, m queue.Message) (Res
 	if err != nil {
 		return Result{Status: queue.StatusFailed, PublicReason: err.Error(), KeepOperationLock: true}, nil
 	}
-	return Result{Status: queue.StatusApplied, Next: []queue.Message{p.Message(next)}}, nil
+	r := Result{Status: queue.StatusApplied, Next: []queue.Message{p.Message(next)}}
+	if m.Type == ReinstallCleanup {
+		r.ConfigurationEvidence = map[string]any{"vps_cleanup": p.Target.InstallationID}
+	}
+	return r, nil
 }
 func (w *Worker) RegisterReinstallation(h ReinstallationHandler) {
 	h.Dispatch = func(ctx context.Context, m queue.Message) (Result, error) {

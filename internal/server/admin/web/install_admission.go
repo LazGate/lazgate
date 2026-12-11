@@ -3,6 +3,10 @@ package web
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"laz/internal/server/agent/amnezia"
+	"laz/internal/server/agent/hysteria"
+	"laz/internal/server/agent/masque"
+	"laz/internal/server/agent/operations"
 	"net/http"
 	"sync"
 	"time"
@@ -35,13 +39,38 @@ func installationFingerprint(protocol string, input any) [32]byte {
 	raw, _ := json.Marshal(input)
 	return sha256.Sum256(append([]byte(protocol+"\x00"), raw...))
 }
+func installationReview(input any) (*operations.Configuration, error) {
+	switch v := input.(type) {
+	case hysteria.Hysteria2Request:
+		return operations.InstallationConfiguration("hysteria2.install", v.NodeName, v.EffectiveInstallationRequest())
+	case masque.InstallRequest:
+		return operations.InstallationConfiguration("masque.install", v.NodeName, v)
+	case amnezia.AWGRequest:
+		return operations.InstallationConfiguration("amneziawg.install", v.NodeName, v)
+	default:
+		return nil, nil
+	}
+}
 func (a *App) saveInstallationCheck(w http.ResponseWriter, r *http.Request, report preflight.Report, input any) {
 	response := struct {
 		preflight.Report
-		CheckID   util.UUID `json:"check_id,omitempty"`
-		ExpiresAt time.Time `json:"expires_at,omitempty"`
+		Configuration *operations.Configuration `json:"configuration,omitempty"`
+		CheckID       util.UUID                 `json:"check_id,omitempty"`
+		ExpiresAt     time.Time                 `json:"expires_at,omitempty"`
 	}{Report: report}
 	if report.OK {
+		review, err := installationReview(input)
+		if err != nil {
+			httpx.PrivateError(w, 500, "Invalid installation configuration", err)
+			return
+		}
+		if source, ok := a.store.(operations.ConfigurationStore); ok && review != nil {
+			if err = review.ResolveReferences(r.Context(), source); err != nil {
+				httpx.StoreError(w, err)
+				return
+			}
+		}
+		response.Configuration = review
 		now := time.Now()
 		principal, _ := adminauth.PrincipalFromContext(r.Context())
 		cache := &a.installAdmissions

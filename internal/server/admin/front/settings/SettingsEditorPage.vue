@@ -12,14 +12,16 @@ import { APIError } from '@shared/api';
 import serverDiagnostics from '@shared/locales/serverDiagnostics.json';
 import { amneziaDraft, amneziaPayload, hysteriaDraft, hysteriaPayload, type SettingsModel } from './model';
 import { amneziaErrors, amneziaSections } from './amnezia';
-import { hysteriaErrors, hysteriaSections, outboundFields } from './hysteria';
+import { hysteriaErrors, hysteriaSections } from './hysteria';
 import SettingsEditor from './SettingsEditor.vue';
 import MasqueSettings from './MasqueSettings.vue';
 import { masqueSections, masqueErrors } from './masque';
 import SectionSteps from './SectionSteps.vue';
 import { sectionValidation } from './validation';
 import { useWizardEnter } from './wizardEnter';
-import { clientProfilesChanged, settingsChanges, type Change } from './review';
+import ConfigurationView from './ConfigurationView.vue';
+import {changedPrivatePaths,reviewValues,type Configuration} from './configuration';
+import { clientProfilesChanged, settingsChanges } from './review';
 import PageHeader from '../PageHeader.vue';
 import NetworkFields from './NetworkFields.vue';
 import { addressErrors, type DDNSChoice } from '../install/publicAddress';
@@ -29,7 +31,7 @@ const session = inject(adminContext)!; const route = useRoute(), router = useRou
 const id = computed(() => String(route.params.id));
 const node = ref<Node>(), draft = ref<SettingsModel>(), loading = ref(false), pending = ref(false), uploading = ref(false), error = ref(''), active = ref('main'), form = ref<FormInstance>();
 const attempted = ref(false);
-const stage = ref(0), changes = ref<Change[]>([]);
+const stage = ref(0), hasChanges = ref(false);
 const checkReport = ref<CheckReport>(), checking = ref(false);
 const managedCascade = ref<{ exit_id: string; exit_name: string; outbound: string; rules: string[] }>();
 const cascadeServers = ref<string[]>([]);
@@ -84,7 +86,7 @@ async function load() {
   backToSettings(); managedCascade.value = undefined;
   request.abort(); request = new AbortController(); const { signal } = request;
   loading.value = true; error.value = '';
-  stage.value = 0; changes.value = []; updateClientProfiles.value = false; reviewed = undefined; attempted.value = false;
+  stage.value = 0; hasChanges.value = false; updateClientProfiles.value = false; reviewed = undefined; attempted.value = false;
   try {
     const details = await session.json<{ node: Node; operation?: { id: string } }>(`/nodes/${encodeURIComponent(id.value)}`, { signal });
     if (signal.aborted) return; node.value = details.node;
@@ -105,23 +107,6 @@ async function load() {
     }
   } catch (reason) { if (!signal.aborted) error.value = publicError(reason, t) }
   finally { if (!signal.aborted) loading.value = false }
-}
-function changeLabel(path: string) {
-  const networkLabels:Record<string,string>={'network.outgoing_ipv6':"Allow outbound IPv6",'network.ddns.entry_id':'DDNS','network.ddns.subdomain':"Subdomain",'network.ddns.ip_mode':"IP version",'network.ddns.ipv4':'IPv4','network.ddns.ipv6':'IPv6','network.ddns':'DDNS'};
-  if(networkLabels[path])return uiText(networkLabels[path]);
-  if (path === 'header_protection_key') return uiText("Header protection key");
-  if (path === 'file_set_id') return uiText("Masquerade files");
-  if (path.startsWith('settings.blocked_countries') || path.startsWith('blocked_countries')) return uiText("Country blocking");
-  const outbound = /^settings\.outbounds\.(\d+)/.exec(path);
-  const fields = outbound ? outboundFields(Number(outbound[1])) : sections.value.flatMap(section => section.fields);
-  const label = fields.find(field => field.path === path || path.startsWith(field.path + '.'))?.label;
-  return outbound ? `${uiText("Outbound")} ${Number(outbound[1]) + 1}: ${label ? uiText(label) : path.split('.').at(-1)}` : label ? uiText(label) : path;
-}
-function changeValue(change:Change,value:string){
- if(change.path==='network.ddns.entry_id'){
-  const entry=ddnsChoices.value.find(e=>e.id===value);if(entry)return `${entry.name} (${entry.subdomain}.${entry.domain})`;
- }
- return value;
 }
 function selectSection(id: string) {
   if (pending.value || uploading.value) return;
@@ -147,6 +132,7 @@ async function nextSection() {
   if (await validateSettings(false)) selectSection(next.id);
 }
 const enterNext = useWizardEnter(() => !!draft.value && stage.value === 0 && !loading.value && !pending.value && !uploading.value && !readonly.value, nextSection);
+const configuration=ref<Configuration>();
 async function review() {
   if (!draft.value || !original || stage.value !== 0 || pending.value || uploading.value || readonly.value) return;
   if (!await validateSettings(true)) return;
@@ -154,13 +140,16 @@ async function review() {
     const payload = masque.value ? (value: SettingsModel) => JSON.parse(JSON.stringify(value)) as SettingsModel : awg.value ? amneziaPayload : hysteriaPayload;
     reviewed = payload(draft.value);
     const previous = payload(original);
-    changes.value = settingsChanges(previous, reviewed);
+    const protocol = masque.value ? 'masque' : awg.value ? 'amneziawg' : 'hysteria2';
+    configuration.value={version:1,kind:protocol+'.update',name:String(node.value?.name ?? reviewed.endpoint_host ?? ''),requested:reviewValues(protocol, reviewed),before:reviewValues(protocol,previous)};
+    hasChanges.value = settingsChanges(previous, reviewed).length > 0;
+    configuration.value.changed_private = changedPrivatePaths(protocol, previous, reviewed);
     updateClientProfiles.value = masque.value ? settingsChanges({endpoint_host:previous.endpoint_host,auth:previous.settings.auth_mode,listeners:previous.settings.listeners,tcp:previous.settings.tcp.enabled,udp:previous.settings.udp.enabled},{endpoint_host:reviewed.endpoint_host,auth:reviewed.settings.auth_mode,listeners:reviewed.settings.listeners,tcp:reviewed.settings.tcp.enabled,udp:reviewed.settings.udp.enabled}).length>0 : clientProfilesChanged(awg.value, previous, reviewed);
     stage.value = 1;
   } catch (reason) { error.value = publicError(reason, t) }
 }
 async function save() {
-  if (!reviewed || stage.value !== 2 || !checkReport.value?.ok || checking.value || !changes.value.length || pending.value || readonly.value) return;
+  if (!reviewed || stage.value !== 2 || !checkReport.value?.ok || checking.value || !hasChanges.value || pending.value || readonly.value) return;
   const { signal } = request;
   pending.value = true; error.value = '';
   try {
@@ -209,16 +198,11 @@ onUnmounted(() => { request.abort(); checkRequest.abort(); draft.value = undefin
     </div>
   </ElForm>
   <section v-if="!loading && draft && stage === 1">
-    <div v-if="changes.length" class="settings-review">
-      <table><thead><tr><th>{{ uiText("Parameter") }}</th><th>{{ uiText("Before") }}</th><th>{{ uiText("After") }}</th></tr></thead>
-        <tbody><tr v-for="change in changes" :key="change.path"><th scope="row">{{ changeLabel(change.path) }}</th><td>{{ changeValue(change,change.before) }}</td><td>{{ changeValue(change,change.after) }}</td></tr></tbody>
-      </table>
-    </div>
-    <p v-else>{{ uiText("No changes") }}</p>
-    <ElAlert v-if="!maintenance && changes.length && cascadeServers.length" :title="uiText('This server is part of a cascade. Related settings will be updated automatically; connections may briefly be interrupted on: {servers}.', { servers: cascadeServers.join(', ') })" type="warning" :closable="false" show-icon class="settings-apply-notice" />
-    <ElAlert v-if="!maintenance && !awg && changes.length" :title="masque ? uiText('Applying these settings will restart MASQUE and disconnect current sessions.') : uiText('Applying changes will restart Hysteria2 and interrupt active connections.')" type="warning" :closable="false" show-icon class="settings-apply-notice" />
+    <ConfigurationView class="settings-review" v-if="configuration" :view="configuration" />
+    <ElAlert v-if="!maintenance && hasChanges && cascadeServers.length" :title="uiText('This server is part of a cascade. Related settings will be updated automatically; connections may briefly be interrupted on: {servers}.', { servers: cascadeServers.join(', ') })" type="warning" :closable="false" show-icon class="settings-apply-notice" />
+    <ElAlert v-if="!maintenance && !awg && hasChanges" :title="masque ? uiText('Applying these settings will restart MASQUE and disconnect current sessions.') : uiText('Applying changes will restart Hysteria2 and interrupt active connections.')" type="warning" :closable="false" show-icon class="settings-apply-notice" />
     <ElAlert v-if="updateClientProfiles" :title="uiText('After applying changes, device configurations must be updated.')" type="warning" :closable="false" show-icon class="settings-apply-notice" />
-    <div class="modal-actions"><ElButton :disabled="pending" :icon="ArrowLeft" @click="backToSettings">{{ uiText("Back") }}</ElButton><ElButton type="primary" :disabled="!changes.length || readonly" @click="checkSettings">{{ uiText("Run checks") }}</ElButton></div>
+    <div class="modal-actions"><ElButton :disabled="pending" :icon="ArrowLeft" @click="backToSettings">{{ uiText("Back") }}</ElButton><ElButton type="primary" :disabled="!hasChanges || readonly" @click="checkSettings">{{ uiText("Run checks") }}</ElButton></div>
   </section>
   <section v-if="!loading && draft && stage === 2" aria-live="polite">
     <ElSkeleton v-if="checking" :rows="3" animated />

@@ -156,6 +156,7 @@ func stateAfter(state []Record, action Action) []Record {
 	}
 	return append(out, action.After...)
 }
+
 var ErrInstallationNameReserved = errors.New("DDNS: имя уже зарезервировано в LazGate")
 
 // InstallationPreview checks local ownership before offering a new installation plan.
@@ -235,6 +236,9 @@ func (s *Service) applyPlan(ctx context.Context, p *Plan, e Entry) error {
 		actual, _, err := addressRecords(rows)
 		if err != nil {
 			return err
+		}
+		if observe, ok := ctx.Value(planObserverKey{}).(func(PlanObservation)); ok {
+			observe(PlanObservation{PlanID: p.ID, EntryID: e.ID, EntryName: e.Name, Name: p.Name, Desired: p.Desired, Observed: actual})
 		}
 		if p.Pending && p.Next < len(p.Actions) && sameRecords(actual, stateAfter(state, p.Actions[p.Next])) {
 			state = stateAfter(state, p.Actions[p.Next])

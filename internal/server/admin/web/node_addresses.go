@@ -125,6 +125,7 @@ func (a *App) nodeAddresses(w http.ResponseWriter, r *http.Request, id util.UUID
 		httpx.Error(w, 400, "Смена IP не меняет выбранный тип адресов")
 		return
 	}
+	p.PreviousAddresses = &operations.AddressChange{Endpoint: endpoint, IPMode: addresses.IPMode, IPv4: addresses.IPv4, IPv6: addresses.IPv6}
 	addresses.IPv4, addresses.IPv6 = in.IPv4, in.IPv6
 	if err = addresses.ValidateAddresses(); err != nil {
 		httpx.Error(w, 400, err.Error())

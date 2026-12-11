@@ -12,12 +12,13 @@ import (
 var ErrOperationBusy = errors.New("server already has an active operation")
 
 type Operation struct {
-	ReleaseVersion   string                 `json:"release_version,omitempty"`
-	InputSettingsURL string                 `json:"input_settings_url,omitempty"`
-	Reinstallation   ContinuationCapability `json:"reinstallation"`
-	Continuation     ContinuationCapability `json:"continuation"`
-	AttemptID        util.UUID              `json:"attempt_id,omitempty"`
-	Attempts         []OperationAttempt     `json:"attempts,omitempty"`
+	AdmissionConfiguration *Configuration         `json:"-"`
+	ReleaseVersion         string                 `json:"release_version,omitempty"`
+	InputSettingsURL       string                 `json:"input_settings_url,omitempty"`
+	Reinstallation         ContinuationCapability `json:"reinstallation"`
+	Continuation           ContinuationCapability `json:"continuation"`
+	AttemptID              util.UUID              `json:"attempt_id,omitempty"`
+	Attempts               []OperationAttempt     `json:"attempts,omitempty"`
 
 	RelatedNodeIDs     []util.UUID                  `json:"related_node_ids,omitempty"`
 	CleanupOperationID util.UUID                    `json:"cleanup_operation_id,omitempty"`

@@ -47,7 +47,7 @@ func (a *App) installMasqueNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	op := workqueue.Operation{ID: store.NewID("op"), NodeName: input.NodeName, Kind: "masque.install"}
-	if !a.reserveInstall(w, r, op, input.SSHHost) {
+	if !a.reserveInstall(w, r, op, input.SSHHost, input) {
 		return
 	}
 	principal, _ := adminauthsvc.PrincipalFromContext(r.Context())

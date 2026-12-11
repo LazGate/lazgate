@@ -67,9 +67,10 @@ type InstallState struct {
 }
 
 type StepResult struct {
-	State InstallState
-	Step  Step
-	Done  bool
+	Confirmed *model.Hysteria2NodeConfig
+	State     InstallState
+	Step      Step
+	Done      bool
 }
 
 func InitialInstallState(command Hysteria2Command) (InstallState, error) {
@@ -336,7 +337,7 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 	if err != nil {
 		return StepResult{State: state, Step: findStep(r.steps, stepType)}, err
 	}
-	return StepResult{State: state, Step: findStep(r.steps, stepType), Done: stepType == StepTypeDone}, nil
+	return StepResult{Confirmed: r.confirmed, State: state, Step: findStep(r.steps, stepType), Done: stepType == StepTypeDone}, nil
 }
 
 func (i *Installer) registerNode(state InstallState) (model.Node, error) {

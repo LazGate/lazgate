@@ -579,7 +579,7 @@ func (a *App) hysteria2NodeProvision(w http.ResponseWriter, r *http.Request) {
 		AgentDownloadBase: a.agentDownloadBase,
 	}
 	op := workqueue.Operation{ID: operationID, NodeName: input.NodeName, Kind: "hysteria2.install"}
-	if !a.reserveInstall(w, r, op, input.SSHHost) {
+	if !a.reserveInstall(w, r, op, input.SSHHost, input) {
 		return
 	}
 	principal, _ := adminauthsvc.PrincipalFromContext(r.Context())

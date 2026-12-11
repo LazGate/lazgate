@@ -61,7 +61,7 @@ func (h AWGInstallHandler) Handle(ctx context.Context, msg queue.Message) (agent
 		if reason != "" {
 			return agentoperations.Result{Status: queue.StatusFailed, PublicReason: reason}, nil
 		}
-		return agentoperations.Result{Status: queue.StatusApplied, Next: []queue.Message{awgMessage(p.OperationID, p.State, awgCompletionStep(p.State), 0)}}, nil
+		return agentoperations.Result{ConfigurationEvidence: map[string]any{"installed": agentoperations.ProtocolConfiguration(nil, &p.State.Config, nil)}, Status: queue.StatusApplied, Next: []queue.Message{awgMessage(p.OperationID, p.State, awgCompletionStep(p.State), 0)}}, nil
 	}
 	r, err := h.Installer.ExecuteAWGStep(ctx, msg.Type, p.State)
 	if result, ok := agentoperations.DNSProviderWait(err); ok {
@@ -112,7 +112,20 @@ func (h AWGInstallHandler) Handle(ctx context.Context, msg queue.Message) (agent
 		event.PayloadJSON = string(out)
 		return agentoperations.Result{Status: queue.StatusApplied, Output: out, Events: []model.Event{event}}, nil
 	}
-	return agentoperations.Result{Status: queue.StatusApplied, Next: []queue.Message{awgMessage(p.OperationID, r.State, r.Next, r.Wait)}, Events: []model.Event{event}}, nil
+	var evidence map[string]any
+	if msg.Type == "awg.install.addresses" {
+		evidence = map[string]any{"resolved_addresses": agentoperations.DNSConfiguration(r.State.Input.DDNS)}
+	}
+	if msg.Type == "awg.install.dns_wait" && r.State.Input.DDNS != nil {
+		evidence = map[string]any{"ddns": agentoperations.DNSConfiguration(r.State.Input.DDNS)}
+	}
+	if msg.Type == "awg.install.handoff" && p.State.Input.Settings == nil {
+		evidence = map[string]any{"installed": agentoperations.ProtocolConfiguration(nil, &r.State.Config, nil)}
+	}
+	if msg.Type == "awg.install.verify" {
+		evidence = map[string]any{"verified_interface": r.State.Input.InterfaceName}
+	}
+	return agentoperations.Result{ConfigurationEvidence: evidence, Status: queue.StatusApplied, Next: []queue.Message{awgMessage(p.OperationID, r.State, r.Next, r.Wait)}, Events: []model.Event{event}}, nil
 }
 
 func (h AWGInstallHandler) HandleCancellation(ctx context.Context, msg queue.Message) (agentoperations.Result, error) {
