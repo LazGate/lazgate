@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"sort"
 
 	"laz/internal/common/util"
@@ -38,12 +39,16 @@ func (s *SQLStore) revokeIdentitySessions(identityID, exceptSessionID util.UUID)
 	if err != nil {
 		return err
 	}
-	// Acquire a stable set in a consistent order before starting the transaction.
+	return s.changeWithRevocation(ids, nil)
+}
+
+// Lock the affected streams in a stable order. Publish their removal only
+// after both the credential mutation and revocation commit.
+func (s *SQLStore) changeWithRevocation(ids []util.UUID, mutate func(*sql.Tx) error) error {
 	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
 	var changes []*sessionstreams.Change
 	for _, id := range ids {
 		change := s.sessionStreams.LockSession(id)
-		change.Remove()
 		changes = append(changes, change)
 	}
 	defer func() {
@@ -52,17 +57,28 @@ func (s *SQLStore) revokeIdentitySessions(identityID, exceptSessionID util.UUID)
 		}
 	}()
 
-	return s.revokeSessions(ids)
+	if err := s.revokeSessionsTx(ids, mutate); err != nil {
+		return err
+	}
+	for _, change := range changes {
+		change.Remove()
+	}
+	return nil
 }
 
 // The caller owns each affected SessionInfo mutex.
-func (s *SQLStore) revokeSessions(ids []util.UUID) error {
+func (s *SQLStore) revokeSessionsTx(ids []util.UUID, mutate func(*sql.Tx) error) error {
 
 	tx, err := s.authDBOrMain().Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if mutate != nil {
+		if err := mutate(tx); err != nil {
+			return err
+		}
+	}
 	at := ts(now())
 	// The affected set is fixed before locking. A newly created session belongs
 	// to a later login; never revoke it in SQL without also owning its lock.

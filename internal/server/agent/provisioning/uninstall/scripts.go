@@ -13,7 +13,7 @@ import (
 
 // ProcedureVersion is the version of the installation/removal contract, not
 // the upstream VPN release. Changing any embedded procedure requires a bump.
-const ProcedureVersion Version = "1.3.23"
+const ProcedureVersion Version = "1.3.24"
 
 //go:embed host.py
 var embeddedHostSource string

@@ -39,15 +39,6 @@ test ! -e /etc/lazgate-amnezia-agent
 		{"subnet", "! ip -4 route show | grep -F " + util.ShellQuote(in.Subnet)},
 	}
 }
-func awgPreflight(in InterfaceOptions) string {
-	var out strings.Builder
-	out.WriteString("set -eu\n")
-	for _, check := range InstallationChecks(in) {
-		out.WriteString(check.Script)
-		out.WriteByte('\n')
-	}
-	return out.String()
-}
 
 const awgAdmin = "lazgate-amnezia-agent"
 

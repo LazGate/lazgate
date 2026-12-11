@@ -204,11 +204,27 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 	worker.Register("hysteria.install.bootstrap", workqueue.BootstrapHandlerFunc(nodeInstall.HandleBootstrap))
 	worker.Register("awg.install.bootstrap", workqueue.BootstrapHandlerFunc(awgInstall.HandleBootstrap))
 	worker.Register("masque.install.bootstrap", workqueue.BootstrapHandlerFunc(masqueInstall.HandleBootstrap))
-	worker.Register(workqueue.InstallSystem, workqueue.InstallSystemHandler{Trust: st})
-	releaseService := &updates.Service{ReleaseCompleted: make(chan struct{}, 1), Store: st, Source: updates.Source{Base: cfg.AgentDownloadBase}, ServerVersion: cfg.SystemInfo.Version, ConfirmMasque: masqueInstall.ConfirmConfiguration, ConfirmHysteria: (agenthysteria.SettingsOperation{Store: st, Hub: hysteriaAgent}).ConfirmInstalled, ConfirmAmnezia: (agentamnezia.SettingsOperation{Store: st, Hub: amneziaAgent}).ConfirmInstalled}
+	controlHubs := map[string]agentcommon.RuntimeRequester{"hysteria": hysteriaAgent, "amnezia": amneziaAgent, "masque": masqueAgent}
+	agentExchange := func(ctx context.Context, profile string, node, installation util.UUID) error {
+		instance, err := st.GetActiveNodeInstance(node)
+		if err != nil {
+			return err
+		}
+		active, err := st.GetActiveAgentInstallation(instance.ID)
+		if err != nil {
+			return err
+		}
+		hub := controlHubs[profile]
+		if active.ID != installation || hub == nil {
+			return errors.New("agent installation does not match the VPS")
+		}
+		return agentcommon.VerifyManagementExchange(ctx, hub, node, installation)
+	}
+	worker.Register(workqueue.InstallSystem, workqueue.InstallSystemHandler{Trust: st, AgentExchange: agentExchange})
+	releaseService := &updates.Service{AgentExchange: agentExchange, ReleaseCompleted: make(chan struct{}, 1), Store: st, Source: updates.Source{Base: cfg.AgentDownloadBase}, ServerVersion: cfg.SystemInfo.Version, ConfirmMasque: masqueInstall.ConfirmConfiguration, ConfirmHysteria: (agenthysteria.SettingsOperation{Store: st, Hub: hysteriaAgent}).ConfirmInstalled, ConfirmAmnezia: (agentamnezia.SettingsOperation{Store: st, Hub: amneziaAgent}).ConfirmInstalled}
 	releaseService.Catalog, _ = completer.(updates.CatalogStore)
 	releaseJournal, _ := completer.(provisioning.ActionRecorder)
-	for _, step := range []string{workqueue.ReleaseAdmission, workqueue.ReleaseNotStarted, workqueue.ReleaseResume, workqueue.ReleaseLaunch, workqueue.ReleaseObserve, workqueue.ReleaseConfirm, workqueue.ReleaseAck} {
+	for _, step := range []string{workqueue.ReleaseAdmission, workqueue.ReleaseNotStarted, workqueue.ReleaseResume, workqueue.ReleaseFirewall, workqueue.ReleaseLaunch, workqueue.ReleaseObserve, workqueue.ReleaseConfirm, workqueue.ReleaseAck} {
 		worker.Register(step, workqueue.ReleaseUpdateHandler{Service: releaseService, Journal: releaseJournal, Operations: operations})
 	}
 	markerJournal, ok := completer.(workqueue.MarkerJournal)

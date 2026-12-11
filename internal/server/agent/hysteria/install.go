@@ -46,6 +46,7 @@ func (i *Installer) SetAgentServerCertPEM(pem string) {
 }
 
 type Hysteria2Request struct {
+	EnableUFW           bool                               `json:"enable_ufw,omitempty"`
 	AllowPackageUpgrade *bool                              `json:"allow_package_upgrade"`
 	OutgoingIPv6        agentprovisioning.OutgoingIPv6Mode `json:"outgoing_ipv6"`
 	DDNS                *ddns.Installation                 `json:"ddns,omitempty"`
@@ -255,6 +256,7 @@ func (input Hysteria2Request) bootstrapInput() Hysteria2BootstrapInput {
 func (command Hysteria2Command) installInput() InstallInput {
 	input := command.Request
 	return InstallInput{
+		EnableUFW:           input.EnableUFW,
 		OutgoingIPv6:        input.OutgoingIPv6,
 		DDNS:                input.DDNS,
 		FileSetID:           input.FileSetID,

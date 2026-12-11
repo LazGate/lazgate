@@ -87,7 +87,11 @@ func (a *App) requireOwner(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (a *App) listAdmins(w http.ResponseWriter, r *http.Request) {
-	items := a.store.ListAdminIdentityProfiles()
+	items, err := a.store.ListAdminIdentityProfilesChecked()
+	if err != nil {
+		httpx.StoreError(w, err)
+		return
+	}
 	out := make([]adminIdentityResponse, 0, len(items))
 	for _, item := range items {
 		out = append(out, adminResponse(item))

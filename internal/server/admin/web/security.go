@@ -32,7 +32,7 @@ func isMutatingMethod(method string) bool {
 }
 
 func (a *App) limitMutations(next http.Handler) http.Handler {
-	limited := a.limitByIP(a.rateLimits.MutationsPerMinute)(next)
+	limited := a.rateLimits.LimitByIP(a.rateLimits.MutationsPerMinute)(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isMutatingMethod(r.Method) {
 			limited.ServeHTTP(w, r)

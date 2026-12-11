@@ -31,6 +31,7 @@ type AWGRequest struct {
 	OutgoingIPv6        agentprovisioning.OutgoingIPv6Mode `json:"outgoing_ipv6"`
 	DDNS                *ddns.Installation                 `json:"ddns,omitempty"`
 	Settings            *amneziasettings.Input             `json:"settings,omitempty"`
+	EnableUFW           bool                               `json:"enable_ufw,omitempty"`
 	AllowPackageUpgrade *bool                              `json:"allow_package_upgrade"`
 	SSHHost             string                             `json:"ssh_host"`
 	SSHPort             int                                `json:"ssh_port"`
@@ -45,6 +46,7 @@ type AWGRequest struct {
 
 // AWGInstallInput deliberately cannot hold the initial SSH credentials.
 type AWGInstallInput struct {
+	EnableUFW        bool                               `json:"enable_ufw,omitempty"`
 	OutgoingIPv6     agentprovisioning.OutgoingIPv6Mode `json:"outgoing_ipv6"`
 	DDNS             *ddns.Installation                 `json:"ddns,omitempty"`
 	Settings         *amneziasettings.Input             `json:"settings,omitempty"`
@@ -180,7 +182,7 @@ func (i *Installer) initialAWGState(ctx context.Context, in AWGRequest, serverUR
 	if err != nil {
 		return AWGState{}, err
 	}
-	input := AWGInstallInput{SSHHost: in.SSHHost, SSHPort: in.SSHPort, NodeName: in.NodeName, Region: in.Region, EndpointHost: in.EndpointHost, ListenPort: in.ListenPort, Subnet: in.Subnet, InterfaceName: "awg0", InstallerVersion: native.AWGInstallerVersion}
+	input := AWGInstallInput{EnableUFW: in.EnableUFW, SSHHost: in.SSHHost, SSHPort: in.SSHPort, NodeName: in.NodeName, Region: in.Region, EndpointHost: in.EndpointHost, ListenPort: in.ListenPort, Subnet: in.Subnet, InterfaceName: "awg0", InstallerVersion: native.AWGInstallerVersion}
 	input.Settings = in.Settings
 	input.OutgoingIPv6 = in.OutgoingIPv6
 	input.DDNS = in.DDNS
@@ -386,7 +388,10 @@ func (i *Installer) ExecuteAWGStep(ctx context.Context, step string, s AWGState)
 			}
 		}
 	case "awg.install.done":
-		result.Done = true
+		if s.Input.EnableUFW {
+			err = agentprovisioning.VerifyInstallationPaths(ctx, client.FirewallCommand, "amnezia", s.Input.EndpointHost, s.Replaces.IsZero())
+		}
+		result.Done = err == nil
 	default:
 		err = errors.New("unknown AWG provisioning step")
 	}

@@ -14,15 +14,16 @@ const options = versions.map(version => ({
   version, immediate:version==='0.1.6', installed_panel:false,
   panels: version==='0.1.7' ? ['0.1.7'] : versions,
 }));
-async function mount(currentPanelSupportsLower = false, journal: object[] = [], {readOnly=false, pending=false} = {}) {
+async function mount(currentPanelSupportsLower = false, journal: object[] = [], {readOnly=false, pending=false, coLocated=false} = {}) {
   setServiceName('Мой VPN');
   let finish!: () => void;
   const slow = new Promise<void>(resolve => {finish=resolve});
-  const json = vi.fn(async (path:string, req?:{method?:string;body?:{targets:{node_id:string|null;version:string}[]}}):Promise<unknown> => {
+  const json = vi.fn(async (path:string, req?:{method?:string;body?:{targets:{node_id:string|null;version:string;enable_ufw?:boolean}[]}}):Promise<unknown> => {
     if (path === '/updates?check=1' && req?.method === 'POST') {pending=false;return {checked:true}}
     if (path === '/nodes/operations?kind=release') return [...journal];
     if (req?.method === 'POST') return req.body!.targets.map((c,i) => ({
-      id:String(i), components:[], order:[], node_ids:c.node_id?['a','b']:[],
+      ufw_activation:c.enable_ufw?{policies:{incoming:'DROP',outgoing:'ACCEPT',routed:'DROP'},blockers:['fixture path unavailable']}:undefined,
+      id:String(i), inventory:{host_id:coLocated?'shared':c.node_id?'shared':'local',ufw_mode:c.node_id?"inactive":"absent"}, components:[], order:[], node_ids:c.node_id?['a','b']:[],
     }));
     if (path === '/updates') return {catalog:{checked_ms:pending?0:1},nodes:[
       {id:'a',name:'Берлин'},{id:'b',name:'Париж'},{id:'c',name:'Прага'},
@@ -61,9 +62,41 @@ it('groups shared hosts, preserves the selected release during inspection, and p
   const all=[...el.querySelectorAll('button')].find(b=>b.textContent?.includes('Обновить все'))!;
   all.click();
   await vi.waitFor(()=>expect(document.body.textContent).toContain('Не удалось обследовать: Прага'));
+  expect(document.body.textContent).toContain('UFW выключен. Для текущего обновления разрешения UFW не требуются.')
+  expect(document.body.textContent).toContain('UFW отсутствует. Для текущего обновления разрешения UFW не требуются.')
   expect(json).toHaveBeenCalledWith('/updates',{method:'POST',body:{panel_version:undefined,targets:[
     {node_id:null,version:'0.1.7'},{node_id:'a',version:'0.1.6'},
   ]}});
+});
+it('recalculates the firewall selection only for the chosen VPS and clears it on a new review',async()=>{
+ const {el,finish,json,row}=await mount();
+ finish();
+ await vi.waitFor(()=>expect(row('c').textContent).toContain('SSH unavailable'));
+ const all=[...el.querySelectorAll('button')].find(b=>b.textContent?.includes('Обновить все'))!;
+ all.click();
+ const boxes=()=>document.body.querySelectorAll<HTMLInputElement>('[role=dialog] input[type=checkbox]');
+ await vi.waitFor(()=>expect(boxes()).toHaveLength(1));
+ expect([...boxes()].every(box=>!box.checked)).toBe(true);
+ expect(document.body.textContent).toContain('Для включения UFW требуется внешняя проверка SSH.');
+ boxes()[0].click();
+ await vi.waitFor(()=>expect(document.body.textContent).toContain('fixture path unavailable'));
+ expect(json.mock.calls.at(-1)?.[1]?.body?.targets.map(t=>t.enable_ufw)).toEqual([undefined,true]);
+ expect(document.body.textContent).toContain('INPUT DROP');
+ const buttons=()=>[...document.body.querySelectorAll<HTMLButtonElement>('[role=dialog] button')];
+ expect(buttons().at(-1)?.disabled).toBe(true);
+ buttons().find(b=>b.textContent?.includes('Отмена'))!.click();
+ all.click();
+ await vi.waitFor(()=>expect(json.mock.calls.at(-1)?.[1]?.body?.targets.map(t=>t.enable_ufw)).toEqual([undefined,undefined]));
+});
+it('offers one firewall choice for a panel and agents sharing one VPS',async()=>{
+ const {el,row,finish,json}=await mount(false,[],{coLocated:true});
+ finish();
+ await vi.waitFor(()=>expect(row('c').textContent).toContain('SSH unavailable'));
+ [...el.querySelectorAll('button')].find(b=>b.textContent?.includes('Обновить все'))!.click();
+ const selector='[role=dialog] input[type=checkbox]';
+ await vi.waitFor(()=>expect(document.body.querySelectorAll(selector)).toHaveLength(1));
+ document.body.querySelector<HTMLInputElement>(selector)!.click();
+ await vi.waitFor(()=>expect(json.mock.calls.at(-1)?.[1]?.body?.targets.map(t=>[t.node_id,t.enable_ufw])).toEqual([[null,undefined],['a',true]]));
 });
 it.each(['Enter','click'])('returns to administration from a direct link using %s',async gesture=>{
   const {el,router}=await mount();

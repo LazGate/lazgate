@@ -54,9 +54,6 @@ func (s *SecureStore) CreateAuthIdentity(identity model.AuthIdentity) (model.Aut
 func (s *SecureStore) GetAuthIdentity(id util.UUID) (model.AuthIdentity, error) {
 	return s.inner.GetAuthIdentity(id)
 }
-func (s *SecureStore) UpdateAuthIdentity(identity model.AuthIdentity) (model.AuthIdentity, error) {
-	return s.inner.UpdateAuthIdentity(identity)
-}
 func (s *SecureStore) ListAdminIdentityProfilesChecked() ([]model.AdminIdentityProfile, error) {
 	return s.inner.ListAdminIdentityProfilesChecked()
 }
@@ -136,14 +133,11 @@ func (s *SecureStore) RevokeAuthSessionsByIdentityID(identityID util.UUID) error
 func (s *SecureStore) RevokeOtherAuthSessionsByIdentityID(identityID util.UUID, keepSessionID util.UUID) error {
 	return s.inner.RevokeOtherAuthSessionsByIdentityID(identityID, keepSessionID)
 }
-func (s *SecureStore) CreateAuthRecoveryCode(code model.AuthRecoveryCode) (model.AuthRecoveryCode, error) {
-	return s.inner.CreateAuthRecoveryCode(code)
+func (s *SecureStore) RecoverUserPassword(session model.AuthSession, code, next digest.SHA256, passwordHash string) (model.AuthSession, error) {
+	return s.inner.RecoverUserPassword(session, code, next, passwordHash)
 }
-func (s *SecureStore) ListAuthRecoveryCodes(identityID util.UUID) []model.AuthRecoveryCode {
-	return s.inner.ListAuthRecoveryCodes(identityID)
-}
-func (s *SecureStore) MarkAuthRecoveryCodeUsed(id util.UUID) (model.AuthRecoveryCode, error) {
-	return s.inner.MarkAuthRecoveryCodeUsed(id)
+func (s *SecureStore) IssueRecoveryCode(id util.UUID, next digest.SHA256) error {
+	return s.inner.IssueRecoveryCode(id, next)
 }
 func (s *SecureStore) CreateAdminProfile(profile model.AdminProfile) (model.AdminProfile, error) {
 	return s.inner.CreateAdminProfile(profile)
@@ -151,8 +145,8 @@ func (s *SecureStore) CreateAdminProfile(profile model.AdminProfile) (model.Admi
 func (s *SecureStore) GetAdminProfile(identityID util.UUID) (model.AdminProfile, error) {
 	return s.inner.GetAdminProfile(identityID)
 }
-func (s *SecureStore) UpdateAdminProfile(profile model.AdminProfile) (model.AdminProfile, error) {
-	return s.inner.UpdateAdminProfile(profile)
+func (s *SecureStore) SaveAdministrator(i model.AuthIdentity, p model.AdminProfile) (model.AdminIdentityProfile, error) {
+	return s.inner.SaveAdministrator(i, p)
 }
 
 func (s *SecureStore) CreatePolicyTag(tag model.PolicyTag) (model.PolicyTag, error) {
@@ -195,3 +189,7 @@ func (s *SecureStore) ListPolicyAssignments() ([]model.UserPolicyTag, error) {
 }
 
 func (s *SecureStore) SessionStreams() *sessionstreams.Registry { return s.inner.SessionStreams() }
+
+func (s *SecureStore) SetInitialUserPassword(session model.AuthSession, passwordHash string, code digest.SHA256) (model.AuthSession, error) {
+	return s.inner.SetInitialUserPassword(session, passwordHash, code)
+}

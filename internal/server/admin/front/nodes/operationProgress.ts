@@ -113,6 +113,13 @@ function settingsFailureReason(reason: string): string | undefined {
 }
 
 export function operationReason(code: string): string {
+  const staged = /^UFW preparation failed: ([^:;(]+?)(?:: ([^;(]+?))?(?: \(exit (-?\d+)\))?; UFW changes rolled back$/.exec(code);
+  if (staged) {
+    let detail = uiText(staged[1]!);
+    if (staged[2]) detail += ': ' + uiText(staged[2]);
+    if (staged[3]) detail += ' (' + uiText('exit {status}', {status: staged[3]}) + ')';
+    return uiText('UFW preparation failed: {detail}. UFW changes rolled back.', {detail});
+  }
   const incompatible = /^node (.+): agent compatibility with the new (?:LazGate|panel version) is not confirmed$/.exec(code);
   if (incompatible) return uiText('Agent compatibility with the new panel version is unconfirmed for {node}', {node: incompatible[1]!});
   const recheck = /^Could not revalidate the plan: ([\s\S]+)\. Retry after a temporary failure; if the host changed, review a new plan$/.exec(code);

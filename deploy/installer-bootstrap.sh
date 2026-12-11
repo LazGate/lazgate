@@ -25,11 +25,17 @@ if ! command -v python3 >/dev/null || [ ! -f /usr/share/zoneinfo/UTC ]; then
 fi
 python3 -c 'import zoneinfo' || { echo 'Python 3.9+ required.' >&2; exit 1; }
 binary=$state/lazgate-installer
+register_launcher() {
+  if [ -n "${LAZ_PROBE_PUBLIC:-}" ]; then
+    "$binary" -mode ufw-register -user "${SUDO_USER:-root}" -connection "${LAZ_MANAGEMENT_CONNECTION:?}" -public "$LAZ_PROBE_PUBLIC"
+  fi
+}
 if [ -e "$binary" ]; then
   if [ -L "$binary" ] || [ "$(stat -c '%u:%a' "$binary")" != 0:700 ]; then
     echo 'Unsafe installer binary' >&2; exit 1
   fi
   [ "$("$binary" -version)" = "$release" ] || { echo 'Existing installer belongs to a different release; use its original launcher.' >&2; exit 1; }
+  register_launcher
   if "$binary" -mode connect 2>/dev/null; then exit; fi
 else
   command -v curl >/dev/null || { echo 'Install ca-certificates and curl on the VPS, then retry.' >&2; exit 1; }
@@ -46,6 +52,7 @@ else
   chmod 700 "$tmp/$artifact"
   [ "$("$tmp/$artifact" -version)" = "$release" ] || { echo 'Downloaded installer version mismatch.' >&2; exit 1; }
   install -m 700 "$tmp/$artifact" "$binary"
+  register_launcher
 fi
 # A running foreign unit is never stopped or replaced.
 if ! systemctl is-active --quiet lazgate-installer.service; then

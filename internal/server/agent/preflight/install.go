@@ -24,6 +24,7 @@ type Port struct {
 }
 type Command struct{ ID, Title, Script, Recommendation string }
 type Installation struct {
+	EnableUFW          bool
 	SSH                provisioning.SSHConfig
 	Name               string
 	NodeID             util.UUID

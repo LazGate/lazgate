@@ -92,7 +92,7 @@ func routingScript(sources []LinuxSource, countries CountryPrefixes, ipv6 bool, 
 		b.WriteString(transportRulesScript(owner))
 		b.WriteString("transport_check\n")
 	}
-	b.WriteString(guardScript(guards, true))
+	b.WriteString(FilterGuardScript(guards, true))
 	if len(sources) > 0 {
 		b.WriteString("transport_install\n")
 	}
@@ -206,7 +206,7 @@ func routingScript(sources []LinuxSource, countries CountryPrefixes, ipv6 bool, 
 	if verifyRoute && len(sources) > 0 {
 		b.WriteString(verifyTransportRouteScript())
 	}
-	b.WriteString(guardScript(nil, len(sources) > 0))
+	b.WriteString(FilterGuardScript(nil, len(sources) > 0))
 	return b.String(), nil
 }
 
@@ -214,7 +214,8 @@ func transportReturn(chain string) string {
 	return fmt.Sprintf("-A %s -m mark --mark %s -j RETURN\n", chain, contract.TransportMarkMatch)
 }
 
-func guardScript(sources []LinuxSource, protectTransport bool) string {
+// FilterGuardScript renders the same fail-closed filter hooks used by the cascade runtime.
+func FilterGuardScript(sources []LinuxSource, protectTransport bool) string {
 	var b strings.Builder
 	for _, bin := range []string{"iptables", "ip6tables"} {
 		fmt.Fprintf(&b, "%s-restore --wait 10 --noflush <<'LZC_GUARDS'\n*filter\n:LZC_GUARD_IN - [0:0]\n:LZC_GUARD_OUT - [0:0]\n-F LZC_GUARD_IN\n-F LZC_GUARD_OUT\n-A LZC_GUARD_OUT -m addrtype --dst-type LOCAL -j RETURN\n", bin)

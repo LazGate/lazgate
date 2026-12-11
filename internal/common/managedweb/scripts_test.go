@@ -237,3 +237,12 @@ func mustACMERoute(t *testing.T, owner RouteOwner, domain string) string {
 	}
 	return script
 }
+
+func TestRoutesRejectNumericDNSAlias(t *testing.T) {
+	if _, err := ApplyScript("127.1", true); err == nil {
+		t.Error("accepted numeric proxy host")
+	}
+	if _, err := ACMERoute(HysteriaRoute, "127.1"); err == nil {
+		t.Error("accepted numeric ACME host")
+	}
+}

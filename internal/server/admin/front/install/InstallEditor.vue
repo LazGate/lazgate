@@ -58,6 +58,11 @@ draft.value.outgoing_ipv6 ??= 'auto';
 const geo = useCountry(toRef(identity, 'ssh_host'), locale);
 const step = ref(0), active = ref('main'), visited = reactive(new Set<number>()), form = ref<FormInstance>(), pending = ref(false), busy = ref(false), attempted = ref(false), error = ref<string | (() => string)>(''), allowUpgrade = ref<boolean>(), confirm = ref(false), leaving = ref(false);
 
+const enableUFW=ref(false);
+const savedUFW=ref(false), ufwEditable=ref(false);
+const editReview=ref<CheckReport>();
+let reviewedEdit="";
+const observedUFW=ref<string>();
 const errorMessage = computed(() => typeof error.value === 'function' ? error.value() : uiText(error.value));
 const sections = masque ? masqueSections : awg ? amneziaSections : hysteriaSections;
 const errors = computed(() => ({...(masque ? masqueErrors(draft.value) : awg ? amneziaErrors(draft.value) : hysteriaErrors(draft.value)), ...(Object.keys(address.errors.value).length ? {endpoint_host:Object.values(address.errors.value)[0]!}: {})}));
@@ -69,7 +74,7 @@ const address=usePublicAddress(protocol,identity,draft,session,controller.signal
 async function loadInstallationInput() {
  if (!installationID) return;
  try {
-  const saved = await session.json<{attempt_id: string; bootstrap_editable: boolean; registered?: boolean; config?: Record<string, any>; input: Record<string, any>}>('/nodes/installations/'+encodeURIComponent(installationID), {signal: controller.signal});
+  const saved = await session.json<{attempt_id: string; bootstrap_editable: boolean; ufw_editable?: boolean; registered?: boolean; config?: Record<string, any>; input: Record<string, any>}>('/nodes/installations/'+encodeURIComponent(installationID), {signal: controller.signal});
   if (controller.signal.aborted) return;
   inputAttempt.value = saved.attempt_id;
   bootstrapEditable.value = saved.bootstrap_editable;
@@ -81,6 +86,8 @@ async function loadInstallationInput() {
   if (input.ddns) Object.assign(address.value,input.ddns,{mode:'ddns'}); else Object.assign(address.value,{mode:'manual',manual:input.public_domain || input.settings?.endpoint_host || input.endpoint_host || ''});
   draft.value.outgoing_ipv6 = input.outgoing_ipv6 || 'auto'; draft.value.obfs_password_set = true; draft.value.header_protection_key_set = true;
   allowUpgrade.value = input.allow_package_upgrade === true;
+  enableUFW.value=input.enable_ufw===true;
+  savedUFW.value=enableUFW.value; ufwEditable.value=saved.ufw_editable===true;
  } catch (cause) { if (!controller.signal.aborted) error.value = publicError(cause, t) }
 }
 void loadInstallationInput();
@@ -88,8 +95,17 @@ async function saveInstallationInput() {
  if (pending.value || leaving.value || !installationID || !inputAttempt.value || controller.signal.aborted) return;
  pending.value = true; error.value = '';
  try {
-  const input = {...installPayload(protocol, identity, draft.value, allowUpgrade.value), ddns: ddnsPayload(address.value)};
-  await session.json('/nodes/installations/'+encodeURIComponent(installationID), {method:'PUT',body:{attempt_id:inputAttempt.value,input},signal:controller.signal});
+  const input = {...installPayload(protocol, identity, draft.value, allowUpgrade.value), enable_ufw:enableUFW.value, ddns: ddnsPayload(address.value)};
+  const path='/nodes/installations/'+encodeURIComponent(installationID);
+  const body={attempt_id:inputAttempt.value,input};
+  const fingerprint=JSON.stringify(body);
+  const changed=enableUFW.value!==savedUFW.value;
+  if (changed && (!editReview.value?.ok || reviewedEdit!==fingerprint || Date.now()>=Date.parse(editReview.value.expires_at || ''))) {
+    editReview.value=await session.json<CheckReport>(path+'?check=1',{method:'PUT',body,signal:controller.signal});
+    reviewedEdit=fingerprint;
+    return;
+  }
+  await session.json(path,{method:'PUT',body,installationCheck:changed?editReview.value?.check_id:undefined,signal:controller.signal});
   if (controller.signal.aborted) return;
   pending.value = false; leaving.value = true; await router.push('/nodes/operations/'+encodeURIComponent(installationID));
  } catch (cause) { if (!controller.signal.aborted) error.value = publicError(cause, t) } finally { pending.value = false }
@@ -102,6 +118,7 @@ let checkedBody='';
 const clock = ref(Date.now());
 const checkTimer = setInterval(() => { clock.value = Date.now() }, 1000);
 const checkValid = computed(() => Boolean(checkReport.value?.ok && checkReport.value.check_id && clock.value < Date.parse(checkReport.value.expires_at || '')));
+watch(()=>[identity.ssh_host, identity.ssh_port, identity.bootstrap_user],()=>{ if (!installationID) enableUFW.value=false; observedUFW.value=undefined },{flush:"sync"});
 watch([identity,draft,allowUpgrade],()=>{checkReport.value=undefined;checkedBody='';visited.delete(checkStep)}, {deep:true});
 const currentSettings = computed(() => settingStages[step.value - 1]);
 const sectionIndex = computed(() => sections.findIndex(section => section.id === active.value));
@@ -161,6 +178,12 @@ function backSettings() {
 const enterNext = useWizardEnter(() => session.can('nodes:write') && step.value < reviewStep && !confirm.value && !pending.value && !busy.value, next);
 async function go(index: number) { if (pending.value || busy.value || index === step.value || index > reviewStep) return; if (step.value === 1 && index === reviewStep) return finishSettings(); error.value = ''; if (index < step.value) step.value = index; else if (await validate(step.value)) { visited.add(step.value); step.value = visited.has(index) ? index : Math.min(index, step.value + 1) } }
 
+async function selectFirewall(event:Event) {
+ enableUFW.value=(event.target as HTMLInputElement).checked;
+ checkReport.value=undefined;
+ checkedBody='';
+ await install(true);
+}
 async function install(check=false) {
   if (pending.value || !session.can('nodes:write')) return;
   if (allowUpgrade.value === undefined) { error.value = 'Choose whether to allow system package upgrades'; return }
@@ -172,12 +195,12 @@ async function install(check=false) {
   try {
     if (!await ensureSSHTrust({ host: identity.ssh_host, port: identity.ssh_port })) return;
     await geo.lookup(); identity.region = geo.region.value;
-    const body = {...installPayload(protocol, identity, draft.value, allowUpgrade.value),ddns:ddnsPayload(address.value)};
+    const body = {...installPayload(protocol, identity, draft.value, allowUpgrade.value, enableUFW.value),ddns:ddnsPayload(address.value)};
     const path=masque ? '/nodes/install-masque' : awg ? '/nodes/install-amneziawg' : '/nodes/install-hysteria2';
     if(check){
       visited.add(reviewStep);visited.delete(checkStep);step.value=checkStep;checkReport.value=undefined;checkedBody='';
       const result=await session.json<CheckReport>(`${path}?check=1`,{method:'POST',body,signal:controller.signal});
-      if(!controller.signal.aborted){checkReport.value=result;if(result.ok){checkedBody=JSON.stringify(body);visited.add(checkStep)}}
+      if(!controller.signal.aborted){checkReport.value=result;observedUFW.value=result.checks.find(c=>c.id==='ufw-policy')?.values?.mode;if(result.ok){checkedBody=JSON.stringify(body);visited.add(checkStep)}}
       return;
     }
     if(!checkValid.value||Date.now()>=Date.parse(checkReport.value?.expires_at || '')||checkedBody!==JSON.stringify(body)){checkReport.value=undefined;checkedBody='';step.value=reviewStep;error.value="Run checks again for the changed settings";return}
@@ -235,12 +258,20 @@ async function leave() { leaving.value = true; await router.push(leaveTarget) }
         <ElRadioGroup v-model="allowUpgrade" :disabled="pending"><ElRadio :value="true">{{uiText('Allow')}}</ElRadio><ElRadio :value="false">{{uiText('Do not allow')}}</ElRadio></ElRadioGroup>
         <p>{{uiText('Without system updates, compatibility and stability may be reduced. Updating packages can disrupt services or SSH access. If allowed, the panel may reboot the server automatically and resume installation. Allow only if these risks are acceptable.')}}</p>
       </ElFormItem></ElForm>
+      <label v-if="installationID">
+        <input type="checkbox" v-model="enableUFW" :disabled="!ufwEditable || pending" @change="editReview=undefined" /> {{uiText('Enable UFW if it is disabled')}}
+      </label>
+      <PreflightReport v-if="installationID && editReview" :report="editReview" />
       <ElAlert v-if="pending" :title="uiText('Connecting to the server. Do not start the installation again.')" type="info" :closable="false" show-icon class="form-notice" />
-      <div class="install-actions"><ElButton :disabled="pending" @click="router.push('/nodes')">{{ uiText("Cancel") }}</ElButton><div class="modal-actions"><ElButton :disabled="pending" :icon="ArrowLeft" @click="go(step - 1)">{{ uiText("Back") }}</ElButton><ElButton v-if="installationID" type="primary" :loading="pending" @click="saveInstallationInput">Сохранить</ElButton><ElButton v-else type="primary" :loading="pending" @click="install(true)">{{ uiText("Run checks") }}</ElButton></div></div>
+      <div class="install-actions"><ElButton :disabled="pending" @click="router.push('/nodes')">{{ uiText("Cancel") }}</ElButton><div class="modal-actions"><ElButton :disabled="pending" :icon="ArrowLeft" @click="go(step - 1)">{{ uiText("Back") }}</ElButton><ElButton v-if="installationID" type="primary" :loading="pending" @click="saveInstallationInput">{{ enableUFW!==savedUFW && !editReview?.ok ? uiText('Run checks') : 'Сохранить' }}</ElButton><ElButton v-else type="primary" :loading="pending" @click="install(true)">{{ uiText("Run checks") }}</ElButton></div></div>
     </section>
     <section v-else-if="step===checkStep" aria-live="polite">
       <p v-if="pending">{{uiText("Running checks and refreshing the package index. No packages are installed.")}}</p>
       <PreflightReport v-if="checkReport" :report="checkReport" />
+      <label v-if="observedUFW==='inactive' || observedUFW==='absent'">
+        <input type="checkbox" :checked="enableUFW" :disabled="pending" @change="selectFirewall" /> {{uiText('Enable UFW if it is disabled')}}
+        <small>{{uiText('UFW activation applies to this entire VPS.')}}</small>
+      </label>
       <p v-if="checkReport?.ok && !checkValid">{{uiText("Run installation checks again (valid for 180 seconds)")}}</p>
       <div class="modal-actions">
         <ElButton :disabled="pending" :icon="ArrowLeft" @click="go(reviewStep)">{{uiText("Back")}}</ElButton>

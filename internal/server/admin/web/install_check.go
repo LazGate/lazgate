@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"laz/internal/common/hostfirewall"
 	masqueconfig "laz/internal/common/protocol/masque/config"
 	"net/http"
 	"net/netip"
@@ -47,7 +48,7 @@ func (a *App) requireInstallationEgress(requirements *preflight.FirewallRequirem
 		target = agentlayout.GRPCTargetFromURL(a.publicBaseURL)
 	}
 	if target != "" {
-		requirements.Endpoints = append(requirements.Endpoints, provisioning.FirewallEndpoint{
+		requirements.Endpoints = append(requirements.Endpoints, hostfirewall.FirewallEndpoint{
 			Address: target, Reason: "Agent management connection to the panel over gRPC",
 		})
 	}
@@ -57,7 +58,12 @@ func (a *App) requireInstallationEgress(requirements *preflight.FirewallRequirem
 }
 
 func (a *App) checkHysteriaInstallation(w http.ResponseWriter, r *http.Request, in hysteria.Hysteria2Request) {
+	a.writeInstallationCheck(w, r, a.planHysteriaInstallation(in), in)
+}
+
+func (a *App) planHysteriaInstallation(in hysteria.Hysteria2Request) preflight.Installation {
 	p := a.installCheckBase(in.NodeName, in.SSHHost, in.BootstrapUser, in.BootstrapPassword, in.SSHPort)
+	p.EnableUFW = in.EnableUFW
 	p.IPv6, p.DDNS, p.Certificate = in.OutgoingIPv6, in.DDNS, true
 	p.Domain = in.InstallationDomain()
 	p.Dependencies = append(p.Dependencies, provisioning.CertificateDependencies...)
@@ -65,6 +71,13 @@ func (a *App) checkHysteriaInstallation(w http.ResponseWriter, r *http.Request, 
 	listenPort := in.EffectiveListenPort()
 	p.Ports = preflight.HysteriaPorts(in.Settings, listenPort)
 	requirements := preflight.HysteriaFirewallRequirements(in.Settings, listenPort, in.MasqueradeURL)
+	if in.EnableUFW {
+		endpoint, endpointErr := hostfirewall.PanelHTTPEndpoint(a.publicBaseURL)
+		if endpointErr == nil {
+			requirements.Endpoints = append(requirements.Endpoints, endpoint)
+		}
+
+	}
 	p.Firewall = &requirements
 	validate := func(in hysteria.Hysteria2Request) error {
 		return (hysteria.Hysteria2Command{Request: in, ServerURL: a.publicBaseURL, AgentGRPCTarget: a.agentGRPCTarget, AgentDownloadBase: a.agentDownloadBase}).Validate()
@@ -85,10 +98,15 @@ func (a *App) checkHysteriaInstallation(w http.ResponseWriter, r *http.Request, 
 		preflight.Command{ID: "architecture", Title: "Архитектура процессора", Script: `case "$(uname -m)" in x86_64|amd64|aarch64|arm64) ;; *) uname -m; exit 1;; esac`, Recommendation: "Для Hysteria нужен сервер amd64 или arm64."},
 		preflight.Command{ID: "existing", Title: "Отсутствие предыдущей установки Hysteria", Script: "! command -v hysteria && test ! -e /etc/hysteria/config.yaml && test ! -e /etc/lazgate-hysteria-agent && ! id lazgate-hysteria-agent", Recommendation: "На сервере обнаружена предыдущая установка. Используйте редактирование существующего сервера или другой чистый сервер; не удаляйте файлы действующего VPN."})
 	a.requireInstallationEgress(p.Firewall)
-	a.writeInstallationCheck(w, r, p, in)
+	return p
 }
 func (a *App) checkAWGInstallation(w http.ResponseWriter, r *http.Request, in amnezia.AWGRequest) {
+	a.writeInstallationCheck(w, r, a.planAWGInstallation(in), in)
+}
+
+func (a *App) planAWGInstallation(in amnezia.AWGRequest) preflight.Installation {
 	p := a.installCheckBase(in.NodeName, in.SSHHost, in.BootstrapUser, in.BootstrapPassword, in.SSHPort)
+	p.EnableUFW = in.EnableUFW
 	p.IPv6, p.DDNS = in.OutgoingIPv6, in.DDNS
 	p.Dependencies = append([]provisioning.Dependency{}, awgnative.Dependencies...)
 	if in.AllowPackageUpgrade != nil && *in.AllowPackageUpgrade {
@@ -155,7 +173,6 @@ func (a *App) checkAWGInstallation(w http.ResponseWriter, r *http.Request, in am
 		"headers":   {"Заголовки текущего ядра", "Установите пакет linux-headers для запущенной версии ядра. Если пакет недоступен, используйте поддерживаемое ядро Ubuntu и перезагрузите сервер."},
 		"dkms":      {"Пакет DKMS", "Включите стандартные репозитории Ubuntu и обновите индекс пакетов, чтобы пакет dkms был доступен."},
 		"tools":     {"Команды установки AmneziaWG", "Установите отсутствующие команды, указанные в причине, и повторите проверку."},
-		"ufw":       {"Совместимость UFW", "При ошибке обследования проверьте ufw status с правами root. Для установки AmneziaWG с активным UFW требуются постоянные совместимые правила."},
 		"firewalld": {"Совместимость firewalld", "Активный firewalld не поддерживается установщиком. Сохраните действующую защиту: используйте другой сервер или заранее подготовьте совместимые правила firewall."},
 		"nft":       {"Совместимость таблиц nftables", "Обнаружены сторонние таблицы nftables. Используйте чистый сервер либо согласуйте правила с поддерживаемым firewall. Не удаляйте таблицы работающих служб."},
 		"existing":  {"Отсутствие предыдущей установки AmneziaWG", "На сервере обнаружена предыдущая установка. Используйте редактирование существующего сервера или другой чистый сервер; не удаляйте файлы действующего VPN."},
@@ -176,10 +193,15 @@ func (a *App) checkAWGInstallation(w http.ResponseWriter, r *http.Request, in am
 		}
 	}
 	a.requireInstallationEgress(p.Firewall)
-	a.writeInstallationCheck(w, r, p, in)
+	return p
 }
 func (a *App) checkMasqueInstallation(w http.ResponseWriter, r *http.Request, in masque.InstallRequest) {
+	a.writeInstallationCheck(w, r, a.planMasqueInstallation(in), in)
+}
+
+func (a *App) planMasqueInstallation(in masque.InstallRequest) preflight.Installation {
 	p := a.installCheckBase(in.NodeName, in.SSHHost, in.BootstrapUser, in.BootstrapPassword, in.SSHPort)
+	p.EnableUFW = in.EnableUFW
 	p.IPv6, p.DDNS, p.Certificate = in.OutgoingIPv6, in.DDNS, true
 	p.Dependencies = masquenative.Dependencies
 	p.Commands = append(p.Commands, preflight.Command{ID: "artifacts", Title: "VPN and agent artifacts", Script: provisioning.ArtifactSources("https://github.com/ro-gri/laz-masque-server/releases/download/"+masquenative.Release+"/laz-masque-server-"+masquenative.Release+"-linux-{machine}.tar.gz", strings.TrimRight(a.agentDownloadBase, "/")+"/lazgate-masque-agent-linux-{arch}"), Recommendation: "Check HTTPS access to the required MASQUE and agent release files. The server requires curl."})
@@ -224,7 +246,7 @@ func (a *App) checkMasqueInstallation(w http.ResponseWriter, r *http.Request, in
 		preflight.Command{ID: "masque-architecture", Title: "Архитектура процессора", Script: masquenative.ArchitectureCheck, Recommendation: "Для MASQUE нужен сервер amd64 или arm64."},
 		preflight.Command{ID: "masque-existing", Title: "Отсутствие предыдущей установки MASQUE", Script: masquenative.ExistingInstallationCheck, Recommendation: "На сервере обнаружена предыдущая установка. Используйте редактирование существующего сервера или другой чистый сервер; не удаляйте файлы действующего VPN."})
 	a.requireInstallationEgress(p.Firewall)
-	a.writeInstallationCheck(w, r, p, in)
+	return p
 }
 
 func vpnForwardingRequirement(family firewall.Family, device, cidr string) firewall.Requirement {

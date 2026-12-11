@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"time"
 
-	"laz/internal/common/diagnostics"
 	"laz/internal/common/queue"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning"
@@ -175,19 +173,6 @@ func (h SettingsUpdateHandler) commitSettingsGroup(ctx context.Context, p Settin
 	return nil
 }
 
-// A failed port switch may have changed UFW before the agent replied.
-// The durable rollback must restore both states even on an SSH or RPC error.
-type portSwitchError struct{ error }
-
-func (e portSwitchError) Unwrap() error { return e.error }
-
-func PortSwitchFailure(err error) error {
-	if err == nil {
-		return nil
-	}
-	return portSwitchError{err}
-}
-
 func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (Result, error) {
 	var p SettingsUpdate
 	if err := json.Unmarshal(msg.Payload, &p); err != nil {
@@ -333,12 +318,6 @@ func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (R
 		}
 		p.DeferRecoveryCommit = h.VPNRecovery != nil
 		reason, err = h.Apply(ctx, msg.ID, p, false)
-		var switched portSwitchError
-		if errors.As(err, &switched) {
-			slog.Error("VPN port switch failed", "operation_id", p.OperationID, "error", diagnostics.Text(err.Error()))
-			reason = "Не удалось переключить порты VPN. Запущено восстановление настроек и правил UFW."
-			err = nil
-		}
 		next = SettingsPublish
 		if p.Network != nil {
 			next = SettingsCleanup

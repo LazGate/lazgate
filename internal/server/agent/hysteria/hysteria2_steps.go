@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"laz/internal/common/firewall"
+	"laz/internal/common/hostfirewall"
 	"laz/internal/common/managedweb"
 	"laz/internal/server/common/storageerrors"
 	"net"
@@ -195,7 +196,7 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 			if err != nil {
 				return err
 			}
-			if err := agentprovisioning.CheckACMEEgress(ctx, run); err != nil {
+			if err := hostfirewall.CheckACMEEgress(ctx, run); err != nil {
 				return err
 			}
 			shared, err := managedweb.ParseProbe(out)
@@ -314,7 +315,16 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 		err = r.waitAgent(ctx, state.InstallationID, state.NodeID)
 	case StepTypeDone:
 		r.start(stepType)
-		r.ok(stepType, "Hysteria2 VPS сервер установлен и зарегистрирован.")
+		if state.Input.EnableUFW {
+			err = i.withLazgate(ctx, state, func(conn *ssh.Client) error {
+				return agentprovisioning.VerifyInstallationPaths(ctx, func(ctx context.Context, script string) (string, error) {
+					return agentprovisioning.RunPrivilegedSSH(ctx, conn, script)
+				}, "hysteria", state.Input.PublicDomain, state.Replaces.IsZero())
+			})
+		}
+		if err == nil {
+			r.ok(stepType, "Hysteria2 VPS сервер установлен и зарегистрирован.")
+		}
 	default:
 		return StepResult{}, errors.New("неизвестный шаг установки Hysteria2")
 	}

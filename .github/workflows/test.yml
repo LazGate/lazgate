@@ -54,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           for arch in amd64 arm64; do
-            for command in laz lazgate-hysteria-agent lazgate-amnezia-agent lazgate-masque-agent lazgate-installer lazgate-cascade-utils; do
+            for command in laz lazgate-hysteria-agent lazgate-amnezia-agent lazgate-masque-agent lazgate-installer lazgate-cascade-utils lazgate-updater; do
               CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
                 -ldflags="-s -w -X main.version=ci" \
                 -o "$RUNNER_TEMP/${command}-linux-${arch}" "./cmd/$command"

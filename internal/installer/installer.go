@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"laz/internal/common/atomicfile"
 	"net"
 	"net/http"
 	"os"
@@ -21,10 +22,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"golang.org/x/sys/unix"
 	"laz/internal/common/security/token"
 	"laz/internal/common/util"
 	_ "time/tzdata"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -38,13 +40,14 @@ const (
 var Ports = []int{18089, 18090, 18091, 18092, 18093}
 
 //go:generate go run ../../tools/uninstall-gen -out .
-//go:embed web/* native.sh runner.py reserve.py defaults.json caddy-uninstall.sh host-lock.sh update-service.sh migration-baseline.py
+//go:embed web/* ufw_activation.py ufw_transaction.py probe_key.py native.sh runner.py reserve.py defaults.json caddy-uninstall.sh host-lock.sh inspect-ufw.sh update-service.sh migration-baseline.py
 var assets embed.FS
 
 // Release is stamped by the installer entrypoint; development builds cannot install latest implicitly.
 var Release = "dev"
 
 type Config struct {
+	EnableUFW                 bool   `json:"enable_ufw,omitempty"`
 	Domain                    string `json:"domain"`
 	Name                      string `json:"name"`
 	Timezone                  string `json:"timezone"`
@@ -71,10 +74,11 @@ type Step struct {
 	Error  string `json:"error,omitempty"`
 }
 type Result struct {
-	URL     string          `json:"url"`
-	Invite  json.RawMessage `json:"invite"`
-	KeyPath string          `json:"keyPath"`
-	Healthy bool            `json:"healthy"`
+	GRPCFamilies []int           `json:"grpc_families,omitempty"`
+	URL          string          `json:"url"`
+	Invite       json.RawMessage `json:"invite"`
+	KeyPath      string          `json:"keyPath"`
+	Healthy      bool            `json:"healthy"`
 }
 type State struct {
 	Release      string    `json:"release"`
@@ -93,16 +97,20 @@ type Access struct {
 	ID      util.UUID   `json:"id"`
 }
 type Engine struct {
-	mu         sync.Mutex
-	dir        string
-	state      State
-	access     Access
-	sessions   map[token.Token]time.Time
-	last       time.Time
-	finished   time.Time
-	server     *http.Server
-	runtimeDir string
-	active     bool
+	grpcInProgress bool
+	grpcUnsaved    *grpcProbeReceipt
+	launcherSeen   time.Time
+	initialUFW     string
+	mu             sync.Mutex
+	dir            string
+	state          State
+	access         Access
+	sessions       map[token.Token]time.Time
+	last           time.Time
+	finished       time.Time
+	server         *http.Server
+	runtimeDir     string
+	active         bool
 }
 
 var versionPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$`)
@@ -148,34 +156,7 @@ func atomicJSON(path string, v any) error {
 	if e != nil {
 		return e
 	}
-	return atomicWrite(path, b)
-}
-func atomicWrite(path string, b []byte) error {
-	f, e := os.CreateTemp(filepath.Dir(path), ".write-")
-	if e != nil {
-		return e
-	}
-	n := f.Name()
-	defer os.Remove(n)
-	if _, e = f.Write(b); e == nil {
-		e = f.Sync()
-	}
-	ce := f.Close()
-	if e == nil {
-		e = ce
-	}
-	if e != nil {
-		return e
-	}
-	if e = os.Rename(n, path); e != nil {
-		return e
-	}
-	d, e := os.Open(filepath.Dir(path))
-	if e != nil {
-		return e
-	}
-	defer d.Close()
-	return d.Sync()
+	return atomicfile.WritePrivate(path, b)
 }
 func privateDir(dir string) error {
 	if e := os.MkdirAll(dir, 0700); e != nil {
@@ -235,13 +216,21 @@ func load(dir string) (*Engine, error) {
 			_ = os.RemoveAll(runtimeDir)
 		}
 	}()
-	for _, name := range []string{"runner.py", "reserve.py", "native.sh", "defaults.json", "caddy-uninstall.sh", "host-lock.sh", "update-service.sh", "migration-baseline.py"} {
+	for _, name := range []string{"runner.py", "ufw_activation.py", "ufw_transaction.py", "probe_key.py", "reserve.py", "native.sh", "defaults.json", "caddy-uninstall.sh", "host-lock.sh", "inspect-ufw.sh", "update-service.sh", "migration-baseline.py"} {
 		b, err := assets.ReadFile(name)
 		if err != nil {
 			return nil, err
 		}
-		if err = atomicWrite(filepath.Join(runtimeDir, name), b); err != nil {
+		if err = atomicfile.WritePrivate(filepath.Join(runtimeDir, name), b); err != nil {
 			return nil, err
+		}
+	}
+	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		output, err := exec.CommandContext(ctx, "/bin/sh", filepath.Join(runtimeDir, "inspect-ufw.sh")).Output()
+		cancel()
+		if err == nil {
+			e.initialUFW = strings.TrimSpace(strings.TrimPrefix(string(output), "UFW: "))
 		}
 	}
 	if err := atomicJSON(filepath.Join(runtimeDir, "release.json"), map[string]string{"version": Release}); err != nil {
@@ -279,8 +268,11 @@ func (e *Engine) refresh() error {
 	e.state = s
 	return nil
 }
-func (e *Engine) script(mode string, lockFile *os.File, configPath string) ([]byte, error) {
+func (e *Engine) script(mode string, lockFile *os.File, configPath string, review ...string) ([]byte, error) {
 	args := []string{filepath.Join(e.runtimeDir, "runner.py"), mode, "--state", e.dir}
+	if len(review) > 0 {
+		args = append(args, "--ufw-review", review[0])
+	}
 	if configPath != "" {
 		args = append(args, "--config", configPath)
 	}
@@ -406,7 +398,7 @@ func Serve(ctx context.Context, dir string) error {
 			case <-t.C:
 				e.mu.Lock()
 				_ = e.refresh()
-				expired := !e.active && e.state.Status != "running" && ((e.state.Status == "done" && time.Since(e.finished) > ResultTimeout) || (e.state.Status != "done" && time.Since(e.last) > IdleTimeout))
+				expired := e.expired()
 				e.mu.Unlock()
 				if expired {
 					_ = e.server.Close()
@@ -420,6 +412,16 @@ func Serve(ctx context.Context, dir string) error {
 		return nil
 	}
 	return err
+}
+
+func (e *Engine) expired() bool {
+	if e.active || e.state.Status == "running" {
+		return false
+	}
+	if e.state.Status == "done" {
+		return time.Since(e.finished) > ResultTimeout && !e.grpcBlocksFinish()
+	}
+	return time.Since(e.last) > IdleTimeout
 }
 
 // Connect is an SSH-only control operation: the bearer is never sent in argv.

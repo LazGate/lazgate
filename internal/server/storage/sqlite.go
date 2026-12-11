@@ -243,17 +243,6 @@ func (s *SQLStore) GetAuthIdentity(id util.UUID) (model.AuthIdentity, error) {
 	return scanAuthIdentity(s.authQueryRow(`select id, kind, login, display_name, user_id, status, must_change_password, verified_at, created_at, updated_at from auth_identities where id = ?`, id))
 }
 
-func (s *SQLStore) UpdateAuthIdentity(identity model.AuthIdentity) (model.AuthIdentity, error) {
-	identity.UpdatedAt = now()
-	_, err := s.authExec(`update auth_identities set login = ?, display_name = ?, user_id = ?, status = ?, must_change_password = ?, verified_at = ?, updated_at = ? where id = ?`,
-		identity.Login, identity.DisplayName, identity.UserID, identity.Status, boolInt(identity.MustChangePassword), tsOrNil(identity.VerifiedAt), ts(identity.UpdatedAt), identity.ID)
-	if err != nil {
-		return model.AuthIdentity{}, err
-	}
-	s.sessionStreams.RefreshPermissions(sessionstreams.Scope{IdentityID: identity.ID})
-	return s.GetAuthIdentity(identity.ID)
-}
-
 func (s *SQLStore) ListAdminIdentityProfiles() []model.AdminIdentityProfile {
 	profiles, _ := s.adminIdentityProfiles(false)
 	return profiles
@@ -397,6 +386,12 @@ func (s *SQLStore) GetAuthCredential(identityID util.UUID, credentialType model.
 }
 
 func (s *SQLStore) CreateAuthSession(session model.AuthSession) (model.AuthSession, error) {
+	return s.createAuthSession(session, nil, nil)
+}
+
+// Publish the new session to the stream registry only after its credentials,
+// refresh token and any revocation of previous sessions commit together.
+func (s *SQLStore) createAuthSession(session model.AuthSession, revoke []util.UUID, prepare func(*sql.Tx) error) (model.AuthSession, error) {
 	now := now()
 	if session.ID.IsZero() {
 		session.ID = NewID("ase")
@@ -408,21 +403,23 @@ func (s *SQLStore) CreateAuthSession(session model.AuthSession) (model.AuthSessi
 	}
 	session.CreatedAt = now
 	session.UpdatedAt = now
-	db := s.authDBOrMain()
-	tx, err := db.Begin()
-	if err != nil {
-		return model.AuthSession{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err = tx.Exec(s.rebind(`insert into auth_sessions(id, identity_id, user_id, token_hash, refresh_token_hash, refresh_expires_at, refresh_absolute_until, status, expires_at, last_used_at, last_seen_at, online_until, created_at, updated_at) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), s.sqlArgs(session.ID, session.IdentityID, session.UserID, session.TokenHash, session.RefreshTokenHash, tsOrNil(session.RefreshExpiresAt), tsOrNil(session.RefreshAbsoluteUntil), session.Status, tsOrNil(session.ExpiresAt), tsOrNil(session.LastUsedAt), tsOrNil(session.LastSeenAt), tsOrNil(session.OnlineUntil), ts(session.CreatedAt), ts(session.UpdatedAt))...); err != nil {
-		return model.AuthSession{}, err
-	}
-	if !session.RefreshTokenHash.IsZero() {
-		if _, err = tx.Exec(s.rebind(`insert into auth_refresh_tokens(id, token_hash, session_id, identity_id, family_id, status, expires_at, absolute_expires_at, created_at, updated_at) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), s.sqlArgs(NewID("art"), session.RefreshTokenHash, session.ID, session.IdentityID, NewID("arf"), model.AuthRefreshTokenStatusActive, tsOrNil(session.RefreshExpiresAt), tsOrNil(session.RefreshAbsoluteUntil), ts(now), ts(now))...); err != nil {
-			return model.AuthSession{}, err
+	err := s.changeWithRevocation(revoke, func(tx *sql.Tx) error {
+		if prepare != nil {
+			if err := prepare(tx); err != nil {
+				return err
+			}
 		}
-	}
-	if err = tx.Commit(); err != nil {
+		if _, err := tx.Exec(s.rebind(`insert into auth_sessions(id, identity_id, user_id, token_hash, refresh_token_hash, refresh_expires_at, refresh_absolute_until, status, expires_at, last_used_at, last_seen_at, online_until, created_at, updated_at) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), s.sqlArgs(session.ID, session.IdentityID, session.UserID, session.TokenHash, session.RefreshTokenHash, tsOrNil(session.RefreshExpiresAt), tsOrNil(session.RefreshAbsoluteUntil), session.Status, tsOrNil(session.ExpiresAt), tsOrNil(session.LastUsedAt), tsOrNil(session.LastSeenAt), tsOrNil(session.OnlineUntil), ts(session.CreatedAt), ts(session.UpdatedAt))...); err != nil {
+			return err
+		}
+		if !session.RefreshTokenHash.IsZero() {
+			if _, err := tx.Exec(s.rebind(`insert into auth_refresh_tokens(id, token_hash, session_id, identity_id, family_id, status, expires_at, absolute_expires_at, created_at, updated_at) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), s.sqlArgs(NewID("art"), session.RefreshTokenHash, session.ID, session.IdentityID, NewID("arf"), model.AuthRefreshTokenStatusActive, tsOrNil(session.RefreshExpiresAt), tsOrNil(session.RefreshAbsoluteUntil), ts(now), ts(now))...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return model.AuthSession{}, err
 	}
 	if session.Status == model.StatusActive {
@@ -566,49 +563,6 @@ func (s *SQLStore) RevokeOtherAuthSessionsByIdentityID(identityID util.UUID, kee
 	return s.revokeIdentitySessions(identityID, keepSessionID)
 }
 
-func (s *SQLStore) CreateAuthRecoveryCode(code model.AuthRecoveryCode) (model.AuthRecoveryCode, error) {
-	now := now()
-	if code.ID.IsZero() {
-		code.ID = NewID("arc")
-	}
-	if code.Status == "" {
-		code.Status = model.StatusActive
-	}
-	code.CreatedAt = now
-	code.UpdatedAt = now
-	_, err := s.authExec(`insert into auth_recovery_codes(id, identity_id, code_hash, status, used_at, created_at, updated_at) values(?, ?, ?, ?, ?, ?, ?)`,
-		code.ID, code.IdentityID, code.CodeHash, code.Status, tsOrNil(code.UsedAt), ts(code.CreatedAt), ts(code.UpdatedAt))
-	return code, err
-}
-
-func (s *SQLStore) ListAuthRecoveryCodes(identityID util.UUID) []model.AuthRecoveryCode {
-	rows, err := s.authQuery(`select id, identity_id, code_hash, status, used_at, created_at, updated_at from auth_recovery_codes where identity_id = ? order by created_at`, identityID)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-	var out []model.AuthRecoveryCode
-	for rows.Next() {
-		code, err := scanAuthRecoveryCode(rows)
-		if err == nil {
-			out = append(out, code)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil
-	}
-	return out
-}
-
-func (s *SQLStore) MarkAuthRecoveryCodeUsed(id util.UUID) (model.AuthRecoveryCode, error) {
-	now := now()
-	_, err := s.authExec(`update auth_recovery_codes set status = ?, used_at = ?, updated_at = ? where id = ?`, model.StatusDeleted, ts(now), ts(now), id)
-	if err != nil {
-		return model.AuthRecoveryCode{}, err
-	}
-	return scanAuthRecoveryCode(s.authQueryRow(`select id, identity_id, code_hash, status, used_at, created_at, updated_at from auth_recovery_codes where id = ?`, id))
-}
-
 func (s *SQLStore) CreateAdminProfile(profile model.AdminProfile) (model.AdminProfile, error) {
 	now := now()
 	if profile.ID.IsZero() {
@@ -628,14 +582,24 @@ func (s *SQLStore) GetAdminProfile(identityID util.UUID) (model.AdminProfile, er
 	return scanAdminProfile(s.authQueryRow(`select id, identity_id, role, status, created_at, updated_at from admin_profiles where identity_id = ?`, identityID))
 }
 
-func (s *SQLStore) UpdateAdminProfile(profile model.AdminProfile) (model.AdminProfile, error) {
-	profile.UpdatedAt = now()
-	_, err := s.authExec(`update admin_profiles set role = ?, status = ?, updated_at = ? where id = ?`, profile.Role, profile.Status, ts(profile.UpdatedAt), profile.ID)
+func (s *SQLStore) SaveAdministrator(identity model.AuthIdentity, profile model.AdminProfile) (model.AdminIdentityProfile, error) {
+	ids, err := s.adminSessionIDs(identity.ID, util.UUID{})
 	if err != nil {
-		return model.AdminProfile{}, err
+		return model.AdminIdentityProfile{}, err
 	}
-	s.sessionStreams.RefreshPermissions(sessionstreams.Scope{IdentityID: profile.IdentityID})
-	return s.GetAdminProfile(profile.IdentityID)
+	at := now()
+	err = s.changeWithRevocation(ids, func(tx *sql.Tx) error {
+		if err := s.updateOneAuthRow(tx, "update auth_identities set display_name=?,status=?,updated_at=? where id=? and kind=?", identity.DisplayName, identity.Status, ts(at), identity.ID, model.AuthIdentityKindAdmin); err != nil {
+			return err
+		}
+		return s.updateOneAuthRow(tx, "update admin_profiles set role=?,status=?,updated_at=? where id=? and identity_id=?", profile.Role, profile.Status, ts(at), profile.ID, identity.ID)
+	})
+	if err != nil {
+		return model.AdminIdentityProfile{}, err
+	}
+	identity.UpdatedAt = at
+	profile.UpdatedAt = at
+	return model.AdminIdentityProfile{Identity: identity, Profile: profile}, nil
 }
 
 func (s *SQLStore) CreatePolicyTag(tag model.PolicyTag) (model.PolicyTag, error) {
@@ -948,25 +912,6 @@ func scanAuthRefreshToken(row scanner) (model.AuthRefreshToken, error) {
 		LastUsedAt:        token.LastUsedAt,
 		CreatedAt:         token.CreatedAt,
 		UpdatedAt:         token.UpdatedAt,
-	}, convertErr(err)
-}
-
-func scanAuthRecoveryCode(row scanner) (model.AuthRecoveryCode, error) {
-	var code record.AuthRecoveryCode
-	var usedAt sql.NullString
-	var created, updated string
-	err := row.Scan(&code.ID, &code.IdentityID, &code.CodeHash, &code.Status, &usedAt, &created, &updated)
-	code.UsedAt = parseNullTS(usedAt)
-	code.CreatedAt = parseTS(created)
-	code.UpdatedAt = parseTS(updated)
-	return model.AuthRecoveryCode{
-		ID:         code.ID,
-		IdentityID: code.IdentityID,
-		CodeHash:   code.CodeHash,
-		Status:     model.Status(code.Status),
-		UsedAt:     code.UsedAt,
-		CreatedAt:  code.CreatedAt,
-		UpdatedAt:  code.UpdatedAt,
 	}, convertErr(err)
 }
 

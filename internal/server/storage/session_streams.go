@@ -12,7 +12,7 @@ func streamSession(session model.AuthSession) sessionstreams.Session {
 
 // restoreStreamSessions is called only before serving requests at startup.
 func (s *SQLStore) restoreStreamSessions() error {
-	s.sessionStreams.Expire = func(id util.UUID) error { return s.revokeSessions([]util.UUID{id}) }
+	s.sessionStreams.Expire = func(id util.UUID) error { return s.revokeSessionsTx([]util.UUID{id}, nil) }
 	if s.authDB == nil {
 		return nil
 	}
@@ -39,7 +39,7 @@ func (s *SQLStore) restoreStreamSessions() error {
 		return err
 	}
 	if len(expired) > 0 {
-		return s.revokeSessions(expired)
+		return s.revokeSessionsTx(expired, nil)
 	}
 	return nil
 }

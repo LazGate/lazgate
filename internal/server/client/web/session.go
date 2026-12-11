@@ -48,18 +48,9 @@ func (a *App) setupPassword(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusConflict, "password is already set; use login or recovery")
 		return
 	}
-	rawSession, _, session, err := a.auth.SetupStrongUser(user, input.Password)
+	rawSession, recoveryCode, session, err := a.auth.SetupStrongUser(user, input.Password)
 	if err != nil {
 		writeClientSessionError(w, err)
-		return
-	}
-	recoveryCode, recoveryHash, err := clientsvc.NewStrongRecoveryCode()
-	if err != nil {
-		httpx.PrivateError(w, http.StatusInternalServerError, "internal error", err)
-		return
-	}
-	if _, err := a.store.CreateAuthRecoveryCode(model.AuthRecoveryCode{IdentityID: session.IdentityID, CodeHash: recoveryHash, Status: model.StatusActive}); err != nil {
-		httpx.StoreError(w, err)
 		return
 	}
 	csrf := a.issueStrongCookie(w, r, rawSession)
@@ -144,22 +135,9 @@ func (a *App) recover(w http.ResponseWriter, r *http.Request) {
 		httpx.StoreError(w, err)
 		return
 	}
-	if err := a.auth.ConsumeRecoveryCode(user.ID, input.RecoveryCode); err != nil {
+	rawSession, recoveryCode, err := a.auth.RecoverStrongUser(user, input.RecoveryCode, input.NewPassword)
+	if err != nil {
 		httpx.Failure(w, err)
-		return
-	}
-	rawSession, _, session, err := a.auth.SetupStrongUser(user, input.NewPassword)
-	if err != nil {
-		writeClientSessionError(w, err)
-		return
-	}
-	recoveryCode, recoveryHash, err := clientsvc.NewStrongRecoveryCode()
-	if err != nil {
-		httpx.PrivateError(w, http.StatusInternalServerError, "internal error", err)
-		return
-	}
-	if _, err := a.store.CreateAuthRecoveryCode(model.AuthRecoveryCode{IdentityID: session.IdentityID, CodeHash: recoveryHash, Status: model.StatusActive}); err != nil {
-		httpx.StoreError(w, err)
 		return
 	}
 	csrf := a.issueStrongCookie(w, r, rawSession)
@@ -202,7 +180,7 @@ func (a *App) refresh(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusUnauthorized, "refresh token required")
 		return
 	}
-	refreshHash := a.validateStrongRefreshCookie(cookie.Value)
+	refreshHash := a.signedCookieHash(strongRefreshPurpose, cookie.Value)
 	if refreshHash.IsZero() {
 		httpx.Error(w, http.StatusUnauthorized, "refresh token required")
 		return
@@ -258,11 +236,19 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	session, err := a.logoutSession(r)
+	if err != nil && !errors.Is(err, storageerrors.ErrNotFound) {
+		httpx.StoreError(w, err)
+		return
+	}
+	if !session.IdentityID.IsZero() {
+		if err := a.store.RevokeAuthSessionsByIdentityID(session.IdentityID); err != nil {
+			httpx.StoreError(w, err)
+			return
+		}
+	}
 	a.clearLiteCookie(w)
 	a.clearStrongCookie(w)
-	if ctx, ok := a.authenticateStrong(httptestResponseWriter{}, r, false); ok && !ctx.Identity.ID.IsZero() {
-		_ = a.store.RevokeAuthSessionsByIdentityID(ctx.Identity.ID)
-	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"status": "ok"})
 }
 
@@ -381,24 +367,31 @@ func (a *App) sessionRecoveryCode(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	code, hash, err := clientsvc.NewStrongRecoveryCode()
+	code, err := a.auth.RotateRecoveryCode(ctx)
 	if err != nil {
-		httpx.PrivateError(w, http.StatusInternalServerError, "internal error", err)
+		httpx.Failure(w, err)
 		return
 	}
-	if _, err := a.store.CreateAuthRecoveryCode(model.AuthRecoveryCode{IdentityID: ctx.Identity.ID, CodeHash: hash, Status: model.StatusActive}); err != nil {
-		httpx.StoreError(w, err)
-		return
-	}
-	_ = a.store.RevokeAuthSessionsByIdentityID(ctx.Identity.ID)
 	httpx.JSON(w, http.StatusOK, map[string]any{"recovery_code": code, "recovery_method": "local_code", "sessions_revoked": true})
 }
 
-type httptestResponseWriter struct{}
-
-func (httptestResponseWriter) Header() http.Header       { return http.Header{} }
-func (httptestResponseWriter) Write([]byte) (int, error) { return 0, nil }
-func (httptestResponseWriter) WriteHeader(int)           {}
+// A refresh cookie can outlive the access cookie when the tab was idle.
+func (a *App) logoutSession(r *http.Request) (model.AuthSession, error) {
+	if cookie, err := r.Cookie(strongCookieName); err == nil {
+		if hash := a.signedCookieHash(strongCookiePurpose, cookie.Value); !hash.IsZero() {
+			session, err := a.store.GetActiveAuthSessionByTokenHash(hash)
+			if !errors.Is(err, storageerrors.ErrNotFound) {
+				return session, err
+			}
+		}
+	}
+	if cookie, err := r.Cookie(strongRefreshCookieName); err == nil {
+		if hash := a.signedCookieHash(strongRefreshPurpose, cookie.Value); !hash.IsZero() {
+			return a.store.GetAuthSessionByRefreshHashForRotation(hash, 10*time.Second)
+		}
+	}
+	return model.AuthSession{}, nil
+}
 
 func writeClientSessionError(w http.ResponseWriter, err error) {
 	switch {

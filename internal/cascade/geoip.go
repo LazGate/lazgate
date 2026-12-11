@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"laz/internal/common/atomicfile"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -114,7 +115,7 @@ func (r Runtime) geoSnapshot(ctx context.Context, db *geoDatabase) (Snapshot, er
 			return snapshot, readErr
 		}
 		if !bytes.Equal(old, db.raw) {
-			if err := atomicWrite(path, db.raw); err != nil {
+			if err := atomicfile.WritePrivate(path, db.raw); err != nil {
 				return snapshot, err
 			}
 		}

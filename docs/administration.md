@@ -111,6 +111,21 @@ installation before enabling cleanup and preserves unrecognized resources.
    the panel update first. The queue then continues with the selected VPS
    releases, even after the browser tab closes.
 
+The update review offers **Enable UFW if it is disabled** for the selected VPS. This option starts unchecked. Before updating components, LazGate checks existing services, applies the reviewed permissions and opens a fresh SSH connection. The panel requests a fresh reply from each installed agent on its authenticated gRPC stream. The VPS also tests a new gRPC connection with the agent’s client certificate and service account. If confirmation does not arrive within 120 seconds, the VPS restores its previous firewall configuration. The regular update follows confirmation or rollback. A standalone panel updating itself cannot enable UFW without an external SSH connection.
+
+Existing VPN routes must carry bidirectional traffic to confirm activation. If that traffic cannot be verified, the VPS rolls back UFW. After the update, the journal reports the outcome for changed ports and routes separately.
+
+The verifier can initiate traffic. The installed MASQUE client exercises CONNECT-IP, CONNECT-TCP and CONNECT-UDP separately for each enabled address family. When a public QUIC port changes, the panel also waits for a response from that port. For Hysteria2, the panel uses the obfuscation mode and password from the configuration applied on the VPS. An unverified path blocks release confirmation.
+
+An idle VPN can be checked using a dedicated authorized client. Use a root-owned `/etc/lazgate-probes` directory with mode `0700` and root-owned files with mode `0600`.
+
+- For MASQUE Basic authentication, put `server_name`, `username` and `password` in `masque.json`. For certificate authentication, specify `server_name` and put the standard enrollment in `masque-enrollment.json`. Basic authentication can use a private CA in `masque-ca.pem`.
+- For Hysteria, use a standard client configuration in `hysteria.json`. Set `server` to the local listener address and port, using the corresponding loopback for a wildcard listener. Set the certificate name in `tls.sni`. Direct outbounds also support active TCP/UDP exchanges using the service process’s networking context.
+- To use a client in a local Linux network namespace, put an array of routes in `routes.json`. For example, `{"input":"awg0","output":"eth0","source":"10.55.0.0/24","namespace":"vpn-check","address":"10.55.0.2","target":"192.0.2.2"}` identifies the client source and ICMP responder. Substitute the addresses of your client and responder. A local AmneziaWG peer can also be discovered by matching both public keys.
+- Probes use public IPv4/IPv6 targets by default. To use your own responder, set e.g. `"targets":{"udp/4":[{"address":"192.0.2.2","port":28444,"mode":"echo"}]}` in `masque.json`. Keys contain `tcp`, `udp` or `ip` and family `4` or `6`. Provide multiple targets when checking split routes.
+
+Without a suitable verification client, the route check observes actual forwarded packets. For MASQUE proxies the fallback observes bidirectional payload traffic on the service’s outbound sockets separately for each transport. An idle path without a usable probe remains unverified.
+
 For a native installation, set the mirror using `LAZ_AGENT_DOWNLOAD_BASE` in the root-owned `/opt/lazgate/.env`. Restart both `lazgate.service` and `lazgate-updater.service` after changing the address.
 
 The panel checks the release catalog on startup and every 24 hours. The page

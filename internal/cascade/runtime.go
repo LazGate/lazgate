@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"laz/internal/common/atomicfile"
 	"net/http"
 	"os"
 	"os/exec"
@@ -13,9 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"laz/internal/common/hostlock"
 	contract "laz/internal/common/protocol/cascade"
+
+	"golang.org/x/sys/unix"
 )
 
 type Runtime struct {
@@ -140,45 +142,10 @@ func (r Runtime) writeCandidate(snapshot Snapshot) (string, error) {
 	if _, err = os.Lstat(path); err == nil {
 		return "", errors.New("candidate already exists")
 	}
-	if err = atomicWrite(path, append(data, '\n')); err != nil {
+	if err = atomicfile.WritePrivate(path, append(data, '\n')); err != nil {
 		return "", err
 	}
 	return path, nil
-}
-
-func atomicWrite(path string, data []byte) error {
-	return atomicWriteMode(path, data, 0600)
-}
-
-func atomicWriteMode(path string, data []byte, mode os.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".cascade-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if err = f.Chmod(mode); err != nil {
-		f.Close()
-		return err
-	}
-	if _, err = f.Write(data); err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if err = os.Rename(f.Name(), path); err != nil {
-		return err
-	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
 }
 
 func (r Runtime) run(ctx context.Context, script string) error {
@@ -217,7 +184,7 @@ func (r Runtime) Guard(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		return r.run(ctx, "set -eu\n"+guardScript(config.Sources, len(config.Sources) > 0))
+		return r.run(ctx, "set -eu\n"+FilterGuardScript(config.Sources, len(config.Sources) > 0))
 	})
 }
 
@@ -303,7 +270,7 @@ func (r Runtime) applySnapshot(ctx context.Context, path string, restoreMTU bool
 		if err = r.run(ctx, "set -eu\n"+transportProducersScript(candidate.Sources)); err != nil {
 			return fmt.Errorf("transport preflight failed before changing routing: %w", err)
 		}
-		err = r.run(ctx, "set -eu\n"+guardScript(guards, true))
+		err = r.run(ctx, "set -eu\n"+FilterGuardScript(guards, true))
 		if err == nil && !restoreMTU {
 			err = r.run(ctx, "set -eu\n"+transportRulesScript(r.transportOwner())+"transport_check\n")
 		}
@@ -325,7 +292,7 @@ func (r Runtime) applySnapshot(ctx context.Context, path string, restoreMTU bool
 		if filepath.Clean(path) == filepath.Clean(current) {
 			return nil
 		}
-		err = atomicWrite(current, data)
+		err = atomicfile.WritePrivate(current, data)
 		if err == nil {
 			return nil
 		}
@@ -336,7 +303,7 @@ func (r Runtime) applySnapshot(ctx context.Context, path string, restoreMTU bool
 	// Promotion can fail after rename (for example during directory fsync).
 	// Restore the last committed file even when kernel rollback also fails.
 	if hadPrevious {
-		if writeErr := atomicWrite(current, old); writeErr != nil {
+		if writeErr := atomicfile.WritePrivate(current, old); writeErr != nil {
 			err = errors.Join(err, writeErr)
 		}
 	} else if removeErr := os.Remove(current); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
@@ -345,7 +312,7 @@ func (r Runtime) applySnapshot(ctx context.Context, path string, restoreMTU bool
 	var mtuRollbackErr error
 	if mtuAttempted {
 		// The guarded routing script can have completed before promotion failed.
-		mtuRollbackErr = errors.Join(r.run(recovery, "set -eu\n"+guardScript(guards, true)), mtu.rollback(recovery))
+		mtuRollbackErr = errors.Join(r.run(recovery, "set -eu\n"+FilterGuardScript(guards, true)), mtu.rollback(recovery))
 		if mtuRollbackErr == nil && r.Output != nil {
 			_, _ = fmt.Fprintf(r.Output, "%s live MTU restored and verified: %d\n", OutgoingInterface, mtu.previous)
 		}
@@ -357,7 +324,7 @@ func (r Runtime) applySnapshot(ctx context.Context, path string, restoreMTU bool
 			restore = "set -eu\n" + transportProducersScript(previous.Sources) + restore
 		}
 		if restoreErr := r.run(recovery, restore); restoreErr == nil {
-			if writeErr := atomicWrite(current, old); writeErr == nil {
+			if writeErr := atomicfile.WritePrivate(current, old); writeErr == nil {
 				return fmt.Errorf("apply failed; previous configuration restored: %w", err)
 			} else {
 				err = errors.Join(err, writeErr)
@@ -366,7 +333,7 @@ func (r Runtime) applySnapshot(ctx context.Context, path string, restoreMTU bool
 			err = errors.Join(err, fmt.Errorf("rollback failed: %w", restoreErr))
 		}
 	}
-	guardErr := r.run(recovery, "set -eu\n"+guardScript(guards, true))
+	guardErr := r.run(recovery, "set -eu\n"+FilterGuardScript(guards, true))
 	if guardErr != nil {
 		return errors.Join(err, fmt.Errorf("could not enforce traffic guard: %w", guardErr))
 	}

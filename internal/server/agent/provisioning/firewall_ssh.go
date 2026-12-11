@@ -3,13 +3,10 @@ package provisioning
 import (
 	"context"
 	"fmt"
-	"net/netip"
-	"strconv"
-	"strings"
-
 	"laz/internal/common/firewall"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning/uninstall"
+	"strings"
 )
 
 // ReadFirewallSSHConnection runs as the authenticated management account so
@@ -21,30 +18,7 @@ func firewallSSHFlow(ctx context.Context, fresh RunCommand) (firewall.Flow, erro
 	if err != nil {
 		return firewall.Flow{}, fmt.Errorf("не удалось подтвердить исходный управляющий SSH-доступ: %w", err)
 	}
-	fields := strings.Fields(out)
-	if len(fields) != 4 {
-		return firewall.Flow{}, fmt.Errorf("sshd не вернул адреса и порты управляющего подключения")
-	}
-	source, sourceErr := netip.ParseAddr(fields[0])
-	destination, destinationErr := netip.ParseAddr(fields[2])
-	sourcePort, sourcePortErr := strconv.ParseUint(fields[1], 10, 16)
-	port, portErr := strconv.ParseUint(fields[3], 10, 16)
-	if sourceErr != nil || destinationErr != nil || sourcePortErr != nil || portErr != nil || sourcePort == 0 || port == 0 {
-		return firewall.Flow{}, fmt.Errorf("некорректные адреса или порты управляющего SSH-подключения")
-	}
-	source = source.Unmap().WithZone("")
-	destination = destination.Unmap().WithZone("")
-	if source.Is6() != destination.Is6() {
-		return firewall.Flow{}, fmt.Errorf("семейства адресов управляющего SSH-подключения не совпадают")
-	}
-	family := firewall.IPv4
-	if destination.Is6() {
-		family = firewall.IPv6
-	}
-	return firewall.Flow{
-		Family: family, Direction: firewall.Incoming, Transport: firewall.TCP, Port: uint16(port),
-		Source: netip.PrefixFrom(source, source.BitLen()), Destination: netip.PrefixFrom(destination, destination.BitLen()),
-	}, nil
+	return firewall.ManagementSSHFlow(out)
 }
 
 func overlapsManagementSSH(flow, ssh firewall.Flow) bool {

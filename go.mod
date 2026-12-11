@@ -3,6 +3,7 @@ module laz
 go 1.27.4
 
 require (
+	github.com/apernet/hysteria/extras/v2 v2.14.0
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-chi/httprate v0.15.0

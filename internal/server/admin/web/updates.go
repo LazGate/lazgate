@@ -152,7 +152,7 @@ func (a *App) releaseUpdates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, p := range plans {
-		a.recordAudit(r, auditsvc.Event{Action: "release.update", EntityType: "node_operation", EntityID: p.ID, Details: map[string]any{"release": p.Release.Version, "host_id": p.Inventory.HostID}})
+		a.recordAudit(r, auditsvc.Event{Action: "release.update", EntityType: "node_operation", EntityID: p.ID, Details: map[string]any{"release": p.Release.Version, "host_id": p.Inventory.HostID, "enable_ufw": p.Firewall != nil}})
 	}
 	httpx.JSON(w, 202, map[string]any{"operation_id": ids[0], "operations": ids})
 }
@@ -160,9 +160,10 @@ func (a *App) releaseUpdates(w http.ResponseWriter, r *http.Request) {
 const maxUpdateRequestBytes = 32 << 20
 
 type updateChoice struct {
-	NodeID  util.UUID     `json:"node_id"`
-	Version string        `json:"version"`
-	Plan    *updates.Plan `json:"plan,omitempty"`
+	EnableUFW bool          `json:"enable_ufw,omitempty"`
+	NodeID    util.UUID     `json:"node_id"`
+	Version   string        `json:"version"`
+	Plan      *updates.Plan `json:"plan,omitempty"`
 }
 
 func (a *App) reviewUpdates(ctx context.Context, choices []updateChoice, apply bool, ceiling string, admin util.UUID) ([]operations.ReleaseOperation, error) {
@@ -186,6 +187,15 @@ func (a *App) reviewUpdates(ctx context.Context, choices []updateChoice, apply b
 		}
 		if err != nil {
 			return nil, err
+		}
+		if err := a.updates.ReviewFirewall(ctx, c.NodeID, &plan, c.EnableUFW); err != nil {
+			return nil, err
+		}
+		if apply && plan.Firewall != nil && len(plan.Firewall.Blockers) > 0 {
+			return nil, errors.New(plan.Firewall.Blockers[0])
+		}
+		if !c.NodeID.IsZero() && panelHost == plan.Inventory.HostID && choices[0].EnableUFW {
+			return nil, errors.New("Select UFW activation on the VPS update that follows the panel update.")
 		}
 		if !c.NodeID.IsZero() && hosts[plan.Inventory.HostID] {
 			return nil, errors.New("duplicate physical host")

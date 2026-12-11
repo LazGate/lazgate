@@ -3,6 +3,7 @@ package masque
 import (
 	"context"
 	"fmt"
+	"laz/internal/common/hostfirewall"
 	"net/netip"
 	"slices"
 	"strings"
@@ -17,7 +18,7 @@ import (
 
 func (i *Installer) prepareUFWListeners(ctx context.Context, state installState, run runner) error {
 	policy, err := provisioning.ObserveUFWForApply(ctx, provisioning.RunCommand(run))
-	if err != nil || policy.Mode == firewall.UFWAbsent {
+	if err != nil || policy.Mode != firewall.UFWActive {
 		return err
 	}
 	if err := provisioning.CheckUFWOutboundRequirements(ctx, provisioning.RunCommand(run), masqueProxyRequirements(state.Input.Settings, state.OutgoingIPv6)); err != nil {
@@ -62,7 +63,7 @@ func masqueRoutes(ctx context.Context, run provisioning.RunCommand, config masqu
 	if ipv6 {
 		networks = append(networks, netip.MustParsePrefix(config.IP.IPv6Pool))
 	}
-	return provisioning.ParticipantVPNTransit(ctx, run, "masque0", networks)
+	return hostfirewall.ParticipantVPNTransit(ctx, run, "masque0", networks)
 }
 
 func masqueProxyRequirements(config masqueconfig.Config, ipv6 bool) []firewall.Requirement {

@@ -294,3 +294,26 @@ func TestScriptDefaultsAndPersistedState(t *testing.T) {
 		t.Fatal(reopened.state)
 	}
 }
+
+func TestLauncherPresenceAndLateUFWConfirmation(t *testing.T) {
+	e := testEngine(t)
+	host := "127.0.0.1:23456"
+	body := `{"id":"` + e.state.ID.String() + `"}`
+	post := func(origin, secret, body string) int {
+		return request(e, "POST", "/api/launcher", host, origin, secret, body).Code
+	}
+	if post("http://"+host, e.access.Secret.String(), body) != 401 || post("", "bad", body) != 401 ||
+		post("", e.access.Secret.String(), `{"id":"wrong"}`) != 409 || !e.launcherSeen.IsZero() {
+		t.Fatal("foreign heartbeat affected launcher presence")
+	}
+	if post("", e.access.Secret.String(), body) != 204 || time.Since(e.launcherSeen) >= launcherInterval {
+		t.Fatal("missing heartbeat")
+	}
+	r := ufwReceipt{ID: e.state.ID, Operation: e.state.ID, Phase: "rolled_back", Deadline: time.Now().Add(-time.Minute).Unix()}
+	if err := atomicJSON(filepath.Join(e.dir, "ufw.json"), r); err != nil {
+		t.Fatal(err)
+	}
+	if post("", e.access.Secret.String(), strings.TrimSuffix(body, "}")+`,"attempt":"`+r.ID.String()+`","proof":"late"}`) != 409 {
+		t.Fatal("accepted late confirmation")
+	}
+}

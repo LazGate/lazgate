@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -34,6 +35,14 @@ func (e *Engine) handler() http.Handler {
 		origin := r.Header.Get("Origin")
 		if origin != "" && origin != "http://"+r.Host {
 			http.Error(w, "invalid Origin", 403)
+			return
+		}
+		if r.URL.Path == "/api/launcher/grpc" {
+			e.launcherGRPC(w, r)
+			return
+		}
+		if r.URL.Path == "/api/launcher" {
+			e.launcherHeartbeat(w, r)
 			return
 		}
 		if r.URL.Path == "/api/identity" {
@@ -114,7 +123,26 @@ func (e *Engine) handler() http.Handler {
 					http.Error(w, "method", 405)
 					return
 				}
-				reply(w, e.state)
+				ufw, err := e.ufwReceipt()
+				if err != nil {
+					http.Error(w, "cannot read UFW receipt", 500)
+					return
+				}
+				probe := e.grpcReceipt()
+				reply(w, struct {
+					State
+					UFW            *ufwReceipt        `json:"ufw,omitempty"`
+					InitialUFW     string             `json:"initial_ufw,omitempty"`
+					ServerTime     int64              `json:"server_time"`
+					LauncherOnline bool               `json:"launcher_online"`
+					GRPCTargets    []grpcAddressCheck `json:"grpc_targets,omitempty"`
+					GRPCDNS        []int              `json:"grpc_dns"`
+					GRPCVerified   []int              `json:"grpc_verified,omitempty"`
+					GRPCSaveError  string             `json:"grpc_save_error,omitempty"`
+					GRPCDNSFailed  bool               `json:"grpc_dns_failed,omitempty"`
+					GRPCFamily     string             `json:"external_grpc_family,omitempty"`
+					GRPC           string             `json:"external_grpc,omitempty"`
+				}{e.state, ufw, e.initialUFW, time.Now().Unix(), time.Since(e.launcherSeen) < launcherInterval, probe.Targets, probe.Published, probe.Completed, probe.SaveError, probe.DNSFailed, e.grpcFamily(probe), e.grpcStatus()})
 			case "/api/check", "/api/start":
 				if r.Method != "POST" {
 					http.Error(w, "method", 405)
@@ -152,7 +180,7 @@ func (e *Engine) handler() http.Handler {
 					http.Error(w, "cannot save config", 500)
 					return
 				}
-				_, err = e.script("confirm", f, path)
+				_, err = e.script("confirm", f, path, r.Header.Get("X-Lazgate-UFW-Review"))
 				os.Remove(path)
 				if err != nil {
 					f.Close()
@@ -163,12 +191,29 @@ func (e *Engine) handler() http.Handler {
 				e.active = true
 				go e.execute(f)
 				reply(w, e.state)
+			case "/api/grpc/retry":
+				if r.Method != http.MethodPost {
+					http.Error(w, "method", http.StatusMethodNotAllowed)
+					return
+				}
+				if e.grpcStatus() != "failed" {
+					http.Error(w, "no failed gRPC check for this installation", http.StatusConflict)
+					return
+				}
+				if err := os.Remove(filepath.Join(e.dir, "grpc-check.json")); err != nil && !os.IsNotExist(err) {
+					http.Error(w, "cannot reset gRPC check", http.StatusInternalServerError)
+					return
+				}
+				e.grpcUnsaved = nil
+				e.finished = time.Now()
+				w.WriteHeader(http.StatusNoContent)
 			case "/api/finish":
 				if r.Method != "POST" {
 					http.Error(w, "method", 405)
 					return
 				}
-				if e.state.Status == "running" {
+				receipt, err := e.ufwReceipt()
+				if err != nil || receipt != nil && (receipt.Phase == "waiting" || receipt.Phase == "preparing" || receipt.Phase == "restoring" || receipt.Phase == "restore_failed") || e.state.Status == "running" || e.grpcBlocksFinish() {
 					http.Error(w, "installation in progress", 409)
 					return
 				}
@@ -211,15 +256,17 @@ func (e *Engine) handler() http.Handler {
 }
 
 type Check struct {
-	Name    string `json:"name"`
-	Level   string `json:"level"`
-	Message string `json:"message"`
+	Plan    *ufwPlan `json:"plan,omitempty"`
+	Name    string   `json:"name"`
+	Level   string   `json:"level"`
+	Message string   `json:"message"`
 }
 
 type CheckedConfig struct {
-	Config Config            `json:"config"`
-	Fields map[string]string `json:"fields"`
-	Checks []Check           `json:"checks"`
+	UFWReview string            `json:"ufw_review,omitempty"`
+	Config    Config            `json:"config"`
+	Fields    map[string]string `json:"fields"`
+	Checks    []Check           `json:"checks"`
 }
 
 func (e *Engine) check(c Config) CheckedConfig {
@@ -239,7 +286,7 @@ func (e *Engine) check(c Config) CheckedConfig {
 		}
 	}
 	if err != nil {
-		result.Checks = append(result.Checks, Check{"Права, каталоги, сервисы и порты", "error", diagnostics.Text(err.Error())})
+		result.Checks = append(result.Checks, Check{Name: "Права, каталоги, сервисы и порты", Level: "error", Message: diagnostics.Text(err.Error())})
 	}
 	return result
 }
@@ -258,6 +305,7 @@ func (e *Engine) renewHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e.last = time.Now()
+	e.launcherSeen = e.last
 	reply(w, e.access)
 }
 

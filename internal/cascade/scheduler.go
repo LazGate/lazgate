@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"laz/internal/common/atomicfile"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -102,7 +103,7 @@ func (r Runtime) saveGeoStatus(state GeoStatus) error {
 	if err := os.MkdirAll(r.statusRoot(), 0755); err != nil {
 		return err
 	}
-	return atomicWriteMode(filepath.Join(r.statusRoot(), GeoStateFile), raw, 0644)
+	return atomicfile.Write(filepath.Join(r.statusRoot(), GeoStateFile), raw, 0644)
 }
 
 func (r Runtime) refreshGeo(ctx context.Context) error {
@@ -146,7 +147,7 @@ func (r Runtime) refreshGeo(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		return atomicWrite(filepath.Join(r.root(), "conf.json"), raw)
+		return atomicfile.WritePrivate(filepath.Join(r.root(), "conf.json"), raw)
 	}
 	if r.root() == Directory {
 		if err = r.run(ctx, "set -eu\n"+checkNoTransitionGuard); err != nil {
@@ -161,7 +162,7 @@ func (r Runtime) refreshGeo(ctx context.Context) error {
 // systemd restart this command to repair an interrupted scheduling operation.
 func (r Runtime) Refresh(ctx context.Context) error {
 	return r.refreshScheduled(ctx, time.Now(), func(next time.Time) error {
-		if err := atomicWriteMode("/etc/systemd/system/lazgate-cascade-utils.timer", []byte(geoTimer(next)), 0644); err != nil {
+		if err := atomicfile.Write("/etc/systemd/system/lazgate-cascade-utils.timer", []byte(geoTimer(next)), 0644); err != nil {
 			return err
 		}
 		return r.run(ctx, "systemctl daemon-reload\nsystemctl enable lazgate-cascade-utils.timer\nsystemctl --no-block restart lazgate-cascade-utils.timer\n")

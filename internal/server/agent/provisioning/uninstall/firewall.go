@@ -58,21 +58,17 @@ func UFWFlowProcedure(component Component, installation util.UUID, flow firewall
 		return UFWRouteProcedure(component, installation, flow, action, digest, marker)
 	}
 	if flow.Destination.IsValid() {
-		if _, err := firewall.AllowArguments(flow); err != nil {
+		scope, err := firewall.UFWListenerScope(flow)
+		if err != nil {
 			return "", err
 		}
-		if flow.Direction != firewall.Incoming || flow.Source.IsValid() || flow.Input != "" ||
-			flow.Destination.Bits() != flow.Destination.Addr().BitLen() || flow.Destination.Addr().IsLoopback() {
-			return "", fmt.Errorf("invalid bound listener scope: %s", flow)
-		}
-		scope := "bind/" + string(flow.Transport) + "/" + flow.Destination.String()
 		return scopedUFWProcedure(component, installation, flow.Family, scope, action, flow.Port, digest, marker)
 	}
 	return ProtocolUFWListenerProcedure(component, installation, flow.Family, flow.Transport, action, flow.Port, digest, marker)
 }
 
 func UFWRouteProcedure(component Component, installation util.UUID, flow firewall.Flow, action string, digest [32]byte, marker util.UUID) (string, error) {
-	scope, err := UFWRouteScope(flow)
+	scope, err := firewall.UFWRouteScope(flow)
 	if err != nil {
 		return "", err
 	}
@@ -94,23 +90,13 @@ func ufwRetireRoutesProcedure(component Component, installation util.UUID, retai
 	}
 	args := []string{"/bin/sh", util.ShellQuote(path), action, util.ShellQuote(installation.String())}
 	for _, flow := range retain {
-		scope, err := UFWRouteScope(flow)
+		scope, err := firewall.UFWRouteScope(flow)
 		if err != nil {
 			return "", err
 		}
 		args = append(args, util.ShellQuote(scope))
 	}
 	return strings.Join(args, " ") + "\n", nil
-}
-
-func UFWRouteScope(flow firewall.Flow) (string, error) {
-	if _, err := firewall.AllowArguments(flow); err != nil {
-		return "", err
-	}
-	if flow.Direction != firewall.Routed || flow.Transport != "" || flow.Port != 0 || flow.Destination.IsValid() {
-		return "", fmt.Errorf("invalid VPN route scope: %s", flow)
-	}
-	return "route/" + flow.Input + "/" + flow.Output + "/" + flow.Source.Masked().String(), nil
 }
 
 func scopedUFWProcedure(component Component, installation util.UUID, family firewall.Family, scope, action string, port uint16, digest [32]byte, marker util.UUID) (string, error) {

@@ -13,12 +13,25 @@ import (
 	"strings"
 	"sync"
 
+	"laz/internal/common/firewall"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning/uninstall"
 )
 
 //go:embed executor.py
-var executorSource string
+var executorBody string
+
+var executorSource = func() string {
+	script, err := json.Marshal(firewall.InspectUFW)
+	if err != nil {
+		panic(err)
+	}
+	transaction, err := json.Marshal(firewall.ActivationSource)
+	if err != nil {
+		panic(err)
+	}
+	return "import types\nufw_txn=types.ModuleType('ufw_transaction')\nexec(" + string(transaction) + ",ufw_txn.__dict__)\nINSPECT_UFW = " + string(script) + "\n" + executorBody
+}()
 
 func pythonSource() string {
 	source, _ := json.Marshal(uninstall.PythonSource())

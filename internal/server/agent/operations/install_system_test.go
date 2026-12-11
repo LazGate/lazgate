@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"laz/internal/common/firewall"
 	"laz/internal/common/queue"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning"
@@ -192,6 +193,40 @@ func TestSystemCancellationUsesCurrentStageAttempt(t *testing.T) {
 		}
 		if status == "RUNNING" && (result.OperationState == "cancelled" || !result.KeepOperationLock) {
 			t.Fatal("unconfirmed cancellation released operation")
+		}
+	}
+}
+
+func TestInstallLogsFirewallRollbackBeforePackageOutcome(t *testing.T) {
+	for _, status := range []string{"FAILED\n100\nrepository failed", "REBOOT\n"} {
+		op := util.New()
+		msg := PrepareInstallSystem(op, provisioning.SSHConfig{}, true, nil, queue.Message{ID: util.New()})
+		var snapshot provisioning.ServerSnapshot
+		for key, value := range map[string]any{
+			provisioning.UFWPolicyFactID:   provisioning.UFWPolicyFact{EnableUFW: true, Mode: firewall.UFWInactive},
+			provisioning.UFWHostPlanFactID: []firewall.PlanEntry{{Requirement: firewall.Requirement{Flow: firewall.Flow{Family: firewall.IPv4, Direction: firewall.Incoming, Transport: firewall.TCP, Port: 22}, Reason: "Management SSH"}}},
+			provisioning.UFWRecoveryFactID: "baseline",
+		} {
+			raw, _ := json.Marshal(value)
+			snapshot.Facts = append(snapshot.Facts, provisioning.ServerFact{ID: key, Status: provisioning.FactConfirmed, Value: raw})
+		}
+		journal := new(updateRecorder)
+		ctx := provisioning.WithActionRecorder(provisioning.WithServerSnapshot(t.Context(), snapshot), journal, msg.ID, msg.Type)
+		handler := InstallSystemHandler{Run: func(_ context.Context, _ InstallSystemState, cmd string) (string, error) {
+			if strings.HasSuffix(cmd, " ufw-stage") {
+				return "staging_failed:vpn_boot::vpn_marker", nil
+			}
+			if cmd == provisioning.UpgradeScript(op) {
+				if len(journal.actions) != 1 || !strings.Contains(journal.actions[0].Output, "invalid installed VPN firewall marker") {
+					t.Fatal("missing UFW cause before package work", journal.actions)
+				}
+				return status, nil
+			}
+			return "", nil
+		}}
+		result, err := handler.Handle(ctx, msg)
+		if err != nil || len(journal.actions) != 1 || (status == "REBOOT\n") != (len(result.Next) == 1) {
+			t.Fatal(result, err, journal.actions)
 		}
 	}
 }

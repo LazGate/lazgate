@@ -146,6 +146,9 @@ fetch() { curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect
 case "$phase" in
 packages)
 apt-get update
+if [[ ${LAZ_INSTALLER_ENABLE_UFW:-0} == 1 ]]; then
+  python3 "$LAZ_INSTALLER_RUNTIME/ufw_activation.py" package panel
+fi
 apt-get install -y --no-install-recommends ca-certificates curl jq openssl tar openssh-client
 ;;
 download)

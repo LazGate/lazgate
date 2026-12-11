@@ -3,26 +3,11 @@ package managedweb
 import (
 	"encoding/base64"
 	"fmt"
-	"net"
-	"regexp"
+	"laz/internal/common/util"
 	"strings"
 )
 
-var dnsLabel = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
-
 const HTTPSPort = 443
-
-func validDomain(domain string) bool {
-	if len(domain) > 253 || !strings.Contains(domain, ".") || net.ParseIP(domain) != nil {
-		return false
-	}
-	for _, label := range strings.Split(domain, ".") {
-		if !dnsLabel.MatchString(label) {
-			return false
-		}
-	}
-	return true
-}
 
 const rootContents = `{
   servers {
@@ -201,7 +186,7 @@ trap 'exit 1' HUP INT TERM
 `
 
 func ApplyScript(domain string, proxy bool) (string, error) {
-	if !validDomain(domain) {
+	if !util.PublicDomain(domain) {
 		return "", fmt.Errorf("invalid Hysteria web domain")
 	}
 	domain = strings.ToLower(domain)

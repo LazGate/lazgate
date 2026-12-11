@@ -2,6 +2,7 @@
 """Shared installation owner. stdout is JSONL; secrets only go to private state/TTY."""
 import argparse
 import fcntl
+import hashlib
 import ipaddress
 import json
 import os
@@ -21,6 +22,10 @@ PHASES = ('reserve', 'packages', 'download', 'files', 'services', 'health')
 ROOT = Path('/opt/lazgate')
 
 
+class ListenerInspectionError(ValueError):
+    pass
+
+
 def defaults():
     return json.loads((ASSETS / 'defaults.json').read_text())
 
@@ -33,12 +38,15 @@ def release():
 
 
 def validate(raw):
-    if not isinstance(raw, dict) or raw.keys() - defaults().keys():
+    if not isinstance(raw, dict) or raw.keys() - defaults().keys() - {'enable_ufw'}:
         raise ValueError('Unknown configuration fields')
     c = defaults() | raw
     errors = {}
     for k, v in c.items():
-        if k.endswith('_days') or k.endswith('_seconds'):
+        if k == 'enable_ufw':
+            if type(v) is not bool:
+                errors[k] = 'Expected boolean'
+        elif k.endswith('_days') or k.endswith('_seconds'):
             low, high = (1, 365) if k.endswith('_days') else (5, 3600)
             if type(v) is not int or not low <= v <= high:
                 errors[k] = f'Expected integer {low}..{high}'
@@ -63,6 +71,11 @@ def validate(raw):
     except (ValueError, ZoneInfoNotFoundError):
         errors['timezone'] = 'Укажите часовой пояс IANA'
     return c, errors
+
+
+def ufw_review(check):
+    payload = json.dumps([check['mode'], check['plan']], sort_keys=True, separators=(',', ':')).encode()
+    return hashlib.sha256(payload).hexdigest()
 
 
 def atomic(path, value):
@@ -147,7 +160,7 @@ class Operation:
         error = self.directory / 'error.txt'
         error.unlink(missing_ok=True)
         env = dict(os.environ, LAZ_INSTALLER_STATE=str(self.directory), LAZ_INSTALLER_RELEASE=self.release,
-                   LAZ_INSTALLER_RUNTIME=str(ASSETS), **{
+                   LAZ_INSTALLER_RUNTIME=str(ASSETS), LAZ_INSTALLER_OPERATION=self.state['id'], LAZ_INSTALLER_ENABLE_UFW='1' if config.get('enable_ufw') else '0', **{
             'LAZ_' + k.upper(): config[k] for k in ('domain', 'name', 'timezone')})
         # Inherit operation lock into bash: parent death cannot release it while a phase runs.
         log = self.directory / 'diagnostic.private.log'
@@ -180,12 +193,43 @@ class Operation:
             current = 'System readiness'
             self.phase('preflight', c)
             checks.append(dict(name=current, level='ok', message='Permissions, directories, service accounts, systemd services and required TCP ports passed validation.'))
-        except (ValueError, OSError, subprocess.SubprocessError) as exc:
-            reason = str(exc) if isinstance(exc, ValueError) else 'Не удалось выполнить проверку VPS или определить IPv4'
+            current = 'UFW'
+            result = subprocess.run(['/bin/sh', str(ASSETS / 'inspect-ufw.sh')], capture_output=True, text=True, timeout=30)
+            messages = {'UFW: active': 'UFW is active.',
+                        'UFW: inactive': 'UFW is disabled. This installation requires no UFW rules.',
+                        'UFW: absent': 'UFW is not installed. This installation requires no UFW rules.'}
+            if result.returncode or result.stdout.strip() not in messages:
+                raise ValueError('Could not determine UFW status.')
+            plan = None
+            observed_mode = result.stdout.split()[1]
+            if observed_mode == 'active':
+                from ufw_activation import active_panel_plan
+                plan = active_panel_plan(self.release, self.console is not None)
+                message = messages[result.stdout.strip()]
+            elif c.get('enable_ufw') and observed_mode != 'active':
+                if not (self.directory / 'launcher.json').exists():
+                    raise ValueError('Restart the local launcher to verify SSH access.')
+                from ufw_activation import check_host, life
+                with life.locked():
+                    connection=json.loads((self.directory / 'launcher.json').read_text())['connection']
+                    plan=check_host(connection)
+                    if result.stdout.strip() == 'UFW: absent':
+                        message = 'UFW will be installed inactive with INPUT DROP, OUTPUT ACCEPT and FORWARD DROP. The installer will check these policies before activation.'
+                    else:
+                        message = 'UFW activation will require a new SSH connection.'
+            else:
+                message = messages[result.stdout.strip()]
+            checks.append(dict(name=current, level='ok', message=message, plan=plan, mode=observed_mode))
+        except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+            reason = str(exc) if isinstance(exc, (ValueError, RuntimeError)) else 'Не удалось выполнить проверку VPS или определить IPv4'
             checks.append(dict(name=current, level='error', message=reason))
-        return dict(config=c, fields={}, checks=checks)
+        report = dict(config=c, fields={}, checks=checks)
+        decision = next((item for item in checks if item['name']=='UFW' and item['level']=='ok'), None)
+        if c.get('enable_ufw') and decision:
+            report['ufw_review'] = ufw_review(decision)
+        return report
 
-    def confirm(self, raw):
+    def confirm(self, raw, review=None):
         if self.state['status'] != 'draft':
             # Configuration of a confirmed operation is immutable, including retries.
             c, fields = validate(self.state['config'])
@@ -198,6 +242,11 @@ class Operation:
         checked = self.prepare(raw)
         if checked['fields'] or any(c['level'] == 'error' for c in checked['checks']):
             raise ValueError(json.dumps(checked, ensure_ascii=False))
+        if checked['config'].get('enable_ufw'):
+            decision = next(item for item in checked['checks'] if item['name'] == 'UFW')
+            if review != ufw_review(decision):
+                raise ValueError('The UFW plan changed. Run checks and review the permissions again.')
+            self.state['ufw_selection'] = dict(mode=decision['mode'], plan=decision['plan'])
         self.state.update(config=checked['config'], status='running', started_at_ms=int(time.time()*1000), finished_at_ms=0)
         self.save()
 
@@ -206,7 +255,30 @@ class Operation:
         invite = json.loads((ROOT / 'data/bootstrap-invite.json').read_text())
         if not isinstance(invite, dict) or not all(k in invite for k in ('URL', 'Code', 'ExpiresAt')):
             raise ValueError('Некорректное приглашение')
-        return dict(url=env['LAZ_PUBLIC_BASE_URL'] + env['LAZ_WEB_PREFIX'] + '/login', invite=invite, keyPath=str(ROOT / '.env'), healthy=True)
+        result = dict(url=env['LAZ_PUBLIC_BASE_URL'] + env['LAZ_WEB_PREFIX'] + '/login', invite=invite, keyPath=str(ROOT / '.env'), healthy=True)
+        if (self.directory/'launcher.json').exists():
+            from ufw_activation import BINARY, command
+            try:
+                families = json.loads(command(str(BINARY), '-mode','grpc-families'))
+            except (subprocess.SubprocessError, OSError, ValueError) as error:
+                raise ListenerInspectionError('Could not inspect public gRPC listeners') from error
+            result['grpc_families'] = families
+        return result
+
+    def activate_firewall(self):
+        receipt = self.directory / 'ufw.json'
+        with (self.directory / 'diagnostic.private.log').open('a') as log:
+            result = subprocess.run([sys.executable, str(ASSETS/'ufw_activation.py'), 'start', self.state['id']],
+                                    stdout=log, stderr=log)
+        if not receipt.exists():
+            raise ValueError('UFW preparation failed. See diagnostic.private.log.')
+        while True:
+            state = json.loads(receipt.read_text())
+            if state['phase'] in ('confirmed', 'already_active', 'rolled_back'):
+                return
+            if result.returncode or state['phase'] not in ('preparing', 'waiting', 'restoring') or time.time() > state['deadline'] + 30:
+                raise ValueError('UFW recovery requires inspection. See diagnostic.private.log.')
+            time.sleep(1)
 
     def run(self):
         c, fields = validate(self.state['config'])
@@ -228,16 +300,20 @@ class Operation:
                 self.save()
                 self.emit()
                 self.phase(step['name'], c)
+                if step['name'] == 'packages' and c.get('enable_ufw'):
+                    self.activate_firewall()
                 step['status'] = 'done'
                 self.save()
                 self.emit()
             self.state['result'] = self.result()
             self.state['status'] = 'done'
-        except (ValueError, OSError, KeyError, KeyboardInterrupt):
+        except (ValueError, OSError, KeyError, KeyboardInterrupt) as exc:
             # Native error.txt contains only curated diagnostics, never subprocess output.
             reason = 'Установка прервана. Повторите незавершённый этап.'
             error = self.directory / 'error.txt'
-            if error.exists():
+            if isinstance(exc, ListenerInspectionError):
+                reason = str(exc)
+            elif error.exists():
                 reason = error.read_text()[:4096].strip()
             elif step['name'] == 'health':
                 reason = 'Сервис не выдал защищённое приглашение владельца. Проверьте diagnostic.private.log.'
@@ -279,11 +355,15 @@ class Operation:
                       telemetry_interval_seconds='Сбор статистики, секунд', heartbeat_interval_seconds='Проверка VPN, секунд')
         print('Релиз:', self.release, file=tty)
         for k, value in c.items():
+            if k == 'enable_ufw':
+                continue
             if k == 'blank_page_html':
                 value = 'Стандартная (изменяется в GUI)' if value in ('', defaults()[k]) else 'Пользовательская из подтверждённой конфигурации'
             print(f'{labels[k]}: {value}', file=tty)
         if self.state['status'] != 'done':
-            print('Будут установлены пакеты, пользователи и службы systemd в /opt/lazgate. Нужны TCP 80/443/9443; firewall не меняется.', file=tty)
+            print('Будут установлены пакеты, пользователи и службы systemd в /opt/lazgate. Нужны TCP 80/443/9443.', file=tty)
+            if c.get('enable_ufw'):
+                print('В веб-мастере выбрано включение UFW. Для проверки SSH нужен запущенный локальный скрипт.', file=tty)
             if ask('Подтвердить установку / продолжение? Введите yes', 'no') != 'yes':
                 return
             self.confirm(c)
@@ -303,6 +383,7 @@ def main():
     parser.add_argument('--state', default='/var/lib/lazgate-installer')
     parser.add_argument('--config')
     parser.add_argument('--lock-fd', type=int)
+    parser.add_argument('--ufw-review')
     args = parser.parse_args()
     os.umask(0o077)
     if args.mode not in ('init', 'recover') and (sys.platform != 'linux' or os.geteuid() != 0):
@@ -329,7 +410,7 @@ def main():
             if args.mode == 'check':
                 print(json.dumps(op.prepare(raw), ensure_ascii=False))
             else:
-                op.confirm(raw)
+                op.confirm(raw, args.ufw_review)
     finally:
         op.close()
     return 0

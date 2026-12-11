@@ -2,6 +2,8 @@ package web
 
 import (
 	"crypto/hmac"
+	"errors"
+	"laz/internal/server/common/storageerrors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -49,20 +51,16 @@ func (a *App) clearStrongCookie(w http.ResponseWriter) {
 
 func (a *App) authenticateStrong(w http.ResponseWriter, r *http.Request, requireCSRF bool) (clientsvc.StrongAuthContext, bool) {
 	cookie, err := r.Cookie(strongCookieName)
-	if err == nil && strings.TrimSpace(cookie.Value) != "" {
-		parts := strings.Split(cookie.Value, ":")
-		if len(parts) == 3 && a.validateSignedCookie(strongCookiePurpose, cookie.Value) && (!requireCSRF || a.validateStrongCSRF(cookie.Value, r.Header.Get("X-CSRF-Token"))) {
-			hash, parseErr := digest.ParseSHA256(parts[0])
-			if parseErr != nil || hash.IsZero() {
-				httpx.Error(w, http.StatusUnauthorized, "invalid strong cookie")
-				return clientsvc.StrongAuthContext{}, false
-			}
+	if err == nil && (!requireCSRF || a.validateStrongCSRF(cookie.Value, r.Header.Get("X-CSRF-Token"))) {
+		if hash := a.signedCookieHash(strongCookiePurpose, cookie.Value); !hash.IsZero() {
 			session, err := a.store.GetActiveAuthSessionByTokenHash(hash)
 			if err == nil {
-				ctx, ok := a.auth.StrongContextFromSession(session)
-				if ok {
+				if ctx, ok := a.auth.StrongContextFromSession(session); ok {
 					return ctx, true
 				}
+			} else if !errors.Is(err, storageerrors.ErrNotFound) {
+				httpx.StoreError(w, err)
+				return clientsvc.StrongAuthContext{}, false
 			}
 		}
 	}
@@ -92,9 +90,9 @@ func (a *App) newStrongCSRF(cookieValue string) string {
 	return a.signedValue(strongCSRFPurpose, digest.Sum256([]byte(cookieValue)), expiresAt)
 }
 
-func (a *App) validateStrongRefreshCookie(value string) digest.SHA256 {
+func (a *App) signedCookieHash(purpose, value string) digest.SHA256 {
 	parts := strings.Split(value, ":")
-	if len(parts) != 3 || !a.validateSignedCookie(strongRefreshPurpose, value) {
+	if len(parts) != 3 || !a.validateSignedCookie(purpose, value) {
 		return digest.SHA256{}
 	}
 	hash, err := digest.ParseSHA256(parts[0])

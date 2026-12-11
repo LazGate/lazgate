@@ -1,4 +1,7 @@
 {
+  "Состояние и правила UFW": "UFW status and rules",
+  "UFW выключен. Для текущей установки разрешения UFW не требуются.": "UFW is disabled. This installation requires no UFW rules.",
+  "UFW отсутствует. Для текущей установки разрешения UFW не требуются.": "UFW is not installed. This installation requires no UFW rules.",
   "LazGate firewall planner": "Panel firewall planner",
   "LazGate DNS resolver": "Panel DNS resolver",
   "LazGate preflight / SSH": "Panel preflight / SSH",

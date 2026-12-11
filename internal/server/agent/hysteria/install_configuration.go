@@ -16,6 +16,7 @@ import (
 )
 
 type InstallInput struct {
+	EnableUFW           bool                               `json:"enable_ufw,omitempty"`
 	ManagedCertificate  bool                               `json:"managed_certificate,omitempty"`
 	OutgoingIPv6        agentprovisioning.OutgoingIPv6Mode `json:"outgoing_ipv6"`
 	DDNS                *ddns.Installation                 `json:"ddns,omitempty"`

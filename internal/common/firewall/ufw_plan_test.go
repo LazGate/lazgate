@@ -131,38 +131,50 @@ func TestInactiveUFWPlansPersistentListenerWithoutKernelRules(t *testing.T) {
 	}
 }
 
-func TestPlanHysteriaListenerAfterWildcardRetirement(t *testing.T) {
-	wildcard := "-A ufw-user-input -p tcp -m tcp --dport 443 -j ACCEPT\n"
-	bound := "-A ufw-user-input -d 192.0.2.5/32 -p tcp -m tcp --dport 443 -j ACCEPT\n"
-	reject := "-A ufw-user-input -s 203.0.113.0/24 -d 192.0.2.5/32 -p tcp -m tcp --dport 443 -j REJECT\n"
-	old := Flow{Family: IPv4, Direction: Incoming, Transport: TCP, Port: 443}
-	next := old
-	next.Destination = netip.MustParsePrefix("192.0.2.5/32")
-	requirements := []Requirement{{Flow: next, Reason: "rebound web"}}
-	for _, tc := range []struct {
-		rules string
-		want  disposition
-	}{
-		{wildcard, missingAllow},
-		{wildcard + bound, alreadyAllowed},
-		{wildcard + reject + bound, conflictingRule},
-	} {
-		policy := policy4(t, tc.rules, tc.rules)
-		nextPolicy, err := policy.WithoutListener(old)
-		if err != nil {
-			t.Fatal(err)
-		}
-		plan, err := PlanUFW(nextPolicy, requirements)
-		if err != nil || len(plan) != 1 || plan[0].Disposition != tc.want {
-			t.Fatalf("projected plan %+v, error %v, want %s", plan, err, tc.want)
-		}
-		original, err := PlanUFW(policy, requirements)
-		if err != nil || len(original) != 1 || original[0].Disposition != alreadyAllowed {
-			t.Fatalf("original policy was modified: %+v, %v", original, err)
-		}
+func TestInactiveUFWPlansConfiguredOutput(t *testing.T) {
+	for _, test := range []struct {
+		policy string
+		want   disposition
+	}{{"ACCEPT", defaultAllows}, {"DROP", outgoingPolicy}, {"REJECT", outgoingPolicy}} {
+		t.Run(test.policy, func(t *testing.T) {
+			report := "UFW: inactive\nGLOBAL6: no\nIPV6: no\nOUTPUT: " + test.policy + "\n" + testUFWConfigChecksums +
+				"--- live4\n-P INPUT ACCEPT\n-P FORWARD ACCEPT\n-P OUTPUT DROP\n--- saved4\n*filter\nCOMMIT\n--- end\n"
+			policy, err := ParseUFWPolicy(report)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := PlanUFW(policy, []Requirement{{Flow: Flow{Family: IPv4, Direction: Outgoing, Transport: TCP, Port: 443}, Reason: "download"}})
+			if err != nil || len(plan) != 1 || plan[0].Disposition != test.want {
+				t.Fatalf("%+v %v", plan, err)
+			}
+		})
 	}
-	policy := policy4(t, wildcard+wildcard, wildcard)
-	if _, err := policy.WithoutListener(old); err == nil {
-		t.Fatal("accepted ambiguous duplicate live tuple")
+}
+
+func TestActivationPlansOnlyScopedOutboundPermissions(t *testing.T) {
+	server := netip.MustParsePrefix("192.0.2.53/32")
+	for _, tt := range []struct {
+		name, policy, saved string
+		target              netip.Prefix
+		want                disposition
+	}{
+		{"DNS resolver", "DROP", "", server, missingAllow},
+		{"changing upstreams", "DROP", "", netip.Prefix{}, outgoingPolicy},
+		{"default allows DNS", "ACCEPT", "", server, defaultAllows},
+		{"explicit reject", "ACCEPT", "-A ufw-user-output -d 192.0.2.53/32 -p udp --dport 53 -j REJECT\n", server, conflictingRule},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			report := "UFW: inactive\nGLOBAL6: no\nIPV6: no\nOUTPUT: " + tt.policy + "\n" + testUFWConfigChecksums +
+				"--- live4\n" + livePolicies4 + "--- saved4\n*filter\n" + tt.saved + "COMMIT\n--- end\n"
+			policy, err := ParseUFWPolicy(report)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := Requirement{Flow: Flow{Family: IPv4, Direction: Outgoing, Transport: UDP, Port: 53, Destination: tt.target}, Reason: "DNS"}
+			plan, err := PlanActivation(policy, []Requirement{req})
+			if err != nil || len(plan) != 1 || plan[0].Disposition != tt.want {
+				t.Fatalf("%v %v", plan, err)
+			}
+		})
 	}
 }

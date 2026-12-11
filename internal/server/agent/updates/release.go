@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/mod/semver"
 	"laz/internal/common/digest"
+	"laz/internal/common/firewall"
 	"laz/internal/common/util"
 )
 
@@ -327,6 +328,7 @@ type Installed struct {
 	Marks          map[string]digest.SHA256 `json:"marks"`
 }
 type Inventory struct {
+	UFWMode        firewall.UFWMode             `json:"ufw_mode,omitempty"`
 	VPSFingerprint digest.SHA256                `json:"vps_fingerprint,omitzero"`
 	PanelRelease   string                       `json:"panel_release,omitempty"`
 	HostRelease    string                       `json:"host_release,omitempty"`
@@ -344,6 +346,8 @@ type PlannedComponent struct {
 	Baseline  []Migration      `json:"baseline"`
 }
 type Plan struct {
+	NetworkPaths      []firewall.PlanEntry    `json:"network_paths,omitempty"`
+	Firewall          *FirewallReview         `json:"ufw_activation,omitempty"`
 	NodeInstallations map[util.UUID]util.UUID `json:"node_installations,omitempty"`
 	ID                util.UUID               `json:"id"`
 	Inventory         Inventory               `json:"inventory"`

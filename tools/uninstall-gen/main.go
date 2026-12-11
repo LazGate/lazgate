@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"laz/internal/common/firewall"
 	"laz/internal/common/hostlock"
 	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/agent/provisioning/uninstall"
@@ -34,7 +35,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	for name, body := range map[string]string{"migration-baseline.py": provisioning.BaselinePython(), "caddy-uninstall.sh": script, "host-lock.sh": hostlock.Script} {
+	for name, body := range map[string]string{"migration-baseline.py": provisioning.BaselinePython(), "caddy-uninstall.sh": script, "host-lock.sh": hostlock.Script, "inspect-ufw.sh": firewall.InspectUFW, "ufw_transaction.py": firewall.ActivationSource} {
 		path := filepath.Join(*out, name)
 		if *check {
 			data, err := os.ReadFile(path)

@@ -195,11 +195,6 @@ type Resolver interface {
 	LookupNetIP(context.Context, string, string) ([]netip.Addr, error)
 }
 
-func DNSMatches(ctx context.Context, r Resolver, host string, in *Installation) bool {
-	_, ok := ObserveDNS(ctx, r, host, in)
-	return ok
-}
-
 func sameRecords(left, right []Record) bool {
 	if len(left) != len(right) {
 		return false

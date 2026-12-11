@@ -21,6 +21,7 @@ def load(name, path):
 life = load('lifecycle', ROOT/'internal/server/agent/provisioning/uninstall/host.py')
 sys.modules['lifecycle'] = life
 executor = load('update_executor', ROOT/'internal/server/agent/updates/executor.py')
+executor.ufw_txn = load('ufw_transaction', ROOT/'internal/common/firewall/activation.py')
 
 class Migrations(unittest.TestCase):
     def setUp(self):

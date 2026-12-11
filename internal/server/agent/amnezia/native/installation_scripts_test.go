@@ -19,7 +19,10 @@ func TestAgentInstallationGrantsParentDirectoryTraversal(t *testing.T) {
 
 func TestAWGProductionScripts(t *testing.T) {
 	s := InterfaceOptions{NodeName: "server ' quoted", Subnet: "10.8.1.0/24", ListenPort: 51820}
-	scripts := []string{awgPreflight(s), awgPrepareScript(), awgLaunchScript(s), prepareManagedInterfaceScript(s), verifyInstallerScript, startInterfaceScript, seedSnapshotScript, installRestoreHookScript, awgVerifyScript(s)}
+	scripts := []string{awgPrepareScript(), awgLaunchScript(s), prepareManagedInterfaceScript(s), verifyInstallerScript, startInterfaceScript, seedSnapshotScript, installRestoreHookScript, awgVerifyScript(s)}
+	for _, check := range InstallationChecks(s) {
+		scripts = append(scripts, check.Script)
+	}
 	for n, script := range scripts {
 		cmd := exec.Command("sh", "-n")
 		cmd.Stdin = strings.NewReader(script)

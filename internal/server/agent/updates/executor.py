@@ -199,6 +199,15 @@ def probe(args, label=None):
 
 
 def active_block(ignore=None):
+    # The installer releases the shared host lock while the external SSH
+    # client tests the new firewall. Its recovery timer still owns that change.
+    if ufw_txn.pending_installation(life):
+        return 'VPN installation UFW verification or recovery in progress'
+    receipt = '/var/lib/lazgate-installer/ufw.json'
+    if os.path.lexists(receipt):
+        phase = read(receipt)['phase']
+        if phase not in ('confirmed', 'rolled_back', 'already_active', 'failed'):
+            return 'Installer UFW verification or recovery in progress'
     life.recover_update_preparations()
     life.safe(WORK)
     if not os.path.isdir(WORK):
@@ -298,7 +307,7 @@ def confirmed_release(components, evidence, architecture, self_update, ignore):
     return next(iter(releases)) if len(releases) == 1 else None
 
 
-def inventory(ignore=None):
+def inventory(ignore=None, previous_ufw=None, activation_id=None):
     machine = pathlib.Path('/etc/machine-id').read_text().strip()
     host_file = '/var/lib/lazgate-host/host-id'
     life.safe(host_file)
@@ -373,19 +382,39 @@ def inventory(ignore=None):
             evidence[component]['vpn_configuration'][path] = hash_file(path) if os.path.exists(path) else None
     if os.path.isdir('/var/lib/lazgate-cleanup') and os.listdir('/var/lib/lazgate-cleanup'):
         blocked = 'Unacknowledged or unfinished VPS cleanup'
-    result = dict(host_id=host, architecture=architecture, components=components, blocked=blocked, service_impacts=inspect_service_impacts(components))
+    ufw_report = probe(['/bin/sh', '-c', INSPECT_UFW], 'Inspect UFW status')
+    if ufw_report not in ('UFW: absent', 'UFW: inactive', 'UFW: active'):
+        raise RuntimeError('Invalid UFW status report')
+    result = dict(host_id=host, architecture=architecture, components=components, blocked=blocked,
+                  ufw_mode=ufw_report.split()[1], service_impacts=inspect_service_impacts(components))
     for key, self_update in [('panel_release', True), ('host_release', False)]:
         release = confirmed_release(components, evidence, architecture, self_update, ignore)
         if release:
             result[key] = release
-    if 'lazgate' in evidence and len(components) > 1:
-        agents = [c for c in components if c['component'] != 'lazgate']
-        resources = {name: data for name, data in evidence.items() if name != 'lazgate'}
-        impacts = {unit: states for unit, states in result['service_impacts'].items()
-                   if unit not in ('lazgate.service', 'lazgate-updater.service')}
-        result['vps_fingerprint'] = hashlib.sha256(encoded([host, architecture, agents, resources, impacts, result.get('host_release')])).hexdigest()
-    result['fingerprint'] = hashlib.sha256(encoded([result, evidence])).hexdigest()
-    return result
+    def fingerprint(result):
+        if 'lazgate' in evidence and len(components) > 1:
+            agents = [c for c in components if c['component'] != 'lazgate']
+            resources = {name: data for name, data in evidence.items() if name != 'lazgate'}
+            impacts = {unit: states for unit, states in result['service_impacts'].items()
+                       if unit not in ('lazgate.service', 'lazgate-updater.service')}
+            result['vps_fingerprint'] = hashlib.sha256(encoded([host, architecture, agents, resources, impacts, result['ufw_mode'], result.get('host_release')])).hexdigest()
+        result['fingerprint'] = hashlib.sha256(encoded([result, evidence])).hexdigest()
+        return result
+    actual = fingerprint(dict(result))
+    if previous_ufw is not None:
+        # Only the boot-hook migration from this confirmed operation can
+        # account for an AWG configuration change. Keep the actual fingerprint.
+        receipt_path = '/var/lib/lazgate-provisioning/'+str(uuid.UUID(activation_id))+'/firewall/ufw.json'
+        if os.path.exists(receipt_path):
+            receipt = read(receipt_path)
+            if receipt.get('operation') == activation_id and receipt.get('phase') == 'confirmed':
+                path = '/etc/amnezia/amneziawg/awg0.conf'
+                files = evidence.get('amnezia-agent', {}).get('vpn_configuration', {})
+                for item in receipt.get('vpn_boot', []):
+                    if item.get('marker') == '/etc/lazgate-amnezia-ufw' and item.get('edits') and files.get(path) == item['after_sha256']:
+                        files[path] = item['before_sha256']
+        return dict(actual=actual, reviewed=fingerprint(dict(result, ufw_mode=previous_ufw)))
+    return actual
 
 
 def same_inventory(actual, expected):

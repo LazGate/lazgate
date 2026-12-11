@@ -35,6 +35,10 @@ accessible through the SSH tunnel without opening a public port.
 The wizard has four stages: **Settings → Confirmation → Checks → Installation**.
 The screenshots below show the current interface with demonstration data.
 
+You can enable UFW when installing the panel on a VPS that already runs a LazGate VPN or cascade. If UFW is already active, the installer checks the required panel permissions before making changes. A dual-stack agent listener requires TCP/9443 in both IPv4 and IPv6. Before confirmation, the wizard shows the SSH source and port and the permissions for the panel and existing services. If UFW is missing, the wizard installs the package inactive and checks that the resulting plan matches the preview. A rollback leaves the installed package on the server with UFW inactive. During panel installation, leave `install.sh` or `install.cmd` open. The launcher checks a fresh SSH login from your computer using the same address and port. The check needs no additional password prompt. After the panel starts, the launcher connects from your computer to the public panel address on port 9443. The result screen reports the gRPC certificate and HTTP/2 check separately. The wizard lists the listener families, the A and AAAA records seen by the VPS resolver, and the TLS and HTTP/2 result from your computer for each published address. Checks continue after an individual failure and succeed overall when all addresses pass. For an A-only domain, the launcher checks every published IPv4 address. If the check fails, fix DNS or port access and select **Retry gRPC check** in the same wizard.
+
+If you close the launcher or lose the connection, run the same script with the original SSH account and open its new wizard link. The server allows two minutes for confirmation. When the deadline expires, it rolls back the UFW changes and continues panel installation. Reconnect to see the result.
+
 ### Settings
 
 Enter the domain, service name and timezone. Leave `auto` in the domain field

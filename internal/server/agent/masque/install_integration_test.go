@@ -81,6 +81,7 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ufw nftables ipset
 ufw allow 22/tcp
 ufw default deny routed
 ufw allow in proto tcp from 0.0.0.0/0 to 0.0.0.0/0 port 24443 comment 'fixture external listener'
+sha256sum /etc/ufw/user.rules /etc/ufw/user6.rules >/tmp/ufw-before-install
 test "$1" = inactive || ufw --force enable
 `, "fixture", ufwMode)
 	}
@@ -284,12 +285,13 @@ while True:
 		docker("", "sh", "-ec", `test "$(LC_ALL=C ufw status)" = 'Status: inactive'
 systemctl is-active --quiet laz-masque.service
 systemctl is-active --quiet lazgate-masque-agent.service
-ufw --force enable`)
+test ! -e /etc/masque/.lazgate-ufw-listeners
+sha256sum -c /tmp/ufw-before-install`)
 	}
 	if !withUFW {
 		docker("", "sh", "-ec", `! command -v ufw && ! test -f /etc/masque/.lazgate-ufw-listeners`)
 	}
-	if withUFW {
+	if ufwMode == "1" {
 		docker("", "sh", "-ec", `test -f /etc/masque/.lazgate-ufw-listeners
 iptables -C ufw-user-input -p udp --dport 443 -j ACCEPT
 if iptables -C INPUT -j LZ_MASQUE_IN 2>/dev/null; then exit 1; fi
@@ -308,7 +310,7 @@ iptables -t nat -S LZ_MASQUE_NAT | grep -- '-j MASQUERADE'
 		t.Fatal(err)
 	}
 	adapter := SettingsOperation{Store: st, Hub: hub, Certificate: installer.EnsureCertificate}
-	if withUFW {
+	if ufwMode == "1" {
 		t.Log("packet round trip over HTTP/3 and HTTP/2 with CONNECT-IP")
 		probe(true)
 		if os.Getenv("MASQUE_INSTALL_UFW_CONTINUE") == "1" {
@@ -537,7 +539,7 @@ iptables -C ufw-user-input -p tcp --dport 24443 -j ACCEPT`, "fixture", open, ret
 	if err != nil || len(result.Next) != 1 || result.Next[0].Type != operations.SettingsRollback {
 		t.Fatalf("expected rollback for occupied TCP/22: %+v %v", result, err)
 	}
-	if withUFW {
+	if ufwMode == "1" {
 		docker("", "sh", "-ec", `iptables -C ufw-user-input -p udp --dport 443 -j ACCEPT
 iptables -C ufw-user-input -p tcp --dport 22 -j ACCEPT`)
 	}
@@ -545,7 +547,7 @@ iptables -C ufw-user-input -p tcp --dport 22 -j ACCEPT`)
 	if err != nil || result.OperationState != "restored" {
 		t.Fatalf("rollback: %+v %v", result, err)
 	}
-	if withUFW {
+	if ufwMode == "1" {
 		docker("", "sh", "-ec", `iptables -C ufw-user-input -p udp --dport 443 -j ACCEPT
 iptables -C ufw-user-input -p tcp --dport 22 -j ACCEPT`)
 		t.Log("rollback after an occupied port restored the original UDP rule and preserved SSH")
@@ -553,7 +555,7 @@ iptables -C ufw-user-input -p tcp --dport 22 -j ACCEPT`)
 	if got := strings.TrimSpace(docker("", "systemctl", "is-active", "laz-masque.service", "lazgate-masque-agent.service")); got != "active\nactive" {
 		t.Fatal(got)
 	}
-	if withUFW {
+	if ufwMode == "1" {
 		instance, e := st.GetActiveNodeInstance(state.NodeID)
 		if e != nil {
 			t.Fatal(e)

@@ -19,7 +19,7 @@ const (
 func ExpirationPolicy() queue.ExpirationPolicy {
 	lifetimes := map[string]time.Duration{
 		FinishOperationMarker: 365 * 24 * time.Hour, InstallSystem: 13 * time.Hour,
-		ReleaseAdmission: 365 * 24 * time.Hour, ReleaseNotStarted: time.Hour, ReleaseResume: 3 * time.Hour, ReleaseLaunch: 3 * time.Hour, ReleaseObserve: 365 * 24 * time.Hour, ReleaseConfirm: 365 * 24 * time.Hour, ReleaseAck: 365 * 24 * time.Hour,
+		ReleaseAdmission: 365 * 24 * time.Hour, ReleaseNotStarted: time.Hour, ReleaseResume: 3 * time.Hour, ReleaseFirewall: 3 * time.Hour, ReleaseLaunch: 3 * time.Hour, ReleaseObserve: 365 * 24 * time.Hour, ReleaseConfirm: 365 * 24 * time.Hour, ReleaseAck: 365 * 24 * time.Hour,
 		"hysteria.install.certificate": 48 * time.Hour,
 		"masque.install.certificate":   48 * time.Hour,
 		SettingsCheck:                  SettingsStepLifetime,

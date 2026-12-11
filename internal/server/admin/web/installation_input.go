@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,8 +11,12 @@ import (
 	"laz/internal/common/queue"
 	"laz/internal/common/util"
 	adminauth "laz/internal/server/admin"
+	"laz/internal/server/agent/amnezia"
 	awgsettings "laz/internal/server/agent/amnezia/settings"
+	"laz/internal/server/agent/hysteria"
+	"laz/internal/server/agent/masque"
 	"laz/internal/server/agent/operations"
+	"laz/internal/server/agent/preflight"
 	"laz/internal/server/agent/provisioning"
 	auditsvc "laz/internal/server/common/audit"
 	"laz/internal/server/common/model"
@@ -26,7 +31,7 @@ type installationInputStore interface {
 	EditInstallationInput(context.Context, util.UUID, util.UUID, func(string, queue.Message) (queue.Message, error)) error
 }
 
-var editableInstallationFields = map[string]bool{"node_name": true, "region": true, "ssh_host": true, "ssh_port": true, "bootstrap_user": true, "bootstrap_password": true, "settings": true, "public_domain": true, "hysteria_port": true, "file_set_id": true, "outgoing_ipv6": true, "ddns": true, "allow_package_upgrade": true}
+var editableInstallationFields = map[string]bool{"node_name": true, "region": true, "ssh_host": true, "ssh_port": true, "bootstrap_user": true, "bootstrap_password": true, "settings": true, "public_domain": true, "hysteria_port": true, "file_set_id": true, "outgoing_ipv6": true, "ddns": true, "allow_package_upgrade": true, "enable_ufw": true}
 
 func secretInputKey(key string) bool {
 	key = strings.ToLower(key)
@@ -122,6 +127,31 @@ func validateInstallationInput(kind string, in map[string]any) error {
 	}
 	return errors.New("unsupported installation input")
 }
+func (a *App) editedPreflight(kind string, raw []byte) (preflight.Installation, error) {
+	switch kind {
+	case "hysteria2.install":
+		var in hysteria.Hysteria2Request
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return preflight.Installation{}, err
+		}
+		return a.planHysteriaInstallation(in), nil
+	case "amneziawg.install":
+		var in amnezia.AWGRequest
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return preflight.Installation{}, err
+		}
+		return a.planAWGInstallation(in), nil
+	case "masque.install":
+		var in masque.InstallRequest
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return preflight.Installation{}, err
+		}
+		return a.planMasqueInstallation(in), nil
+	default:
+		return preflight.Installation{}, errors.New("unsupported installation")
+	}
+}
+
 func (a *App) installationInput(w http.ResponseWriter, r *http.Request) {
 	if _, ok := adminauth.Authorize(r.Context(), adminauth.PermissionNodesWrite); !ok {
 		httpx.Error(w, 403, "permission denied")
@@ -187,7 +217,7 @@ func (a *App) installationInput(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		httpx.JSON(w, 200, map[string]any{"kind": op.Kind, "attempt_id": op.AttemptID, "bootstrap_editable": access != nil, "registered": nodeErr == nil, "config": config, "input": publicInstallationInput(input)})
+		httpx.JSON(w, 200, map[string]any{"kind": op.Kind, "attempt_id": op.AttemptID, "bootstrap_editable": access != nil, "ufw_editable": strings.HasSuffix(m.Type, ".bootstrap"), "registered": nodeErr == nil, "config": config, "input": publicInstallationInput(input)})
 		return
 	}
 	var request struct {
@@ -203,9 +233,62 @@ func (a *App) installationInput(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	current, access, err := operations.InstallationInput(m)
+	if err != nil {
+		httpx.Error(w, 409, err.Error())
+		return
+	}
+	var old map[string]any
+	if err = json.Unmarshal(current, &old); err != nil {
+		httpx.Error(w, 409, err.Error())
+		return
+	}
+	previous, _ := old["enable_ufw"].(bool)
+	chosen, sent := request.Input["enable_ufw"]
+	changed := sent && chosen != previous
+	if sent {
+		if _, valid := chosen.(bool); !valid {
+			httpx.Error(w, 400, "Invalid UFW activation choice")
+			return
+		}
+	}
+	if changed || r.URL.Query().Get("check") == "1" {
+		if access == nil || !strings.HasSuffix(m.Type, ".bootstrap") || request.AttemptID != op.AttemptID {
+			httpx.Error(w, 409, "The UFW choice is locked for this installation stage")
+			return
+		}
+		old["bootstrap_user"], old["bootstrap_password"] = access.User, access.Password
+		for key, value := range request.Input {
+			if key == "bootstrap_password" && value == "" {
+				continue
+			}
+			old[key] = retainInputSecrets(old[key], value)
+		}
+		raw, _ := json.Marshal(old)
+		binding := struct {
+			Attempt util.UUID
+			Input   json.RawMessage
+		}{request.AttemptID, raw}
+		if r.URL.Query().Get("check") == "1" {
+			plan, err := a.editedPreflight(strings.Replace(op.Kind, ".reinstall", ".install", 1), raw)
+			if err != nil {
+				httpx.Error(w, 400, err.Error())
+				return
+			}
+			a.writeInstallationCheck(w, r, plan, binding)
+			return
+		}
+		if !a.acceptInstallationCheck(w, r, binding) {
+			return
+		}
+	}
+	reviewedMessage := m
 	err = st.EditInstallationInput(r.Context(), id, request.AttemptID, func(kind string, m queue.Message) (queue.Message, error) {
 		kind = strings.Replace(kind, ".reinstall", ".install", 1)
-		return operations.EditInstallationInput(m, func(raw json.RawMessage, access *provisioning.SSHConfig) (json.RawMessage, error) {
+		if !bytes.Equal(m.Payload, reviewedMessage.Payload) {
+			return m, errors.New("Installation settings changed; reload settings")
+		}
+		updated, err := operations.EditInstallationInput(m, func(raw json.RawMessage, access *provisioning.SSHConfig) (json.RawMessage, error) {
 			var input map[string]any
 			if err := json.Unmarshal(raw, &input); err != nil {
 				return nil, err
@@ -268,6 +351,11 @@ func (a *App) installationInput(w http.ResponseWriter, r *http.Request) {
 			// Retain the explicit package-upgrade decision for bootstrap/system adapters.
 			return json.Marshal(input)
 		})
+		if err != nil || !changed {
+			return updated, err
+		}
+		return operations.ApplyReviewedInstallation(updated, provisioning.AcceptedSnapshot(r.Context()), provisioning.AcceptedPackagePlan(r.Context()))
+
 	})
 	if err != nil {
 		httpx.Error(w, 409, err.Error())

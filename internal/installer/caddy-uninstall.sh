@@ -252,7 +252,7 @@ from datetime import datetime, timedelta, timezone
 
 ROOT = '/var/lib/lazgate'
 LOCK = '/run/lazgate-host.lock'
-VERSION = '1.3.23'
+VERSION = '1.3.24'
 CADDY_SITES = '/opt/lazgate/caddy-sites'
 CLEANUP_ROOT = '/var/lib/lazgate-cleanup'
 PROVISIONING_ROOT = '/var/lib/lazgate-provisioning'
@@ -2374,7 +2374,7 @@ def managed_hysteria_caddy_https(port):
     return bool(sockets) and managed_caddy_sockets(sockets)
 
 
-def remaining_ufw_listener_consumer(component, port, transport, shared_web=False, installing=False, destination=None, ignore_socket=False):
+def remaining_ufw_listener_consumer(component, port, transport, shared_web=False, installing=False, destination=None, ignore_socket=False, masque_checked=False):
     sockets = run('ss', '-H', '-lunp' if transport == 'udp' else '-ltnp', 'sport = :' + str(port), purpose=f'Verify the socket owner - {port}').strip()
     if sockets and destination:
         expected = ipaddress.ip_network(destination).network_address
@@ -2402,7 +2402,7 @@ def remaining_ufw_listener_consumer(component, port, transport, shared_web=False
         if str(port) in values:
             return 'configured AmneziaWG listener'
     masque = '/etc/masque/masque.toml'
-    if component != 'masque' and present(masque):
+    if component != 'masque' and not masque_checked and present(masque):
         import tomllib
         safe(masque, False)
         listeners = tomllib.loads(pathlib.Path(masque).read_text())['listeners']
@@ -3190,6 +3190,29 @@ def finish_cleanup_operation_marker():
     marker.marker('finish', kind, identity)
 
 
+def check_finished_firewall(directory, operation):
+    safe(directory, False)
+    receipt = pathlib.Path(directory, 'ufw.json')
+    safe(str(receipt), False)
+    if not receipt.is_file() or receipt.stat().st_uid or receipt.stat().st_mode & 0o022:
+        raise RuntimeError('untrusted firewall receipt; catalogue retained')
+    state = json.loads(receipt.read_text())
+    if state.get('operation') != operation or state.get('phase') not in ('confirmed', 'rolled_back'):
+        raise RuntimeError('unfinished firewall recovery; catalogue retained')
+    files = {'plan.json', 'worker.py', 'ufw_transaction.py', 'lifecycle.py', 'ufw.json', 'ufw-package.json'}
+    for child in pathlib.Path(directory).iterdir():
+        safe(str(child), False)
+        if child.name in files and child.is_file():
+            continue
+        if child.name == '__pycache__' and child.is_dir():
+            for cache in child.iterdir():
+                safe(str(cache), False)
+                if not cache.is_file() or not re.fullmatch(r'(?:ufw_transaction|lifecycle)\.cpython-[0-9]+(?:\.opt-[0-9]+)?\.pyc',cache.name):
+                    raise RuntimeError('unrecognized firewall cache; catalogue retained')
+            continue
+        raise RuntimeError('remaining firewall recovery files; catalogue retained')
+
+
 def provisioning_cleanup_units(ignored_owner=None):
     work = PROVISIONING_ROOT
     units = []
@@ -3208,6 +3231,8 @@ def provisioning_cleanup_units(ignored_owner=None):
             safe(directory)
             if not os.path.isdir(directory):
                 raise RuntimeError('invalid operation directory')
+            if present(directory + '/firewall'):
+                check_finished_firewall(directory + '/firewall', name)
             if present(directory + '/done') or present(directory + '/cancelled'):
                 units.append('lazgate-upgrade-' + name + '.service')
                 continue
@@ -3222,7 +3247,7 @@ def provisioning_cleanup_units(ignored_owner=None):
                         if not os.path.isdir(artifacts + '/' + entry):
                             raise RuntimeError('invalid build artifact directory')
                     continue
-                if child in ('stages', 'work', 'cancel-request'):
+                if child in ('stages', 'work', 'cancel-request', 'firewall'):
                     continue
                 if re.fullmatch('certificate-[a-f0-9]{64}', child):
                     units.append('lazgate-' + child.split('-')[0] + '-' + name + '-' + child.split('-')[1] + '.service')

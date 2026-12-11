@@ -2,12 +2,14 @@ package store
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
+	"laz/internal/server/common/storageerrors"
 )
 
 func TestAdminPasswordResetAtomicity(t *testing.T) {
@@ -79,5 +81,52 @@ func TestAdminPasswordResetAtomicity(t *testing.T) {
 	}
 	if _, err = s.SessionStreams().Register(context.Background(), s.SessionStreams().Lookup(session.ID, session.TokenHash), session.TokenHash, nil); err == nil {
 		t.Fatal("revoked session registered")
+	}
+}
+
+func TestRecoveryRollsBackWhenSessionRevocationFails(t *testing.T) {
+	dir := t.TempDir()
+	st, err := OpenSQLiteWithAuth(filepath.Join(dir, "main.db"), filepath.Join(dir, "auth.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	id, err := st.CreateAuthIdentity(model.AuthIdentity{Kind: model.AuthIdentityKindUser, UserID: util.New(), Login: "recovery-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, next := testHash("original"), testHash("new")
+	if _, err := st.SetInitialUserPassword(recoverySession(id.ID), "original verifier", code); err != nil {
+		t.Fatal(err)
+	}
+	session, err := st.CreateAuthSession(model.AuthSession{IdentityID: id.ID, TokenHash: testHash("access"), RefreshTokenHash: testHash("refresh"), ExpiresAt: time.Now().Add(time.Hour), RefreshExpiresAt: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.authExec("create trigger fail_revoke before update on auth_sessions begin select raise(abort,'injected failure'); end")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RecoverUserPassword(recoverySession(id.ID), code, next, "new verifier"); err == nil {
+		t.Fatal("failed revocation reported success")
+	}
+	if err := st.IssueRecoveryCode(id.ID, next); err == nil {
+		t.Fatal("issued code without revocation")
+	}
+	credential, err := st.GetAuthCredential(id.ID, model.AuthCredentialTypePassword)
+	if err != nil || credential.SecretHash != "original verifier" {
+		t.Fatalf("password changed on rollback: %v", err)
+	}
+	if _, err := st.GetActiveAuthSessionByTokenHash(session.TokenHash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.authExec("drop trigger fail_revoke"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RecoverUserPassword(recoverySession(id.ID), next, testHash("unexpected"), "wrong"); !errors.Is(err, storageerrors.ErrNotFound) {
+		t.Fatalf("unissued replacement usable: %v", err)
+	}
+	if _, err := st.RecoverUserPassword(recoverySession(id.ID), code, next, "new verifier"); err != nil {
+		t.Fatalf("could not retry original code: %v", err)
 	}
 }

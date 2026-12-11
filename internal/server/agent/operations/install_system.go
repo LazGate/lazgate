@@ -13,6 +13,7 @@ import (
 	"laz/internal/common/queue"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/agent/updates"
 )
 
 const InstallSystem = "install.system_packages"
@@ -43,8 +44,9 @@ func PrepareInstallSystem(id util.UUID, ssh provisioning.SSHConfig, upgrade bool
 }
 
 type InstallSystemHandler struct {
-	Trust provisioning.SSHTrustStore
-	Run   func(context.Context, InstallSystemState, string) (string, error)
+	AgentExchange provisioning.AgentExchange
+	Trust         provisioning.SSHTrustStore
+	Run           func(context.Context, InstallSystemState, string) (string, error)
 }
 
 func (h InstallSystemHandler) Handle(ctx context.Context, m queue.Message) (Result, error) {
@@ -82,6 +84,21 @@ func (h InstallSystemHandler) Handle(ctx context.Context, m queue.Message) (Resu
 			}
 		}
 		return provisioning.RunPrivilegedSSH(ctx, conn, script)
+	}
+	fresh := func(ctx context.Context, script string) (string, error) {
+		if h.Run != nil {
+			return h.Run(ctx, s, script)
+		}
+		client, err := provisioning.DialSSH(ctx, provisioning.SSHConfig{Trust: h.Trust, Host: s.Host, Port: s.Port, User: s.User, PrivateKey: s.PrivateKey})
+		if err != nil {
+			return "", err
+		}
+		defer client.Close()
+		return provisioning.RunPrivilegedSSH(ctx, client, script)
+	}
+	activationResult, err := updates.ActivateInstallationHost(ctx, s.OperationID, fresh, h.AgentExchange)
+	if err != nil {
+		return Result{Status: queue.StatusFailed, PublicReason: diagnostics.Text(err.Error(), s.PrivateKey)}, nil
 	}
 	if !s.Upgrade {
 		if err := provisioning.MarkStage(ctx, "system", "not_applicable", "System package upgrade declined by the user"); err != nil {
@@ -154,6 +171,9 @@ func (h InstallSystemHandler) Handle(ctx context.Context, m queue.Message) (Resu
 		}
 		p.State["deadline"], _ = json.Marshal(time.Now().Add(AWGOperationLifetime))
 		s.Next.Payload, _ = json.Marshal(p)
+	}
+	if activationResult != "" {
+		output = strings.TrimSpace(output + "\n" + activationResult)
 	}
 	return Result{Status: queue.StatusApplied, Output: []byte(output), PublicReason: output, Next: []queue.Message{s.Next}}, nil
 }

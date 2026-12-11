@@ -3,7 +3,6 @@ package admin
 import (
 	"crypto/rand"
 	"encoding/base64"
-	"errors"
 	"strings"
 
 	"golang.org/x/crypto/bcrypt"
@@ -18,7 +17,11 @@ func preventLastActiveOwner(st AdministratorStore, targetID util.UUID, targetRol
 		return nil
 	}
 	activeOwners := 0
-	for _, item := range st.ListAdminIdentityProfiles() {
+	profiles, err := st.ListAdminIdentityProfilesChecked()
+	if err != nil {
+		return err
+	}
+	for _, item := range profiles {
 		if item.Identity.ID == targetID {
 			item.Profile.Role = targetRole
 			item.Identity.Status = identityStatus
@@ -29,7 +32,7 @@ func preventLastActiveOwner(st AdministratorStore, targetID util.UUID, targetRol
 		}
 	}
 	if activeOwners == 0 {
-		return errors.New("cannot remove the last active owner")
+		return apperrors.Failure{Kind: apperrors.Invalid, Message: "cannot remove the last active owner"}
 	}
 	return nil
 }
@@ -75,18 +78,9 @@ func UpdateAdministrator(st AdministratorStore, identity model.AuthIdentity, pro
 		identity.DisplayName = strings.TrimSpace(*input.DisplayName)
 	}
 	if err := preventLastActiveOwner(st, identity.ID, profile.Role, identity.Status, profile.Status); err != nil {
-		return model.AdminIdentityProfile{}, apperrors.Failure{Kind: apperrors.Invalid, Message: err.Error()}
+		return model.AdminIdentityProfile{}, err
 	}
-	updatedIdentity, err := st.UpdateAuthIdentity(identity)
-	if err != nil {
-		return model.AdminIdentityProfile{}, apperrors.Failure{Kind: apperrors.Internal, Message: "failed to update admin identity"}
-	}
-	updatedProfile, err := st.UpdateAdminProfile(profile)
-	if err != nil {
-		return model.AdminIdentityProfile{}, apperrors.Failure{Kind: apperrors.Internal, Message: "failed to update admin profile"}
-	}
-	_ = st.RevokeAuthSessionsByIdentityID(identity.ID)
-	return model.AdminIdentityProfile{Identity: updatedIdentity, Profile: updatedProfile}, nil
+	return st.SaveAdministrator(identity, profile)
 }
 
 func ChangeOwnAdminPassword(st PasswordChangeStore, identity model.AuthIdentity, currentPassword, newPassword string, sessionID util.UUID) (bool, error) {

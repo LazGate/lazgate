@@ -24,7 +24,7 @@ type Store interface {
 	tokens.PortalStore
 	web.PreferencesStore
 	client.AuthStore
-	CreateAuthRecoveryCode(model.AuthRecoveryCode) (model.AuthRecoveryCode, error)
+
 	GetActiveAuthSessionByTokenHash(tokenHash digest.SHA256) (model.AuthSession, error)
 	GetAuthSessionByRefreshHashForRotation(refreshHash digest.SHA256, graceWindow time.Duration) (model.AuthSession, error)
 	ListNodes() []model.Node

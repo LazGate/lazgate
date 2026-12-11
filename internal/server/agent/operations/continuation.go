@@ -68,7 +68,7 @@ func ContinuationReason(kind, step string) string {
 		}
 		return "Каскад использует предметный откат; завершите восстановление перед новой настройкой"
 	case "release.vps", "release.lazgate":
-		if step == ReleaseAdmission || step == ReleaseNotStarted || step == ReleaseLaunch || step == ReleaseObserve || step == ReleaseConfirm || step == ReleaseAck || step == ReleaseResume {
+		if step == ReleaseAdmission || step == ReleaseNotStarted || step == ReleaseFirewall || step == ReleaseLaunch || step == ReleaseObserve || step == ReleaseConfirm || step == ReleaseAck || step == ReleaseResume {
 			return ""
 		}
 		return "Неизвестный этап обновления"
@@ -160,7 +160,7 @@ func PrepareContinuation(kind string, m queue.Message, attempt util.UUID, now ti
 			m.Type = ReleaseAdmission
 			// No executor has been launched. Revalidate the original reviewed plan.
 			p.RetryID = util.UUID{}
-		} else if m.Type != ReleaseAck {
+		} else if m.Type != ReleaseAck && m.Type != ReleaseFirewall {
 			p.RetryID = attempt
 			m.Type = ReleaseResume
 		}

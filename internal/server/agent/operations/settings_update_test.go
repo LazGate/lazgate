@@ -70,27 +70,6 @@ func TestSettingsUpdateRequiresAcknowledgementBeforePublishing(t *testing.T) {
 	}
 }
 
-func TestPortSwitchErrorSchedulesRollbackInsteadOfRetryingForward(t *testing.T) {
-	payload := SettingsUpdate{OperationID: testID("test"), NodeID: testID("node")}
-	handler := SettingsUpdateHandler{
-		Apply: func(_ context.Context, _ util.UUID, _ SettingsUpdate, rollback bool) (string, error) {
-			if rollback {
-				return "", nil
-			}
-			return "", PortSwitchFailure(errors.New("agent unavailable after UFW changed"))
-		},
-	}
-	ctx := context.Background()
-	result, err := handler.Handle(ctx, payload.Message(SettingsApply))
-	if err != nil || result.Status != queue.StatusFailed || len(result.Next) != 1 || result.Next[0].Type != SettingsRollback || !result.RetryAt.IsZero() {
-		t.Fatalf("switch failure: %+v, %v", result, err)
-	}
-	result, err = handler.Handle(ctx, result.Next[0])
-	if err != nil || result.OperationState != "restored" {
-		t.Fatalf("rollback: %+v, %v", result, err)
-	}
-}
-
 func TestSettingsUpdateRejectionSchedulesRollbackInsteadOfPublishing(t *testing.T) {
 	ctx := context.Background()
 	payload := SettingsUpdate{OperationID: testID("test"), NodeID: testID("node")}

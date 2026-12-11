@@ -10,10 +10,8 @@ type AdministratorStore interface {
 	LockAdminAuth() func()
 	GetAdminProfile(identityID util.UUID) (model.AdminProfile, error)
 	GetAuthIdentity(id util.UUID) (model.AuthIdentity, error)
-	ListAdminIdentityProfiles() []model.AdminIdentityProfile
-	RevokeAuthSessionsByIdentityID(identityID util.UUID) error
-	UpdateAdminProfile(model.AdminProfile) (model.AdminProfile, error)
-	UpdateAuthIdentity(model.AuthIdentity) (model.AuthIdentity, error)
+	ListAdminIdentityProfilesChecked() ([]model.AdminIdentityProfile, error)
+	SaveAdministrator(model.AuthIdentity, model.AdminProfile) (model.AdminIdentityProfile, error)
 }
 
 type PasswordChangeStore interface {

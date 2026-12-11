@@ -33,7 +33,7 @@ func ensureWildcardUFWListener(ctx context.Context, run, fresh RunCommand, compo
 		return fmt.Errorf("invalid VPN listener port")
 	}
 	policy, err := ObserveUFWForApply(ctx, run)
-	if err != nil || policy.Mode == firewall.UFWAbsent {
+	if err != nil || !policy.HasRuleTables() {
 		return err
 	}
 
@@ -61,7 +61,7 @@ func ensureWildcardUFWListener(ctx context.Context, run, fresh RunCommand, compo
 // enumerate the currently used direct and tunnel egress interfaces.
 func EnsureUFWRoute(ctx context.Context, run, fresh RunCommand, component uninstall.Component, installation util.UUID, flow firewall.Flow) error {
 	policy, err := ObserveUFWForApply(ctx, run)
-	if err != nil || policy.Mode == firewall.UFWAbsent {
+	if err != nil || !policy.HasRuleTables() {
 		return err
 	}
 	if _, err := run(ObservationContext(ctx), firewall.CheckStockUFWHooks); err != nil {
@@ -218,6 +218,10 @@ func EnsureBoundUFWListener(ctx context.Context, run, fresh RunCommand, componen
 	return ensureBoundUFWListener(ctx, run, fresh, component, installation, bind, transport, port, "")
 }
 
+func EnsureHysteriaBoundWebUFW(ctx context.Context, run RunCommand, installation util.UUID, bind string, port int) error {
+	return ensureBoundUFWListener(ctx, run, run, uninstall.Hysteria, installation, bind, firewall.TCP, port, "rebind")
+}
+
 func EnsureSettingsBoundUFWListener(ctx context.Context, run RunCommand, component uninstall.Component, installation util.UUID, bind string, transport firewall.Transport, port int) error {
 	return ensureBoundUFWListener(ctx, run, run, component, installation, bind, transport, port, "settings")
 }
@@ -228,7 +232,7 @@ func ensureBoundUFWListener(ctx context.Context, run, fresh RunCommand, componen
 		return err
 	}
 	policy, err := ObserveUFWForApply(ctx, run)
-	if err != nil || policy.Mode == firewall.UFWAbsent {
+	if err != nil || !policy.HasRuleTables() {
 		return err
 	}
 	if _, err := run(ObservationContext(ctx), firewall.CheckStockUFWHooks); err != nil {

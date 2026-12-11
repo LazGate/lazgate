@@ -238,6 +238,9 @@ func (h *StreamHub[In, Out]) Request(ctx context.Context, nodeID util.UUID, requ
 	if node == nil {
 		return zero, ErrAgentNodeNotConnected
 	}
+	if expected, ok := ctx.Value(expectedInstallationKey{}).(util.UUID); ok && node.InstallationID() != expected {
+		return zero, ErrAgentSessionReplaced
+	}
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}

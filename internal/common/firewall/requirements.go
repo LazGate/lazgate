@@ -41,6 +41,7 @@ type Flow struct {
 }
 
 type Requirement struct {
+	Component string `json:"component,omitempty"`
 	Flow
 	Reason string `json:"reason"`
 }

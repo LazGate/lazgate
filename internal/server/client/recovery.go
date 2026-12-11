@@ -1,29 +1,58 @@
 package client
 
 import (
-	"laz/internal/common/util"
+	"errors"
 	"laz/internal/server/common/apperrors"
 	"laz/internal/server/common/model"
+	"laz/internal/server/common/storageerrors"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
-// ConsumeRecoveryCode preserves single-use recovery and revokes existing sessions
-// before a replacement password/session is created.
-func (a *Auth) ConsumeRecoveryCode(userID util.UUID, value string) error {
-	identity, err := a.store.FindActiveUserIdentityByUserID(userID)
+func (a *Auth) RecoverStrongUser(user model.User, code, password string) (StrongTokens, string, error) {
+	defer a.lockPassword(user.ID)()
+	if err := a.ValidateUserPassword(user.Username, password); err != nil {
+		return StrongTokens{}, "", apperrors.Failure{Kind: apperrors.Invalid, Message: err.Error()}
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		return err
+		return StrongTokens{}, "", err
 	}
-	matched := false
-	for _, code := range a.store.ListAuthRecoveryCodes(identity.ID) {
-		if code.Status == model.StatusActive && code.CodeHash == RecoveryCodeHash(value) {
-			matched = true
-			_, _ = a.store.MarkAuthRecoveryCodeUsed(code.ID)
-			break
-		}
+	identity, err := a.store.FindActiveUserIdentityByUserID(user.ID)
+	if err != nil {
+		return StrongTokens{}, "", err
 	}
-	if !matched {
-		return apperrors.Failure{Kind: apperrors.Unauthenticated, Message: "invalid credentials"}
+	next, nextHash, err := NewStrongRecoveryCode()
+	if err != nil {
+		return StrongTokens{}, "", err
 	}
-	_ = a.store.RevokeAuthSessionsByIdentityID(identity.ID)
-	return nil
+	tokens, session, err := newStrongSession(identity.ID, user.ID)
+	if err != nil {
+		return StrongTokens{}, "", err
+	}
+	_, err = a.store.RecoverUserPassword(session, RecoveryCodeHash(code), nextHash, string(hash))
+	if errors.Is(err, storageerrors.ErrNotFound) {
+		return StrongTokens{}, "", apperrors.Failure{Kind: apperrors.Unauthenticated, Message: "invalid credentials"}
+	}
+	if err != nil {
+		return StrongTokens{}, "", err
+	}
+	return tokens, next, nil
+}
+
+// Serialize rotation with password recovery and login. A request authenticated
+// before another rotation must not replace the code that rotation just issued.
+func (a *Auth) RotateRecoveryCode(ctx StrongAuthContext) (string, error) {
+	defer a.lockPassword(ctx.User.ID)()
+	if a.store.SessionStreams().Lookup(ctx.Session.ID, ctx.Session.TokenHash) == nil {
+		return "", apperrors.Failure{Kind: apperrors.Unauthenticated, Message: "strong session required"}
+	}
+	code, hash, err := NewStrongRecoveryCode()
+	if err != nil {
+		return "", err
+	}
+	if err = a.store.IssueRecoveryCode(ctx.Identity.ID, hash); err != nil {
+		return "", err
+	}
+	return code, nil
 }

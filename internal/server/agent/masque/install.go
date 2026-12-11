@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"laz/internal/common/domainname"
 	"laz/internal/common/firewall"
+	"laz/internal/common/hostfirewall"
 	"net"
 	"net/netip"
 	"strings"
@@ -50,6 +51,7 @@ func NewInstaller(st InstallStore) *Installer           { return &Installer{stor
 func (i *Installer) SetAgentServerCertPEM(value string) { i.serverCertificate = value }
 
 type InstallRequest struct {
+	EnableUFW           bool                          `json:"enable_ufw,omitempty"`
 	AllowPackageUpgrade *bool                         `json:"allow_package_upgrade"`
 	NodeName            string                        `json:"node_name"`
 	Region              string                        `json:"region"`
@@ -371,7 +373,7 @@ func (i *Installer) execute(ctx context.Context, step string, s *installState) e
 		return ddns.WaitDNS(ctx, s.Input.PublicDomain, s.Input.DDNS)
 	case "masque.install.certificate":
 		return i.withSSH(ctx, *s, func(run runner) error {
-			if err := provisioning.CheckACMEEgress(ctx, provisioning.RunCommand(run)); err != nil {
+			if err := hostfirewall.CheckACMEEgress(ctx, provisioning.RunCommand(run)); err != nil {
 				return err
 			}
 			if s.SharedWeb {
@@ -507,7 +509,15 @@ func (i *Installer) execute(ctx context.Context, step string, s *installState) e
 				if err := i.ConfirmConfiguration(ctx, s.NodeID, s.OperationID); err != nil {
 					return fmt.Errorf("MASQUE agent connected but configuration was not confirmed: %w", err)
 				}
-				return i.withSSH(ctx, *s, func(run runner) error { _, err := run(ctx, native.Ready(s.Input.Settings.IP.Enabled)); return err })
+				return i.withSSH(ctx, *s, func(run runner) error {
+					if _, err := run(ctx, native.Ready(s.Input.Settings.IP.Enabled)); err != nil {
+						return err
+					}
+					if s.Input.EnableUFW {
+						return provisioning.VerifyInstallationPaths(ctx, provisioning.RunCommand(run), "masque", s.Input.PublicDomain, s.Replaces.IsZero())
+					}
+					return nil
+				})
 			}
 			select {
 			case <-ctx.Done():

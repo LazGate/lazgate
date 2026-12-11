@@ -11,15 +11,19 @@ import (
 )
 
 const (
-	UFWPolicyFactID = "ufw_policy"
-	UFWPlanFactID   = "ufw_plan"
+	UFWPolicyFactID   = "ufw_policy"
+	UFWPlanFactID     = "ufw_plan"
+	UFWHostPlanFactID = "ufw_host_plan"
+	UFWRecoveryFactID = "ufw_recovery_baseline"
 )
 
 type UFWPolicyFact struct {
-	Mode        firewall.UFWMode `json:"mode"`
-	Fingerprint string           `json:"fingerprint"`
-	IPv6        bool             `json:"ipv6"`
-	GlobalIPv6  bool             `json:"global_ipv6"`
+	EnableUFW          bool                          `json:"enable_ufw,omitempty"`
+	ConfiguredDefaults map[firewall.Direction]string `json:"configured_defaults,omitempty"`
+	Mode               firewall.UFWMode              `json:"mode"`
+	Fingerprint        string                        `json:"fingerprint"`
+	IPv6               bool                          `json:"ipv6"`
+	GlobalIPv6         bool                          `json:"global_ipv6"`
 }
 
 // acceptedUFWFact reads the accepted installation evidence regardless of age.
@@ -51,7 +55,11 @@ func recheckUFWPolicy(ctx context.Context, run RunCommand) error {
 	if err != nil || !found {
 		return err
 	}
-	out, err := run(ctx, firewall.InspectUFWFingerprint)
+	script := firewall.InspectActiveUFWFingerprint
+	if accepted.EnableUFW {
+		script = firewall.InspectUFWFingerprint
+	}
+	out, err := run(ctx, script)
 	if err != nil {
 		return fmt.Errorf("повторное обследование UFW: %w", err)
 	}
@@ -61,7 +69,33 @@ func recheckUFWPolicy(ctx context.Context, run RunCommand) error {
 		return fmt.Errorf("повторное обследование UFW вернуло некорректный отпечаток")
 	}
 	if digest != accepted.Fingerprint {
+		if accepted.EnableUFW && accepted.Mode != firewall.UFWActive {
+			actual, err := ObserveUFWForApply(ctx, run)
+			if err != nil {
+				return err
+			}
+			if actual.Mode != accepted.Mode {
+				return nil
+			}
+		}
 		return fmt.Errorf("состояние или правила UFW изменились после предварительной проверки; повторите обследование")
+	}
+	if accepted.EnableUFW && accepted.Mode == firewall.UFWInactive {
+		var baseline string
+		has, err := acceptedUFWFact(ctx, UFWRecoveryFactID, &baseline)
+		if err != nil {
+			return err
+		}
+		if !has || baseline == "" {
+			return fmt.Errorf("missing accepted UFW recovery baseline")
+		}
+		current, err := InspectActivationRecovery(ctx, run)
+		if err != nil {
+			return err
+		}
+		if current != baseline {
+			return fmt.Errorf("UFW recovery state changed after review")
+		}
 	}
 	return nil
 }
@@ -69,7 +103,11 @@ func recheckUFWPolicy(ctx context.Context, run RunCommand) error {
 // ObserveUFWForApply checks the accepted installation mode before selecting
 // either the UFW or native path. Settings operations have no installation plan.
 func ObserveUFWForApply(ctx context.Context, run RunCommand) (firewall.UFWPolicy, error) {
-	out, err := run(ObservationContext(ctx), firewall.InspectUFWPolicy)
+	inspection := firewall.InspectUFWPolicy
+	if AcceptedSnapshot(ctx) != nil {
+		inspection = firewall.InspectActiveUFWPolicy
+	}
+	out, err := run(ObservationContext(ctx), inspection)
 	if err != nil {
 		return firewall.UFWPolicy{}, err
 	}
@@ -82,13 +120,47 @@ func ObserveUFWForApply(ctx context.Context, run RunCommand) (firewall.UFWPolicy
 	if err != nil {
 		return firewall.UFWPolicy{}, err
 	}
+	if found && accepted.EnableUFW && accepted.Mode == firewall.UFWAbsent && policy.Mode == firewall.UFWAbsent {
+		// Before the package stage there are no physical rule tables. The accepted
+		// IPv6 and default policy fields describe the package that will be installed.
+		return policy, nil
+	}
 	if found && accepted.Mode != policy.Mode {
-		return firewall.UFWPolicy{}, fmt.Errorf("UFW: режим изменился после предварительной проверки (%s → %s); повторите обследование", accepted.Mode, policy.Mode)
+		if !accepted.EnableUFW || accepted.Mode == firewall.UFWActive {
+			return firewall.UFWPolicy{}, fmt.Errorf("UFW: режим изменился после предварительной проверки (%s → %s)", accepted.Mode, policy.Mode)
+		}
+		if err := verifyActivationReceipt(ctx, run, policy.Mode); err != nil {
+			return firewall.UFWPolicy{}, err
+		}
+		if policy.Mode == firewall.UFWInactive {
+			return policy, nil
+		}
 	}
 	if found && (accepted.IPv6 != policy.IPv6 || accepted.GlobalIPv6 != policy.GlobalIPv6) {
 		return firewall.UFWPolicy{}, fmt.Errorf("UFW: доступность IPv6 изменилась после предварительной проверки; повторите обследование")
 	}
 	return policy, nil
+}
+
+// A mode change is accepted only when this operation recorded its outcome.
+func verifyActivationReceipt(ctx context.Context, run RunCommand, mode firewall.UFWMode) error {
+	stage, _ := ctx.Value(stageContextKey{}).(*stageContext)
+	if stage == nil || stage.Operation.IsZero() {
+		return fmt.Errorf("missing UFW activation operation")
+	}
+	id := stage.Operation.String()
+	script := fmt.Sprintf(`python3 - '%s' '%s' <<'PY'
+import json,os,stat,sys
+op,mode=sys.argv[1:]
+path='/var/lib/lazgate-provisioning/'+op+'/firewall/ufw.json'
+with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW)) as src:
+    st=os.fstat(src.fileno())
+    if not stat.S_ISREG(st.st_mode) or st.st_uid or st.st_mode & 0o077: raise RuntimeError('Unsafe UFW receipt')
+    receipt=json.load(src)
+if receipt.get('operation')!=op or receipt.get('phase') not in {'active':['confirmed'],'inactive':['rolled_back']}.get(mode,[]): raise RuntimeError('UFW activation has no matching receipt')
+PY`, id, mode)
+	_, err := run(ObservationContext(ctx), script)
+	return err
 }
 
 func ufwExecutionPlan(ctx context.Context, policy firewall.UFWPolicy, requirements []firewall.Requirement) (plan, observed []firewall.PlanEntry, err error) {
@@ -109,7 +181,7 @@ func ufwExecutionPlan(ctx context.Context, policy firewall.UFWPolicy, requiremen
 	if !found && !hasPolicy {
 		return observed, observed, nil
 	}
-	if !found || !hasPolicy || accepted.Mode != policy.Mode {
+	if !found || !hasPolicy || (accepted.Mode != policy.Mode && !(accepted.EnableUFW && policy.Mode == firewall.UFWActive)) {
 		return nil, nil, fmt.Errorf("UFW: отсутствует актуальный план предварительной проверки")
 	}
 	byFlow := make(map[firewall.Flow]firewall.PlanEntry, len(prepared))
@@ -140,7 +212,7 @@ func CheckUFWOutboundRequirements(ctx context.Context, run RunCommand, requireme
 	if len(requirements) == 0 {
 		return nil
 	}
-	raw, err := run(ObservationContext(ctx), firewall.InspectUFWPolicy)
+	raw, err := run(ObservationContext(ctx), firewall.InspectActiveUFWPolicy)
 	if err != nil {
 		return fmt.Errorf("обследование исходящей политики UFW: %w", err)
 	}
@@ -158,4 +230,26 @@ func CheckUFWOutboundRequirements(ctx context.Context, run RunCommand, requireme
 		}
 	}
 	return nil
+}
+
+// HostActivationFacts returns only the plan for services already on the host.
+func HostActivationFacts(ctx context.Context) (UFWPolicyFact, []firewall.PlanEntry, string, error) {
+	var fact UFWPolicyFact
+	var entries []firewall.PlanEntry
+	var baseline string
+	found, err := acceptedUFWFact(ctx, UFWPolicyFactID, &fact)
+	if err != nil || !found || !fact.EnableUFW || fact.Mode == firewall.UFWActive {
+		return fact, nil, "", err
+	}
+	found, err = acceptedUFWFact(ctx, UFWHostPlanFactID, &entries)
+	if err != nil || !found || len(entries) == 0 {
+		return fact, nil, "", fmt.Errorf("missing accepted host UFW plan")
+	}
+	if fact.Mode == firewall.UFWInactive {
+		found, err = acceptedUFWFact(ctx, UFWRecoveryFactID, &baseline)
+		if err != nil || !found || baseline == "" {
+			return fact, nil, "", fmt.Errorf("missing accepted UFW recovery baseline")
+		}
+	}
+	return fact, entries, baseline, nil
 }

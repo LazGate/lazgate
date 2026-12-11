@@ -48,7 +48,7 @@ func TestCascadeMSSAndPMTUDDocker(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			guard := guardScript(tc.sources, true)
+			guard := FilterGuardScript(tc.sources, true)
 			cmd := exec.CommandContext(ctx, "docker", "exec", "-i", id, "/bin/sh", "-es")
 			cmd.Stdin = strings.NewReader(`for i in $(seq 1 50); do
  test ! -S /run/systemd/private || break

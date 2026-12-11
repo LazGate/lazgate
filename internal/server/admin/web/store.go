@@ -20,6 +20,7 @@ import (
 
 // Store composes the contracts used by the administrator HTTP handlers.
 type Store interface {
+	RevokeAuthSessionsByIdentityID(util.UUID) error
 	GetActiveNodeInstanceView(util.UUID) (model.NodeInstance, error)
 	GetActiveAgentInstallation(util.UUID) (model.AgentInstallation, error)
 	UserListPage(model.UserStatus, string, int, int) ([]model.UserListEntry, int, error)

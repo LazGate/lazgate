@@ -1,8 +1,9 @@
 package web
 
 import (
-	"github.com/go-chi/chi/v5"
 	"net/http"
+
+	"github.com/go-chi/chi/v5"
 )
 
 func (a *App) Mount(router chi.Router) {
@@ -13,10 +14,10 @@ func (a *App) Mount(router chi.Router) {
 }
 
 func (a *App) mountAPI(router chi.Router, prefix string) {
-	router.With(a.limitByIP(a.rateLimits.AdminLoginPerMinute)).HandleFunc(prefix+"/auth/login", a.authLogin)
-	router.With(a.sameOriginGuard, a.limitByIP(a.rateLimits.AdminLoginPerMinute)).HandleFunc(prefix+"/auth/enroll-admin", a.enrollAdmin)
-	router.With(a.limitByIP(a.rateLimits.AdminLoginPerMinute)).HandleFunc(prefix+"/auth/change-password", a.authChangePassword)
-	router.With(a.limitByIP(a.rateLimits.UserLoginPerMinute)).HandleFunc(prefix+"/auth/refresh", a.authRefresh)
+	router.With(a.rateLimits.LimitByIP(a.rateLimits.AdminLoginPerMinute)).HandleFunc(prefix+"/auth/login", a.authLogin)
+	router.With(a.sameOriginGuard, a.rateLimits.LimitByIP(a.rateLimits.AdminLoginPerMinute)).HandleFunc(prefix+"/auth/enroll-admin", a.enrollAdmin)
+	router.With(a.rateLimits.LimitByIP(a.rateLimits.AdminLoginPerMinute)).HandleFunc(prefix+"/auth/change-password", a.authChangePassword)
+	router.With(a.rateLimits.LimitByIP(a.rateLimits.UserLoginPerMinute)).HandleFunc(prefix+"/auth/refresh", a.authRefresh)
 	router.Route(prefix, func(r chi.Router) {
 		r.Use(a.sameOriginGuard)
 		r.Use(a.authMiddleware)
@@ -88,10 +89,10 @@ func (a *App) mountAPI(router chi.Router, prefix string) {
 		r.HandleFunc("/nodes/install-hysteria2", a.installHysteria2Node)
 		r.HandleFunc("/nodes/install-masque", a.installMasqueNode)
 		r.HandleFunc("/nodes/install-amneziawg", a.installAWGNode)
-		r.With(a.limitByIP(10)).Post("/nodes/ssh-key", func(w http.ResponseWriter, r *http.Request) { a.sshTrust(w, r, false) })
-		r.With(a.limitByIP(10)).Post("/nodes/ssh-key/confirm", func(w http.ResponseWriter, r *http.Request) { a.sshTrust(w, r, true) })
-		r.With(a.limitByIP(30)).Post("/nodes/amneziawg-signatures", a.generateAWGSignatures)
-		r.With(a.limitByIP(10)).Post("/nodes/hysteria-files", a.hysteriaFiles)
+		r.With(a.rateLimits.LimitByIP(10)).Post("/nodes/ssh-key", func(w http.ResponseWriter, r *http.Request) { a.sshTrust(w, r, false) })
+		r.With(a.rateLimits.LimitByIP(10)).Post("/nodes/ssh-key/confirm", func(w http.ResponseWriter, r *http.Request) { a.sshTrust(w, r, true) })
+		r.With(a.rateLimits.LimitByIP(30)).Post("/nodes/amneziawg-signatures", a.generateAWGSignatures)
+		r.With(a.rateLimits.LimitByIP(10)).Post("/nodes/hysteria-files", a.hysteriaFiles)
 		r.HandleFunc("/nodes/*", a.nodeSubroutes)
 		r.HandleFunc("/connections/*", a.accessSubroutes)
 		r.HandleFunc("/tokens", a.tokens)

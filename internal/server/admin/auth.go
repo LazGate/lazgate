@@ -79,8 +79,7 @@ type AuthStore interface {
 	SessionStreams() *sessionstreams.Registry
 	CreateAuthIdentity(model.AuthIdentity) (model.AuthIdentity, error)
 	GetAuthIdentity(id util.UUID) (model.AuthIdentity, error)
-	UpdateAuthIdentity(model.AuthIdentity) (model.AuthIdentity, error)
-	ListAdminIdentityProfiles() []model.AdminIdentityProfile
+
 	FindActiveAdminIdentityByLogin(login string) (model.AuthIdentity, error)
 	CreateAuthCredential(model.AuthCredential) (model.AuthCredential, error)
 	UpdateAuthCredential(model.AuthCredential) (model.AuthCredential, error)
@@ -96,7 +95,6 @@ type AuthStore interface {
 	RevokeAuthSessionsByIdentityID(identityID util.UUID) error
 	CreateAdminProfile(model.AdminProfile) (model.AdminProfile, error)
 	GetAdminProfile(identityID util.UUID) (model.AdminProfile, error)
-	UpdateAdminProfile(model.AdminProfile) (model.AdminProfile, error)
 }
 
 type AuthConfig struct {

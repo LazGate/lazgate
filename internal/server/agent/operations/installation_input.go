@@ -279,3 +279,43 @@ func EditInstallationSeed(m queue.Message, edit func(json.RawMessage) (json.RawM
 	m.Payload = changed
 	return m, err
 }
+
+// ApplyReviewedInstallation replaces the reviewed facts only before bootstrap.
+// Reinstallations keep their regular wrapper and the original operation identity.
+func ApplyReviewedInstallation(m queue.Message, snapshot *provisioning.ServerSnapshot, plan *provisioning.PackagePlan) (queue.Message, error) {
+	if snapshot == nil || !strings.HasSuffix(m.Type, ".bootstrap") {
+		return m, errors.New("missing bootstrap firewall review")
+	}
+	if strings.HasPrefix(m.Type, ReinstallPrefix) {
+		var wrapper Reinstallation
+		if err := json.Unmarshal(m.Payload, &wrapper); err != nil {
+			return m, err
+		}
+		inner, err := ApplyReviewedInstallation(wrapper.Inner, snapshot, plan)
+		if err != nil {
+			return m, err
+		}
+		wrapper.Inner = inner
+		m.Payload, err = json.Marshal(wrapper)
+		return m, err
+	}
+	var job BootstrapJob
+	if err := json.Unmarshal(m.Payload, &job); err != nil {
+		return m, err
+	}
+	job.Snapshot, job.Plan = snapshot, plan
+	var seed struct {
+		Input struct {
+			Upgrade *bool `json:"allow_package_upgrade"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal(job.Seed, &seed); err != nil {
+		return m, err
+	}
+	if seed.Input.Upgrade != nil {
+		job.Upgrade = *seed.Input.Upgrade
+	}
+	var err error
+	m.Payload, err = json.Marshal(job)
+	return m, err
+}

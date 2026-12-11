@@ -29,8 +29,8 @@ export function defaults(protocol: Protocol, hysteria: SettingsModel): SettingsM
   if (protocol === 'hysteria') return hysteriaDraft({ outgoing_ipv6: 'auto', config_version_ms: 0, endpoint_host: '', endpoint_port: 443, settings: hysteria });
   return amneziaDraft({ outgoing_ipv6: 'auto', protect_internal: true, config_version_ms: 0, endpoint_host: '', endpoint_port: 51820, dns: '1.1.1.1, 1.0.0.1', server_ipv4: '10.8.1.1', client_ipv4_cidr: '10.8.1.0/24', mtu: 1376, persistent_keepalive: 25, client_route_allowed_ips: '0.0.0.0/0, ::/0', jc: 4, jmin: 40, jmax: 70, s1: 32, s2: 48, s3: 16, s4: 16, h1: '1', h2: '2', h3: '3', h4: '4', header_protection_key_set: true, content_padding_addition: '32-128', random_trailers: false, disable_cookies: false, i1: '', i2: '', i3: '', i4: '', i5: '' });
 }
-export function installPayload(protocol: Protocol, identity: Identity, draft: SettingsModel, allowUpgrade: boolean | undefined) {
-  const common = { ...identity, allow_package_upgrade: allowUpgrade, outgoing_ipv6: draft.outgoing_ipv6 || 'auto', node_name: identity.node_name.trim(), ssh_host: parseIP(identity.ssh_host)?.toString() || '', bootstrap_user: identity.bootstrap_user.trim() };
+export function installPayload(protocol: Protocol, identity: Identity, draft: SettingsModel, allowUpgrade: boolean | undefined, enableUFW = false) {
+  const common = { ...identity, ...(enableUFW ? {enable_ufw:true} : {}), allow_package_upgrade: allowUpgrade, outgoing_ipv6: draft.outgoing_ipv6 || 'auto', node_name: identity.node_name.trim(), ssh_host: parseIP(identity.ssh_host)?.toString() || '', bootstrap_user: identity.bootstrap_user.trim() };
   if (protocol === 'masque') return { ...common, public_domain: draft.endpoint_host.trim(), settings: JSON.parse(JSON.stringify(draft.settings)) };
   if (protocol === 'amnezia') return { ...common, settings: amneziaPayload(draft) };
   const body = hysteriaPayload(draft);

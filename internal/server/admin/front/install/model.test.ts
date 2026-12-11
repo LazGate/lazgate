@@ -31,6 +31,9 @@ describe('installation forms', () => {
     const draft = defaults('hysteria', { listen_port: 443, acl_rules: [], masquerade: { headers: {} } }); draft.endpoint_host = 'h2.example.com'; draft.endpoint_port = 8443;
     const body = installPayload('hysteria', { node_name: 'node', region: '', ssh_host: '1.2.3.4', ssh_port: 22, bootstrap_user: 'root', bootstrap_password: 'bootstrap' }, draft, false);
     expect(body).toHaveProperty('allow_package_upgrade', false);
+    expect(body).not.toHaveProperty('enable_ufw');
+    const chosen=installPayload('hysteria',{node_name:'node',region:'',ssh_host:'1.2.3.4',ssh_port:22,bootstrap_user:'root',bootstrap_password:'bootstrap'},draft,false,true);
+    expect(chosen.enable_ufw).toBe(true);
     expect(body).toMatchObject({ public_domain: 'h2.example.com', hysteria_port: 8443, settings: { listen_port: 8443, acl_rules: [], masquerade: { headers: {} } } });
     expect(body).not.toHaveProperty('config_version_ms');
   });

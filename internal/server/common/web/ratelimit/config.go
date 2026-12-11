@@ -1,5 +1,12 @@
 package ratelimit
 
+import (
+	"net/http"
+	"time"
+
+	"github.com/go-chi/httprate"
+)
+
 // Config contains per-IP HTTP rate limits for public auth-sensitive routes.
 type Config struct {
 	MutationsPerMinute     int
@@ -64,4 +71,11 @@ func (c Config) Normalize() Config {
 		c.RecoveryPerMinute = defaults.RecoveryPerMinute
 	}
 	return c
+}
+
+func (c Config) LimitByIP(perMinute int) func(http.Handler) http.Handler {
+	if !c.Enabled {
+		return func(next http.Handler) http.Handler { return next }
+	}
+	return httprate.LimitByIP(perMinute, time.Minute)
 }

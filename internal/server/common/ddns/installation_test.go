@@ -120,14 +120,14 @@ type fakeResolver map[string][]netip.Addr
 func (r fakeResolver) LookupNetIP(_ context.Context, family, host string) ([]netip.Addr, error) {
 	return r[family], nil
 }
-func TestDNSMatchesRequiresAllSelectedAddresses(t *testing.T) {
+func TestObserveDNSRequiresAllSelectedAddresses(t *testing.T) {
 	r := fakeResolver{"ip4": {netip.MustParseAddr("8.8.8.8")}, "ip6": {netip.MustParseAddr("2001:4860::1")}}
 	in := &Installation{IPv4: "8.8.8.8", IPv6: "2001:4860::1"}
-	if !DNSMatches(context.Background(), r, "vpn.example", in) {
+	if _, matched := ObserveDNS(context.Background(), r, "vpn.example", in); !matched {
 		t.Fatal("matching DNS rejected")
 	}
 	in.IPv6 = ""
-	if DNSMatches(context.Background(), r, "vpn.example", in) {
+	if _, matched := ObserveDNS(context.Background(), r, "vpn.example", in); matched {
 		t.Fatal("unexpected AAAA accepted")
 	}
 }

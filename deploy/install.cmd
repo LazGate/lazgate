@@ -29,6 +29,12 @@ try {
   if ((Ask 'Разрешить sudo на VPS для установки сервисов? yes/no' 'no') -ne 'yes') { throw 'Без root/sudo установка невозможна.' }
   $prefix='sudo -p Password: '
  }
+ $keyDir=Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
+ $null=New-Item -ItemType Directory -Path $keyDir
+ $keyFile=Join-Path $keyDir 'probe'
+ & ssh-keygen.exe -q -t ed25519 -N '""' -f $keyFile
+ if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать временный ключ для проверки SSH.' }
+ $probePublic=((Get-Content -Raw "$keyFile.pub").Trim() -split ' ')[0..1] -join ' '
  $script=@'
 #!/bin/sh
 # Runs as root through SSH. No secrets are accepted on the command line.
@@ -57,11 +63,17 @@ if ! command -v python3 >/dev/null || [ ! -f /usr/share/zoneinfo/UTC ]; then
 fi
 python3 -c 'import zoneinfo' || { echo 'Python 3.9+ required.' >&2; exit 1; }
 binary=$state/lazgate-installer
+register_launcher() {
+  if [ -n "${LAZ_PROBE_PUBLIC:-}" ]; then
+    "$binary" -mode ufw-register -user "${SUDO_USER:-root}" -connection "${LAZ_MANAGEMENT_CONNECTION:?}" -public "$LAZ_PROBE_PUBLIC"
+  fi
+}
 if [ -e "$binary" ]; then
   if [ -L "$binary" ] || [ "$(stat -c '%u:%a' "$binary")" != 0:700 ]; then
     echo 'Unsafe installer binary' >&2; exit 1
   fi
   [ "$("$binary" -version)" = "$release" ] || { echo 'Existing installer belongs to a different release; use its original launcher.' >&2; exit 1; }
+  register_launcher
   if "$binary" -mode connect 2>/dev/null; then exit; fi
 else
   command -v curl >/dev/null || { echo 'Install ca-certificates and curl on the VPS, then retry.' >&2; exit 1; }
@@ -78,6 +90,7 @@ else
   chmod 700 "$tmp/$artifact"
   [ "$("$tmp/$artifact" -version)" = "$release" ] || { echo 'Downloaded installer version mismatch.' >&2; exit 1; }
   install -m 700 "$tmp/$artifact" "$binary"
+  register_launcher
 fi
 # A running foreign unit is never stopped or replaced.
 if ! systemctl is-active --quiet lazgate-installer.service; then
@@ -93,7 +106,9 @@ exit 1
 '@
  # Encode only the fixed bundled script; avoid Windows native argv quote ambiguities.
  $encoded=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($script))
- $remoteCommand="printf %s $encoded | base64 -d | ${prefix}sh"
+ $bootstrapCommand="printf %s $encoded | base64 -d | ${prefix}env LAZ_MANAGEMENT_CONNECTION=`"`$SSH_CONNECTION`" LAZ_PROBE_PUBLIC='$probePublic' sh"
+ $encodedCommand=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($bootstrapCommand))
+ $remoteCommand="printf %s $encodedCommand | base64 -d | sh"
  while ($true) {
   if ($prefix) { Write-Host 'Если sudo ожидает пароль, введите его здесь. Ввод скрыт; запрос может появиться без новой строки.' }
   $connection = & ssh.exe -tt -p $port -l $user $target $remoteCommand | ForEach-Object { Write-Host $_; $_ }
@@ -121,9 +136,49 @@ exit 1
   Write-Host "Мастер: $url"
   try { Start-Process $url } catch { Write-Host 'Браузер не открылся. Откройте ссылку выше вручную.' }
   Write-Host 'Не закрывайте окно для сохранения доступа. Установка на VPS продолжится и без него.'
-  $child.WaitForExit()
+  while (!$child.HasExited) {
+   try {
+    $attemptID=Invoke-RestMethod -Method Post -TimeoutSec 3 -Uri "http://127.0.0.1:$localPort/api/launcher" -Headers @{Authorization="Bearer $secret"} -ContentType 'application/json' -Body (@{id=$operation} | ConvertTo-Json -Compress)
+    if ($attemptID -cmatch '^grpc([46]?) ([A-Za-z0-9.:-]+)$') {
+     $family=$Matches[1]; $grpcHost=$Matches[2]
+     $relay=New-Object Net.Sockets.TcpClient
+     $af=if ($family -eq "6") {[Net.Sockets.AddressFamily]::InterNetworkV6} else {[Net.Sockets.AddressFamily]::InterNetwork}
+     $public=[Net.Sockets.TcpClient]::new($af)
+     try {
+      $relay.Connect('127.0.0.1',[int]$localPort)
+      $stream=$relay.GetStream(); $stream.ReadTimeout=10000
+      $head=[Text.Encoding]::ASCII.GetBytes("POST /api/launcher/grpc HTTP/1.1`r`nHost: 127.0.0.1:$localPort`r`nAuthorization: Bearer $secret`r`nX-Lazgate-Operation: $operation`r`nX-Lazgate-IP-Family: $family`r`nX-Lazgate-Probe-Address: $grpcHost`r`nContent-Length: 0`r`nConnection: Upgrade`r`nUpgrade: lazgate-grpc-check`r`n`r`n")
+      $stream.Write($head,0,$head.Length)
+      $headers=''
+      while (!$headers.EndsWith("`r`n`r`n") -and $headers.Length -lt 2048) {
+       $byte=$stream.ReadByte(); if ($byte -lt 0) {throw 'Relay closed'}; $headers += [char]$byte
+      }
+      if (!$headers.StartsWith('HTTP/1.1 101 ')) {throw 'Relay unavailable'}
+      $literal=$null
+      if ([Net.IPAddress]::TryParse($grpcHost,[ref]$literal)) {
+       $grpcHost=$literal
+      } elseif ($family) {
+       $addr=[Net.Dns]::GetHostAddresses($grpcHost) | Where-Object { $_.AddressFamily -eq $af -and !$_.IsIPv4MappedToIPv6 } | Select-Object -First 1
+       if (!$addr) {throw 'No public address for the requested family'}
+       $grpcHost=$addr
+      }
+      if (!$public.ConnectAsync($grpcHost,9443).Wait(5000)) {throw 'gRPC connection timed out'}
+      $peer=$public.GetStream()
+      $up=$stream.CopyToAsync($peer); $down=$peer.CopyToAsync($stream)
+      $null=[Threading.Tasks.Task]::WaitAny([Threading.Tasks.Task[]]@($up,$down),10000)
+     } finally {$public.Close(); $relay.Close()}
+    }
+    if ($attemptID -match '^[0-9a-f-]{36}$') {
+     $proof=& ssh.exe -nT -S none -o ControlMaster=no -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ClearAllForwardings=yes -o ConnectTimeout=5 -i $keyFile -p $port -l $user $target true
+     if ($LASTEXITCODE -eq 0 -and $proof -cmatch '^[0-9a-f]{64}$') {
+      $null=Invoke-RestMethod -Method Post -TimeoutSec 10 -Uri "http://127.0.0.1:$localPort/api/launcher" -Headers @{Authorization="Bearer $secret"} -ContentType 'application/json' -Body (@{id=$operation;attempt=$attemptID;proof=$proof} | ConvertTo-Json -Compress)
+     }
+    }
+   } catch { }
+   $null=$child.WaitForExit(3000)
+  }
   Write-Host 'SSH-туннель разорван. Повторное подключение через 3 секунды…'
   Start-Sleep -Seconds 3
  }
 } catch { Write-Host $_ -ForegroundColor Red; exit 1 }
-finally { if ($child -and !$child.HasExited) { $child.Kill() } }
+finally { if ($keyDir -and (Test-Path -LiteralPath $keyDir)) { Remove-Item -LiteralPath $keyDir -Recurse -Force }; if ($child -and !$child.HasExited) { $child.Kill() } }

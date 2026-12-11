@@ -36,6 +36,9 @@ The release URL is pinned in internal/server/agent/hysteria/native/installation.
 SHA-256 checksums are read from hashes.txt in the same release.
 Dependencies retain their own licenses.
 
+The panel uses the upstream `github.com/apernet/hysteria/extras/v2/obfs` package
+(v2.14.0, MIT) for external Hysteria listener checks.
+
 Hysteria license:
 
 Copyright 2023 Toby

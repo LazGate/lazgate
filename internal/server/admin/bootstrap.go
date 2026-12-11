@@ -2,8 +2,11 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"laz/internal/common/atomicfile"
+	"laz/internal/server/common/storageerrors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -14,7 +17,7 @@ import (
 )
 
 type BootstrapInviteStore interface {
-	ListAdminIdentityProfiles() []model.AdminIdentityProfile
+	ListAdminIdentityProfilesChecked() ([]model.AdminIdentityProfile, error)
 	FindActiveSystemOwnerInvite(now time.Time) (model.AdminInvite, error)
 	RevokeAdminInvite(inviteID util.UUID) (model.AdminInvite, error)
 }
@@ -29,11 +32,20 @@ type BootstrapInvite struct {
 }
 
 func EnsureBootstrapOwnerInvite(store BootstrapInviteStore, create BootstrapInviteCreator) (BootstrapInvite, bool, error) {
-	if store == nil || create == nil || activeOwnerExists(store.ListAdminIdentityProfiles()) {
+	if store == nil || create == nil {
 		return BootstrapInvite{}, false, nil
 	}
-	if existing, err := store.FindActiveSystemOwnerInvite(time.Now().UTC()); err == nil {
-		_, _ = store.RevokeAdminInvite(existing.ID)
+	profiles, err := store.ListAdminIdentityProfilesChecked()
+	if err != nil || activeOwnerExists(profiles) {
+		return BootstrapInvite{}, false, err
+	}
+	existing, err := store.FindActiveSystemOwnerInvite(time.Now().UTC())
+	if err == nil {
+		if _, err := store.RevokeAdminInvite(existing.ID); err != nil {
+			return BootstrapInvite{}, false, err
+		}
+	} else if !errors.Is(err, storageerrors.ErrNotFound) {
+		return BootstrapInvite{}, false, err
 	}
 	invite, err := create(model.AdminRoleOwner, 24*time.Hour, "bootstrap owner invite", util.UUID{}, "system")
 	if err != nil {
@@ -62,7 +74,7 @@ func displayBootstrapOwnerInvite(invite BootstrapInvite, logger *slog.Logger, ex
 		return
 	}
 	if terminal, err := openTerminal(); err == nil {
-		_, writeErr := fmt.Fprintf(terminal, "LazGate bootstrap owner invite: %s\nInvite code: %s\nExpires at: %s\n", invite.URL, invite.Code, invite.ExpiresAt.Format(time.RFC3339))
+		_, writeErr := fmt.Fprintf(terminal, "Panel bootstrap owner invite: %s\nInvite code: %s\nExpires at: %s\n", invite.URL, invite.Code, invite.ExpiresAt.Format(time.RFC3339))
 		closeErr := terminal.Close()
 		if writeErr == nil && closeErr == nil {
 			return
@@ -87,25 +99,7 @@ func exportBootstrapInvite(invite BootstrapInvite, path string) error {
 	if err != nil {
 		return err
 	}
-	// CreateTemp uses 0600. Atomic replacement preserves restrictive permissions
-	// even when replacing an older, more permissive file or a symlink.
-	f, err := os.CreateTemp(filepath.Dir(path), ".bootstrap-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(b)
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(f.Name(), path)
+	return atomicfile.Replace(path, b, 0600)
 }
 
 func activeOwnerExists(items []model.AdminIdentityProfile) bool {

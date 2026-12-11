@@ -107,6 +107,7 @@ func TestInitialInstallStateDoesNotPersistBootstrapCredentials(t *testing.T) {
 	const password = "root-password-for-bootstrap-only"
 	state, err := InitialInstallState(Hysteria2Command{
 		Request: Hysteria2Request{
+			EnableUFW:          true,
 			SSHHost:            "203.0.113.10",
 			SSHPort:            22,
 			BootstrapUser:      "root",
@@ -121,6 +122,9 @@ func TestInitialInstallStateDoesNotPersistBootstrapCredentials(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !state.Input.EnableUFW {
+		t.Fatal("lost explicit UFW choice in queued state")
 	}
 	if !state.Input.TrafficStatsEnabled {
 		t.Fatal("installation must enable traffic stats without an API parameter")

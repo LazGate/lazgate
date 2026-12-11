@@ -3,6 +3,7 @@ package provisioning
 import (
 	"context"
 	"errors"
+	"laz/internal/common/hostfirewall"
 	"strings"
 	"time"
 
@@ -58,8 +59,8 @@ type actionContext struct {
 	step      string
 }
 type actionContextKey struct{}
-type actionNameKey struct{}
-type observationOnlyKey struct{}
+type actionNameKey = hostfirewall.ActionNameKey
+type observationOnlyKey = hostfirewall.ObservationOnlyKey
 
 // ObservationContext reads durable executor state without recording each poll as
 // a new remote action. The caller imports the original stable action identities.
@@ -106,6 +107,24 @@ type sshActionDetails struct {
 	ErrorOutput                 string
 	Truncated                   bool
 	ProcessExitCode             *int
+}
+
+// RecordFirewallRollback persists the rollback cause before package work may
+// fail or suspend the operation. Redelivery of the same outcome is idempotent.
+func RecordFirewallRollback(ctx context.Context, operation util.UUID, cause string) error {
+	journal, ok := ctx.Value(actionContextKey{}).(actionContext)
+	if !ok {
+		return nil
+	}
+	now := time.Now().UnixMilli()
+	output := executionDiagnostics(ctx, cause)
+	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return journal.recorder.RecordAction(persist, journal.messageID, Action{
+		ID: operation.Derive("install/ufw/" + output), Name: "UFW changes rolled back",
+		Kind: "check", Step: journal.step, Executor: "Panel", State: "done",
+		Output: output, StartedAtMS: now, FinishedAtMS: now,
+	})
 }
 
 func beginSSHAction(ctx context.Context, executor string, details ...*sshActionDetails) (func(error) error, error) {

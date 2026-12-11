@@ -8,6 +8,9 @@ import (
 	"laz/internal/common/util"
 	admin "laz/internal/server/admin"
 	"laz/internal/server/agent/operations"
+	"laz/internal/server/agent/provisioning"
+
+	"laz/internal/server/agent/preflight"
 	"laz/internal/server/common/ddns"
 	"laz/internal/server/common/model"
 	transport "laz/internal/server/storage/transport"
@@ -58,7 +61,7 @@ func TestRegisteredStoppedInstallationOpensInputEditor(t *testing.T) {
 	}
 	node := model.Node{ID: util.New(), Name: "registered", Status: model.StatusActive}
 	op := operations.Operation{ID: util.New(), NodeID: node.ID, Kind: "hysteria2.reinstall", Initiator: util.New()}
-	p := operations.Reinstallation{OperationID: op.ID, NodeID: node.ID, ReplacementID: util.New(), Kind: "hysteria2.install", Inner: queue.Message{ID: util.New(), Type: "hysteria.install.dns", Payload: []byte(`{"state":{"input":{"node_name":"registered","ssh_host":"192.0.2.1","ssh_port":22}}}`)}}
+	p := operations.Reinstallation{OperationID: op.ID, NodeID: node.ID, ReplacementID: util.New(), Kind: "hysteria2.install", Inner: queue.Message{ID: util.New(), Type: "hysteria.install.dns", Payload: []byte(`{"state":{"input":{"node_name":"registered","ssh_host":"192.0.2.1","ssh_port":22,"enable_ufw":true}}}`)}}
 	m := p.Message(operations.ReinstallPrefix + p.Inner.Type)
 	if err = st.StartOperation(ctx, op, "node:"+node.ID.String(), m); err != nil {
 		t.Fatal(err)
@@ -77,8 +80,105 @@ func TestRegisteredStoppedInstallationOpensInputEditor(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "registered") {
+	if !strings.Contains(w.Body.String(), "registered") || !strings.Contains(w.Body.String(), `"enable_ufw":true`) {
 		t.Fatal("missing editable input")
+	}
+}
+
+type savedFirewallEditor struct {
+	operations.OperationJournal
+	op      operations.Operation
+	message queue.Message
+}
+
+func (s *savedFirewallEditor) InstallationInput(context.Context, util.UUID) (operations.Operation, queue.Message, error) {
+	return s.op, s.message, nil
+}
+func (s *savedFirewallEditor) EditInstallationInput(ctx context.Context, id, attempt util.UUID, edit func(string, queue.Message) (queue.Message, error)) error {
+	m, err := edit(s.op.Kind, s.message)
+	if err == nil {
+		s.message = m
+	}
+	return err
+}
+func TestCompletedFirewallChoiceRoundTrip(t *testing.T) {
+	node := model.Node{ID: util.New(), Name: "registered", Region: "US", Status: model.StatusActive}
+	input := map[string]any{"enable_ufw": true, "node_name": node.Name, "region": node.Region, "ssh_host": "192.0.2.1", "ssh_port": 22, "outgoing_ipv6": "auto", "settings": hyconfig.Defaults()}
+	payload, _ := json.Marshal(map[string]any{"state": map[string]any{"input": input}})
+	st := &savedFirewallEditor{op: operations.Operation{ID: util.New(), NodeID: node.ID, Kind: "hysteria2.install", AttemptID: util.New()}, message: queue.Message{Type: "hysteria.install.dns", Payload: payload}}
+	a := App{operations: st, store: &reinstallationAdmissionStore{node: node}}
+	route := chi.NewRouteContext()
+	route.URLParams.Add("id", st.op.ID.String())
+	ctx := admin.WithPrincipal(context.WithValue(t.Context(), chi.RouteCtxKey, route), admin.Principal{IdentityID: util.New(), Permissions: []admin.Permission{admin.PermissionNodesWrite}})
+	request := func(method string, choice bool) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]any{"attempt_id": st.op.AttemptID, "input": map[string]any{"enable_ufw": choice}})
+		r := httptest.NewRequest(method, "/nodes/installations/"+st.op.ID.String(), strings.NewReader(string(body)))
+		w := httptest.NewRecorder()
+		a.installationInput(w, r.WithContext(ctx))
+		return w
+	}
+	if w := request("GET", true); w.Code != 200 || !strings.Contains(w.Body.String(), `"ufw_editable":false`) || !strings.Contains(w.Body.String(), `"enable_ufw":true`) {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := request("PUT", true); w.Code/100 != 2 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := request("PUT", false); w.Code != 409 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestBootstrapFirewallChangeRequiresItsReviewedSnapshot(t *testing.T) {
+	node := model.Node{ID: util.New(), Name: "registered", Region: "US", Status: model.StatusActive}
+	input := map[string]any{"node_name": node.Name, "region": node.Region, "ssh_host": "192.0.2.1", "ssh_port": 22, "outgoing_ipv6": "auto", "settings": hyconfig.Defaults(), "allow_package_upgrade": false}
+	seed, _ := json.Marshal(map[string]any{"input": input})
+	job := operations.BootstrapJob{OperationID: util.New(), Seed: seed, Access: provisioning.SSHConfig{User: "root", Password: "fixture"}}
+	payload, _ := json.Marshal(job)
+	st := &savedFirewallEditor{op: operations.Operation{ID: job.OperationID, NodeID: node.ID, Kind: "hysteria2.install", AttemptID: util.New()}, message: queue.Message{Type: "hysteria.install.bootstrap", Payload: payload}}
+	a := App{operations: st, store: &reinstallationAdmissionStore{node: node}}
+	route := chi.NewRouteContext()
+	route.URLParams.Add("id", st.op.ID.String())
+	ctx := admin.WithPrincipal(context.WithValue(t.Context(), chi.RouteCtxKey, route), admin.Principal{IdentityID: util.New(), Permissions: []admin.Permission{admin.PermissionNodesWrite}})
+	path := "/nodes/installations/" + st.op.ID.String()
+	body, _ := json.Marshal(map[string]any{"attempt_id": st.op.AttemptID, "input": map[string]any{"enable_ufw": true, "bootstrap_password": ""}})
+	save := func(check string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("PUT", path, strings.NewReader(string(body))).WithContext(ctx)
+		r.Header.Set("X-Lazgate-Installation-Check", check)
+		w := httptest.NewRecorder()
+		a.installationInput(w, r)
+		return w
+	}
+	if w := save(""); w.Code != 409 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	current, _, err := operations.InstallationInput(st.message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(current, &input); err != nil {
+		t.Fatal(err)
+	}
+	input["enable_ufw"], input["bootstrap_user"], input["bootstrap_password"] = true, "root", "fixture"
+	merged, _ := json.Marshal(input)
+	binding := struct {
+		Attempt util.UUID
+		Input   json.RawMessage
+	}{st.op.AttemptID, merged}
+	snap := provisioning.ServerSnapshot{Host: "192.0.2.1", Port: 22}
+	reviewed := httptest.NewRecorder()
+	a.saveInstallationCheck(reviewed, httptest.NewRequest("PUT", path, nil).WithContext(ctx), preflight.Report{OK: true, Snapshot: &snap}, binding)
+	var receipt struct {
+		ID string `json:"check_id"`
+	}
+	if err := json.Unmarshal(reviewed.Body.Bytes(), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if w := save(receipt.ID); w.Code/100 != 2 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var accepted operations.BootstrapJob
+	if err := json.Unmarshal(st.message.Payload, &accepted); err != nil || accepted.Snapshot == nil || accepted.Snapshot.Host != snap.Host || !strings.Contains(string(accepted.Seed), `"enable_ufw":true`) || accepted.Access.Password != "fixture" {
+		t.Fatal("reviewed bootstrap choice or credentials were lost", err)
 	}
 }
 

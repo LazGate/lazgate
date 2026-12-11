@@ -44,6 +44,8 @@ child=
 cleanup() { [ -z "$child" ] || kill "$child" 2>/dev/null || :; ssh -S "$tmp/ssh" -O exit -p "$port" -l "$user" "$host" >/dev/null 2>&1 || :; rm -rf "$tmp"; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
+ssh-keygen -q -t ed25519 -N '' -f "$tmp/probe" || fail 'Не удалось создать временный ключ для проверки SSH.'
+probe_public=$(cut -d ' ' -f1,2 "$tmp/probe.pub")
 # BOOTSTRAP_START
 remote_script='#!/bin/sh
 # Runs as root through SSH. No secrets are accepted on the command line.
@@ -72,11 +74,17 @@ if ! command -v python3 >/dev/null || [ ! -f /usr/share/zoneinfo/UTC ]; then
 fi
 python3 -c '\''import zoneinfo'\'' || { echo '\''Python 3.9+ required.'\'' >&2; exit 1; }
 binary=$state/lazgate-installer
+register_launcher() {
+  if [ -n "${LAZ_PROBE_PUBLIC:-}" ]; then
+    "$binary" -mode ufw-register -user "${SUDO_USER:-root}" -connection "${LAZ_MANAGEMENT_CONNECTION:?}" -public "$LAZ_PROBE_PUBLIC"
+  fi
+}
 if [ -e "$binary" ]; then
   if [ -L "$binary" ] || [ "$(stat -c '\''%u:%a'\'' "$binary")" != 0:700 ]; then
     echo '\''Unsafe installer binary'\'' >&2; exit 1
   fi
   [ "$("$binary" -version)" = "$release" ] || { echo '\''Existing installer belongs to a different release; use its original launcher.'\'' >&2; exit 1; }
+  register_launcher
   if "$binary" -mode connect 2>/dev/null; then exit; fi
 else
   command -v curl >/dev/null || { echo '\''Install ca-certificates and curl on the VPS, then retry.'\'' >&2; exit 1; }
@@ -93,6 +101,7 @@ else
   chmod 700 "$tmp/$artifact"
   [ "$("$tmp/$artifact" -version)" = "$release" ] || { echo '\''Downloaded installer version mismatch.'\'' >&2; exit 1; }
   install -m 700 "$tmp/$artifact" "$binary"
+  register_launcher
 fi
 # A running foreign unit is never stopped or replaced.
 if ! systemctl is-active --quiet lazgate-installer.service; then
@@ -125,7 +134,7 @@ while :; do
   done
   [ -n "$child" ] || continue
   connected_once=1
-  ssh -S "$tmp/ssh" -tt -p "$port" -l "$user" "$host" "${privilege}sh -c '$quoted'" | tee "$tmp/connection" || fail 'Не удалось запустить установщик на VPS.'
+  ssh -S "$tmp/ssh" -tt -p "$port" -l "$user" "$host" "${privilege}env LAZ_MANAGEMENT_CONNECTION=\"\$SSH_CONNECTION\" LAZ_PROBE_PUBLIC='$probe_public' sh -c '$quoted'" | tee "$tmp/connection" || fail 'Не удалось запустить установщик на VPS.'
   tr -d '\r' <"$tmp/connection" | awk '/^180(89|9[0-3]) [A-Za-z0-9_-]+ [a-f0-9-]+$/ {line=$0} END {print line}' >"$tmp/access"
   read -r remote secret operation <"$tmp/access" || { cat "$tmp/connection" >&2; fail 'Установщик не вернул данные подключения.'; }
   if [ "${#secret}" != 43 ] || [ "${#operation}" != 36 ]; then
@@ -143,7 +152,7 @@ while :; do
       n=$((n+1))
       # Bearer stays in a private file, never in process arguments.
       printf 'header = "Authorization: Bearer %s"\n' "$secret" >"$tmp/curl"
-      if curl -fsS --max-time 2 --config "$tmp/curl" "http://127.0.0.1:$local_port/api/identity" >"$tmp/identity" 2>/dev/null && grep -Fq "\"id\":\"$operation\"" "$tmp/identity"; then ready=1; break; fi
+      if curl -fsS --noproxy '*' --max-time 2 --config "$tmp/curl" "http://127.0.0.1:$local_port/api/identity" >"$tmp/identity" 2>/dev/null && grep -Fq "\"id\":\"$operation\"" "$tmp/identity"; then ready=1; break; fi
       sleep 1
     done
     [ "$ready" = 0 ] || break
@@ -153,6 +162,64 @@ while :; do
   url="http://127.0.0.1:$local_port/#$secret"
   printf 'Мастер: %s\nНе закрывайте этот терминал для сохранения доступа. Установка на VPS продолжится и без него.\n' "$url"
   case $(uname -s) in Darwin) open "$url" || printf 'Браузер не открылся. Откройте ссылку выше вручную.\n';; *) if command -v xdg-open >/dev/null; then xdg-open "$url" || printf 'Браузер не открылся. Откройте ссылку выше вручную.\n'; else printf 'Средство открытия браузера отсутствует. Откройте ссылку выше вручную.\n'; fi;; esac
+  while kill -0 "$child" 2>/dev/null; do
+    attempt=$(curl -fsS --noproxy '*' --max-time 3 --config "$tmp/curl" \
+      -H 'Content-Type: application/json' --data "{\"id\":\"$operation\"}" \
+      "http://127.0.0.1:$local_port/api/launcher" 2>/dev/null) || attempt=
+    case "$attempt" in
+      'grpc '*|'grpc4 '*|'grpc6 '*)
+        grpc_host=${attempt#* }
+        prefix=${attempt%% *}
+        family=${prefix#grpc}
+        case "$grpc_host" in ''|*[!A-Za-z0-9.:-]*) continue ;; esac
+        # Bash supplies TCP streams on macOS and Linux. TLS and certificate
+        # verification run in the installer, across this launcher-opened socket.
+        bash -s -- "$local_port" "$grpc_host" "$operation" "$tmp/curl" "$family" <<'GRPC_RELAY' &
+set -eu
+exec 3<>"/dev/tcp/127.0.0.1/$1"
+IFS= read -r line < "$4"
+token=${line#*Bearer }
+token=${token%\"}
+printf 'POST /api/launcher/grpc HTTP/1.1\r\nHost: 127.0.0.1:%s\r\nAuthorization: Bearer %s\r\nX-Lazgate-Operation: %s\r\nX-Lazgate-IP-Family: %s\r\nX-Lazgate-Probe-Address: %s\r\nContent-Length: 0\r\nConnection: Upgrade\r\nUpgrade: lazgate-grpc-check\r\n\r\n' "$1" "$token" "$3" "${5:-}" "$2" >&3
+IFS= read -r status <&3
+[[ $status == 'HTTP/1.1 101 '* ]] || exit 1
+while IFS= read -r line <&3 && [[ $line != $'\r' ]]; do :; done
+target=$2
+if [[ -n ${5:-} && $target != *:* && ! $target =~ ^[0-9.]+$ ]]; then
+  case $(uname -s) in
+    Darwin) key=ip_address; [[ $5 != 6 ]] || key=ipv6_address
+      target=$(dscacheutil -q host -a name "$2" | awk -v key="$key:" '$1==key {print $2; exit}') ;;
+    *) target=$(getent "ahostsv$5" "$2" | awk -v family="$5" '$2=="STREAM" && ((family==6)==(index($1,":")!=0)) && $1 !~ /^::ffff:/ {print $1; exit}') ;;
+  esac
+  [[ -n $target ]] || exit 1
+fi
+exec 4<>"/dev/tcp/$target/9443"
+cat <&4 >&3 &
+copy=$!
+trap 'kill "$copy" 2>/dev/null || :' EXIT
+cat <&3 >&4
+GRPC_RELAY
+        relay=$!
+        (sleep 12; kill "$relay" 2>/dev/null || :) & guard=$!
+        wait "$relay" || :
+        kill "$guard" 2>/dev/null || :
+        wait "$guard" 2>/dev/null || :
+        ;;
+    esac
+    if [ "${#attempt}" = 36 ] && printf '%s\n' "$attempt" | grep -Eq '^[0-9a-f-]{36}$'; then
+      # -S none forces a fresh transport even when the user's ssh_config
+      # enables ControlMaster. Only the time-limited, forced-command key works.
+      proof=$(ssh -nT -S none -o ControlMaster=no -o BatchMode=yes -o StrictHostKeyChecking=yes \
+        -o IdentitiesOnly=yes -o IdentityAgent=none -o ClearAllForwardings=yes -o ConnectTimeout=5 \
+        -i "$tmp/probe" -p "$port" -l "$user" "$host" true) || proof=
+      if [ "${#proof}" = 64 ] && printf '%s\n' "$proof" | grep -Eq '^[0-9a-f]{64}$'; then
+        printf '{"id":"%s","attempt":"%s","proof":"%s"}' "$operation" "$attempt" "$proof" |
+          curl -fsS --noproxy '*' --max-time 10 --config "$tmp/curl" -H 'Content-Type: application/json' \
+            --data-binary @- "http://127.0.0.1:$local_port/api/launcher" >/dev/null 2>&1 || :
+      fi
+    fi
+    sleep 3
+  done
   wait "$child" || :; child=
   printf 'SSH-туннель разорван. Повторное подключение через 3 секунды…\n'
   sleep 3

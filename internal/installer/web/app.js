@@ -20,10 +20,13 @@ function updateHints(){
 function readConfig(){
   const values=Object.fromEntries(new FormData(form));
   for(const key of numericFields)values[key]=Number(values[key]);
+  if(form.elements.enable_ufw.checked)values.enable_ufw=true;
+  else delete values.enable_ufw;
   return values;
 }
 function summary(c){
   const items=[["Domain",c.domain==='auto'?t("Detected automatically"):c.domain],["Service name",c.name],["Time zone",c.timezone],["Release",lastState?.release||''],["Detailed VPN history",t('{count} days',{count:c.telemetry_retention_days})],["Availability history",t('{count} days',{count:c.availability_retention_days})],["Detailed statistics",t('{count} days',{count:c.traffic_retention_days})],["Statistics collection",t('{count} sec',{count:c.telemetry_interval_seconds})],["VPN health checks",t('{count} sec',{count:c.heartbeat_interval_seconds})],["Public placeholder HTML",t(c.blank_page_html&&c.blank_page_html!==defaultPlaceholder?"Custom placeholder":"Default placeholder")]];
+  if(c.enable_ufw)items.push(['UFW',t('Enable UFW if disabled')]);
   const box=$('#summary');box.replaceChildren();
   for(const [label,value] of items){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=t(label);dd.textContent=value;box.append(dt,dd);}
 }
@@ -53,6 +56,7 @@ async function runChecks(){
   checking=true;checkPassed=false;checks([]);message('');showStage(2,true);renderCheckState();
   try{
     const checked=await api('check',config);
+    reviewedUFW=checked.ufw_review||'';
     checks(checked.checks||[]);
     if(Object.keys(checked.fields||{}).length)throw Error("Correct the highlighted fields");
     checkPassed=lastChecks.length>0&&!lastChecks.some(x=>x.level==='error');
@@ -92,10 +96,171 @@ function progress(s){
   }
 }
 function message(v){lastMessage=v;$('#message').textContent=t(v.trim());}
-async function api(path,body){const r=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...(session?{Authorization:'Bearer '+session}:{})},body:body===undefined?undefined:JSON.stringify(body)});const text=await r.text();let data;try{data=JSON.parse(text);}catch{data={};}if(!r.ok){if(data.fields)for(const [k,v]of Object.entries(data.fields)){const el=document.querySelector('[data-error="'+k+'"]');if(el){el.dataset.i18n=v;el.textContent=t(v);}}if(data.checks)checks(data.checks);throw Error(data.fields?"Correct the highlighted fields":data.checks?"Resolve the failed checks":text);}return data;}
-function checks(items){lastChecks=items;const box=$('#checks');box.replaceChildren();for(const c of items){const row=document.createElement('div');row.className='check-row '+c.level;const marker=document.createElement('span');marker.className='check-marker';marker.textContent=c.level==='ok'?'✓':c.level==='error'?'×':'!';marker.setAttribute('aria-hidden','true');const content=document.createElement('div'),title=document.createElement('strong'),detail=document.createElement('p');title.textContent=t(c.name);detail.textContent=t(c.message);content.append(title,detail);row.append(marker,content);box.append(row);}}
+let reviewedUFW='';
+async function api(path,body){const r=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',signal:(path==='state'||path==='session')?AbortSignal.timeout(6000):undefined,headers:{'Content-Type':'application/json',...(session?{Authorization:'Bearer '+session}:{}),...(path==='start' && reviewedUFW?{'X-Lazgate-UFW-Review':reviewedUFW}:{})},body:body===undefined?undefined:JSON.stringify(body)});const text=await r.text();let data;try{data=JSON.parse(text);}catch{data={};}if(!r.ok){if(data.fields)for(const [k,v]of Object.entries(data.fields)){const el=document.querySelector('[data-error="'+k+'"]');if(el){el.dataset.i18n=v;el.textContent=t(v);}}if(data.checks)checks(data.checks);throw Object.assign(Error(data.fields?"Correct the highlighted fields":data.checks?"Resolve the failed checks":text),{status:r.status});}return data;}
+function transient(error){
+  return error instanceof TypeError || error.name==='TimeoutError' || error.status>=500 || error.status===408 || error.status===429;
+}
+const retryNotice='The wizard is temporarily unavailable. Retrying…';
+function firewallPlan(plan){
+  const list=document.createElement('ul');
+  const add=text=>{const li=document.createElement('li');li.textContent=text;list.append(li);};
+  const policy=plan.policies;
+  add(`INPUT ${policy.incoming} · OUTPUT ${policy.outgoing} · FORWARD ${policy.routed}`);
+  for(const entry of plan.entries){
+    const status=entry.disposition==='needs-allow'?'Add permission':entry.disposition==='default-allows'?'Allowed by policy':'Already allowed';
+    const direction=entry.direction==='outgoing'?'OUTPUT':entry.direction==='routed'?'FORWARD':'INPUT';
+    const source=entry.source||t('any address'), destination=entry.destination||t('any address');
+    const protocol=entry.transport?.toUpperCase()||t('any protocol');
+    const service=entry.port?protocol+'/'+entry.port:protocol;
+    const from=[entry.input_interface,source].filter(Boolean).join(' ');
+    const to=[entry.output_interface,destination].filter(Boolean).join(' ');
+    add(`${t(status)} · ${direction} · IPv${entry.family} ${service} · ${from} → ${to}`);
+  }
+  return list;
+}
+function checks(items){lastChecks=items;const box=$('#checks');box.replaceChildren();for(const c of items){const row=document.createElement('div');row.className='check-row '+c.level;const marker=document.createElement('span');marker.className='check-marker';marker.textContent=c.level==='ok'?'✓':c.level==='error'?'×':'!';marker.setAttribute('aria-hidden','true');const content=document.createElement('div'),title=document.createElement('strong'),detail=document.createElement('p');title.textContent=t(c.name);detail.textContent=t(c.message);content.append(title,detail);if(c.plan)content.append(firewallPlan(c.plan));row.append(marker,content);box.append(row);}}
 function link(id,url){const el=$(id);try{const u=new URL(url);if(u.protocol!=='https:')throw Error();el.href=u.href;}catch{el.removeAttribute('href');}}
-async function poll(){try{const s=await api('state');lastState=s;$('#release').textContent=s.release;if(!configInitialized){defaultPlaceholder=s.config.blank_page_html||'';for(const [key,value] of Object.entries(s.config)){if(form.elements[key])form.elements[key].value=value;}configInitialized=true;validateInputs();updateHints();}if(s.status!=='draft'){checkPassed=true;showStage(3);}else showStage(stage);$('#retry').hidden=s.status!=='error';if(s.status!=='draft'){$('#review').hidden=true;config=s.config;}if(s.status!=='draft')progress(s);if(s.result){const r=s.result;$('#result').hidden=false;link('#open',r.url);link('#register',r.invite.URL);$('#invite').textContent=r.invite.Code;$('#expiry').textContent=t("Expires")+' '+new Date(r.invite.ExpiresAt).toLocaleString(i18n.locale);$('#key').textContent=r.keyPath;$('#health').textContent=r.healthy?t("LazGate and HTTPS checks passed."):'';}timer=setTimeout(poll,2000);}catch(e){message(e.message);}}
+let disconnected=false;
+function renderConnection(){
+  const notice=$('#connection');
+  notice.hidden=!disconnected;
+  if(disconnected)notice.textContent=t('Connection to the local SSH launcher was lost. If you closed install.sh or install.cmd, run it again and open the wizard from that window.');
+}
+const ufwLabels={
+  preparing:'Preparing UFW verification.',
+  restore_failed:'The server could not finish restoring UFW. It will retry automatically.',
+  restoring:'SSH verification did not complete. Restoring UFW.',
+  rolled_back:'SSH verification did not complete. UFW was restored.',
+  confirmed:'The launcher verified a new SSH connection. UFW is active.',
+  already_active:'UFW is active.',
+  failed:'UFW preparation failed. See diagnostic.private.log.'
+};
+let countdownEnd=0;
+function renderUFW(){
+  const receipt=lastState?.ufw, el=$('#ufw-result');
+  el.hidden=!receipt;
+  if(!receipt)return;
+  if(receipt.phase==='waiting'||receipt.phase==='preparing'){
+    const left=Math.max(0,Math.ceil((countdownEnd-Date.now())/1000));
+    el.textContent=left?t('Waiting for the launcher to verify a new SSH connection. Time left: {seconds} s.',{seconds:left}):
+      t('SSH verification time has expired. Reconnect to see the recovery result.');
+  }else if(['rolled_back','restoring','restore_failed'].includes(receipt.phase) && receipt.verified?.includes('management_ssh')){
+    const actions={ownership:'Record UFW rule ownership',ssh_key_cleanup:'Remove the temporary SSH key',confirmation:'Save UFW confirmation',ufw_rules:'Verify UFW rules',listener:'Verify listeners',vpn_paths:'VPN connectivity',panel_http:'Panel HTTP',public_https:'Public HTTPS',agent_grpc_tls:'Local agent gRPC TLS'};
+    const recovery={restoring:'Restoring UFW.',rolled_back:'UFW changes were restored.',restore_failed:ufwLabels.restore_failed};
+    el.textContent=[t('The launcher verified a new SSH connection.'),receipt.failed_check?t('Failed step: {step}.',{step:t(actions[receipt.failed_check]||receipt.failed_check)}):'',t(recovery[receipt.phase])].filter(Boolean).join(' ');
+  }else if(receipt.phase==='rolled_back' && receipt.reason==='network_check_failed'){
+    const checks={listener:'TCP/UDP',ufw_rules:'UFW',panel_http:'Panel HTTP',public_https:'Public HTTPS',agent_grpc_tls:'Local agent gRPC TLS',vpn_paths:'VPN connectivity'};
+    el.textContent=t('The {check} check failed. UFW was restored.',{check:t(checks[receipt.failed_check])});
+  }else if(receipt.phase==='rolled_back' && receipt.reason==='apply_failed'){
+    el.textContent=t('UFW activation failed. Its changes were restored.');
+  }else el.textContent=t(ufwLabels[receipt.phase]||receipt.phase);
+  if(receipt.phase==='confirmed' && receipt.verified?.includes('agent_grpc_tls')){
+    el.textContent+=' '+t('Panel HTTP, public HTTPS and the local agent TLS connection with HTTP/2 were verified.');
+  }
+  if(receipt.phase==='rolled_back' && receipt.package_installed){
+    el.textContent+=' '+t('The UFW package installed by the wizard remains installed and inactive.');
+  }
+}
+setInterval(renderUFW,1000);
+let pollGeneration=0;
+async function poll(generation=++pollGeneration){
+  clearTimeout(timer);
+  try{
+    const s=await api('state');
+    if(generation!==pollGeneration)return;
+    if(lastMessage===retryNotice)message('');
+    lastState=s;
+    disconnected=s.launcher_online===false;
+    renderConnection();
+    if(['preparing','waiting'].includes(s.ufw?.phase)){
+      countdownEnd=Date.now()+Math.max(0,s.ufw.deadline-s.server_time)*1000;
+    }
+    renderUFW();
+    if(s.ufw?.plan){
+      const plan=$('#ufw-applied-plan');
+      const key=s.ufw.id+i18n.locale;
+      if(plan.dataset.rendered!==key){
+        plan.querySelector('div').replaceChildren(firewallPlan(s.ufw.plan));
+        plan.dataset.rendered=key;
+      }
+      plan.hidden=false;
+    }
+    $('#release').textContent=s.release;
+    if(!configInitialized){
+      defaultPlaceholder=s.config.blank_page_html||'';
+      for(const [key,value] of Object.entries(s.config)){
+        if(key==='enable_ufw')form.elements.enable_ufw.checked=value===true;
+        else if(form.elements[key])form.elements[key].value=value;
+      }
+      if(s.initial_ufw==='active'||s.initial_ufw==='absent'){
+        $('#ufw-option').hidden=s.initial_ufw==='active';
+        form.elements.enable_ufw.checked=false;
+        const existing=$('#ufw-existing');
+        existing.dataset.i18n=s.initial_ufw==='active'?'UFW is active.':'UFW is not installed. Selecting the option will install the package.';
+        existing.textContent=t(existing.dataset.i18n);
+        existing.hidden=false;
+      }
+      configInitialized=true;
+      validateInputs();
+      updateHints();
+    }
+    if(s.status==='draft'){
+      showStage(stage);
+    }else{
+      checkPassed=true;
+      showStage(3);
+      $('#review').hidden=true;
+      config=s.config;
+      progress(s);
+    }
+    $('#retry').hidden=s.status!=='error';
+    if(s.result){
+      $('#finish').disabled=['preparing','waiting','restoring','restore_failed'].includes(s.ufw?.phase) || s.external_grpc==='checking' || (s.external_grpc==='pending' && s.launcher_online);
+      const r=s.result;
+      $('#result').hidden=false;
+      link('#open',r.url);
+      link('#register',r.invite.URL);
+      $('#invite').textContent=r.invite.Code;
+      $('#expiry').textContent=t("Expires")+' '+new Date(r.invite.ExpiresAt).toLocaleString(i18n.locale);
+      $('#key').textContent=r.keyPath;
+      const grpcMessages={pending:'Waiting for the launcher to check the public gRPC port.',checking:'Checking the public gRPC port from the launcher.',verified:'Public gRPC port 9443 verified (TLS and HTTP/2).',failed:'The launcher could not verify public gRPC port 9443. Check DNS, firewall and TLS.'};
+      $('#retry-grpc').hidden=s.external_grpc!=='failed';
+      const familyList=items=>items.map(f=>'IPv'+f).join(', ');
+      const check=s.grpc_save_error?'Could not save the gRPC check result.':s.grpc_dns_failed?'Could not resolve the panel domain.':Array.isArray(s.grpc_dns)&&!s.grpc_dns.length?'No A or AAAA record for the panel domain.':grpcMessages[s.external_grpc];
+      const details=check?[t(check)+(s.external_grpc_family?' · IPv'+s.external_grpc_family:'')]:[];
+      if(s.grpc_save_error)details.push(s.grpc_save_error);
+      if(r.grpc_families?.length)details.push(t('Server listener: {families}',{families:familyList(r.grpc_families)}));
+      if(Array.isArray(s.grpc_dns)){
+        const records=s.grpc_dns.map(f=>f===4?'A':'AAAA');
+        if(records.length===1)records.push(t(s.grpc_dns[0]===4?'no AAAA record':'no A record'));
+        details.push(t('DNS on the VPS: {records}',{records:records.join(', ')||'—'}));
+      }
+      if(s.grpc_verified?.length)details.push(t('Verified from launcher: {families}',{families:familyList(s.grpc_verified)}));
+      const targets=$('#grpc-targets');
+      const labels={pending:'Waiting for address check',verified:'TLS and HTTP/2 verified',failed:'TLS or HTTP/2 check failed'};
+      targets.replaceChildren(...(s.grpc_targets||[]).map(target=>{
+        const item=document.createElement('li');
+        const family=target.address.includes(':')?'IPv6':'IPv4';
+        item.textContent=family+' · '+target.address+' — '+t(labels[target.status]);
+        return item;
+      }));
+      targets.hidden=!targets.childElementCount;
+      $('#grpc-health').textContent=details.join(' · ');
+      $('#health').textContent=r.healthy?t("LazGate and HTTPS checks passed."):'';
+    }
+  }catch(e){
+    if(generation!==pollGeneration)return;
+    if(transient(e)){
+      message(retryNotice);
+      if(!e.status){disconnected=true;renderConnection();}
+    }else{
+      message(e.message);
+      return;
+    }
+  }
+  timer=setTimeout(()=>poll(generation),2000);
+}
 form.addEventListener('input',()=>{validateInputs();checkPassed=false;for(const e of document.querySelectorAll('[data-error]')){e.textContent='';delete e.dataset.i18n;}updateHints();});
 form.addEventListener('submit',e=>{
   e.preventDefault();message('');validateInputs();if(!form.reportValidity())return;
@@ -113,11 +278,47 @@ async function start(){
   finally{starting=false;showStage(stage);$('#retry').disabled=false;}
 }
 $('#start').onclick=start;$('#retry').onclick=start;
-$('#finish').onclick=async()=>{try{await api('finish',{});clearTimeout(timer);sessionStorage.removeItem('lazgate-installer-session');message("The installer has closed. LazGate is still running.");}catch(e){message(e.message);}};
-async function authenticate(){try{clearTimeout(timer);message('');const secret=location.hash.slice(1);history.replaceState(null,'',location.pathname);if(secret){const s=await api('session',{secret});session=s.session;sessionStorage.setItem('lazgate-installer-session',session);}if(!session)throw Error("Run the local script to access the installer.");await poll();}catch(e){message(e.message);}}
+$('#retry-grpc').onclick=async()=>{
+  const button=$('#retry-grpc');
+  button.disabled=true;
+  try{await api('grpc/retry',{});await poll();}
+  catch(e){message(e.message);}
+  finally{button.disabled=false;}
+};
+$('#finish').onclick=async()=>{try{await api('finish',{});++pollGeneration;clearTimeout(timer);sessionStorage.removeItem('lazgate-installer-session');message("The installer has closed. LazGate is still running.");}catch(e){message(e.message);}};
+let pendingSecret='';
+async function authenticate(){
+  const generation=++pollGeneration;
+  clearTimeout(timer);
+  if(location.hash){
+    pendingSecret=location.hash.slice(1);
+    history.replaceState(null,'',location.pathname+location.search);
+  }
+  try{
+    message('');
+    if(pendingSecret){
+      const result=await api('session',{secret:pendingSecret});
+      if(generation!==pollGeneration)return;
+      pendingSecret='';
+      session=result.session;
+      sessionStorage.setItem('lazgate-installer-session',session);
+    }
+    if(!session)throw Error('Run the local script to access the installer.');
+    await poll(generation);
+  }catch(e){
+    if(generation!==pollGeneration)return;
+    if(pendingSecret && transient(e)){
+      message(retryNotice);
+      timer=setTimeout(authenticate,2000);
+    }else{
+      pendingSecret='';
+      message(e.message);
+    }
+  }
+}
 window.addEventListener('hashchange',authenticate);
 function renderLanguage(){
-  i18n.render();validateInputs();updateHints();checks(lastChecks);message(lastMessage);
+  i18n.render();renderConnection();validateInputs();updateHints();checks(lastChecks);message(lastMessage);
   if(config)summary(config);
   showStage(stage);renderCheckState();
   if(lastState&&lastState.status!=='draft')progress(lastState);

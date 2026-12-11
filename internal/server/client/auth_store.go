@@ -1,6 +1,7 @@
 package client
 
 import (
+	"laz/internal/common/digest"
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
 	"laz/internal/server/common/sessionstreams"
@@ -8,10 +9,10 @@ import (
 
 // AuthStore declares the persistence operations required by this consumer.
 type AuthStore interface {
-	ListAuthRecoveryCodes(util.UUID) []model.AuthRecoveryCode
-	MarkAuthRecoveryCodeUsed(util.UUID) (model.AuthRecoveryCode, error)
+	IssueRecoveryCode(util.UUID, digest.SHA256) error
+	RecoverUserPassword(model.AuthSession, digest.SHA256, digest.SHA256, string) (model.AuthSession, error)
 	RevokeAuthSessionsByIdentityID(util.UUID) error
-	CreateAuthCredential(model.AuthCredential) (model.AuthCredential, error)
+	SetInitialUserPassword(model.AuthSession, string, digest.SHA256) (model.AuthSession, error)
 	CreateAuthIdentity(model.AuthIdentity) (model.AuthIdentity, error)
 	CreateAuthSession(model.AuthSession) (model.AuthSession, error)
 	FindActiveUserIdentityByUserID(userID util.UUID) (model.AuthIdentity, error)

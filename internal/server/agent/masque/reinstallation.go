@@ -15,6 +15,7 @@ func ReinstallationSeed(id, initiator util.UUID, seed json.RawMessage) (util.UUI
 	}
 	// Do not inherit the source operation's input authority.
 	s.InputEdited = false
+	s.Input.EnableUFW = false
 	s.Replaces = s.InstallationID
 	s.InstallationID = util.New()
 	s.OperationID = id

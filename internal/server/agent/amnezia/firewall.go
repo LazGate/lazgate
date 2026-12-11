@@ -3,6 +3,7 @@ package amnezia
 import (
 	"context"
 	"fmt"
+	"laz/internal/common/hostfirewall"
 	awgconfig "laz/internal/common/protocol/amnezia/config"
 	"laz/internal/server/common/model"
 	"net/netip"
@@ -44,7 +45,7 @@ func (i *Installer) prepareInstallUFW(ctx context.Context, s AWGState, run provi
 		return nil
 	}
 	policy, err := provisioning.ObserveUFWForApply(ctx, run)
-	if err != nil || policy.Mode == firewall.UFWAbsent {
+	if err != nil || policy.Mode != firewall.UFWActive {
 		return err
 	}
 	network, err := netip.ParsePrefix(s.Input.Subnet)
@@ -65,7 +66,7 @@ func (i *Installer) prepareInstallUFW(ctx context.Context, s AWGState, run provi
 }
 
 func awgRoutes(ctx context.Context, run provisioning.RunCommand, networks []netip.Prefix) ([]firewall.Flow, error) {
-	return provisioning.ParticipantVPNTransit(ctx, run, "awg0", networks)
+	return hostfirewall.ParticipantVPNTransit(ctx, run, "awg0", networks)
 }
 
 func awgNetworks(c model.AmneziaWGNodeConfig) ([]netip.Prefix, error) {

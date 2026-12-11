@@ -110,3 +110,85 @@ it.each(['request', 'session'])('cancels a request when its %s is stopped', asyn
 
   await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
 });
+
+it('discards a summary that arrives after logout', async () => {
+  setup();
+  let deliver!: (value: Response) => void;
+  const late = new Promise<Response>(resolve => { deliver = resolve });
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/session/configs')) return late;
+    return Response.json(url.endsWith('/configs') ? { challenge, pow_difficulty: 18 } : {});
+  }));
+  session = createClientSession('portal');
+  session.strong.value = true;
+  const summary = session.loadSummary();
+  await session.logout();
+  deliver(Response.json({ user: { id: 'previous-user' } }));
+  await expect(summary).rejects.toMatchObject({ name: 'AbortError' });
+  expect(session.summary.value).toBeUndefined();
+  expect(session.strong.value).toBe(false);
+});
+
+it.each([['setup', '/session/configs'], ['recover', '/session/preferences']] as const)('delivers the %s code before %s and retries only the read', async (mode, failedPath) => {
+  const mutation = mode === 'setup' ? '/password/setup' : '/recover';
+  setup();
+  vi.useFakeTimers();
+  try {
+    let fail!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { fail = resolve });
+    let reads = 0;
+    const fetch = vi.fn(async (url: string) => {
+      if (url.endsWith(mutation)) return Response.json({ recovery_code: 'new-code', csrf_token: 'csrf' });
+      if (url.endsWith(failedPath) && ++reads === 1) return pending;
+      return Response.json(url.endsWith('/session/configs') ? { user: { id: 'user' } } : {});
+    });
+    vi.stubGlobal('fetch', fetch);
+    session = createClientSession('portal');
+    expect(await session.authorize(mode, 'pass', 'old-code')).toBe('new-code');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toBe(1);
+    fail(new Response('{}', { status: 503 }));
+    await vi.advanceTimersByTimeAsync(3001);
+    expect(reads).toBe(2);
+    expect(fetch.mock.calls.filter(([url]) => url.endsWith(mutation))).toHaveLength(1);
+    expect(session.summary.value?.user.id).toBe('user');
+  } finally { session?.stop(); vi.useRealTimers() }
+});
+
+it('delivers the rotation result after a background 401 clears the session', async () => {
+  setup();
+  let deliver!: (response: Response) => void;
+  let rotationSignal!: AbortSignal;
+  const fetch = vi.fn(async (url: string, options: RequestInit) => {
+    if (url.endsWith('/session/recovery-code')) {
+      rotationSignal = options.signal!;
+      return new Promise<Response>(resolve => { deliver = resolve });
+    }
+    if (url.endsWith('/session/configs')) return new Response('{}', { status: 401 });
+    return Response.json({ challenge, pow_difficulty: 18 });
+  });
+  vi.stubGlobal('fetch', fetch);
+  session = createClientSession('portal');
+  session.strong.value = true;
+  const rotation = session.rotateRecovery();
+  await expect(session.loadSummary()).rejects.toMatchObject({ status: 401 });
+  expect(rotationSignal.aborted).toBe(false);
+  deliver(Response.json({ recovery_code: 'rotated-code' }));
+  expect(await rotation).toBe('rotated-code');
+  expect(session.strong.value).toBe(false);
+  expect(session.summary.value).toBeUndefined();
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/client/v1/session/recovery-code', '/client/v1/session/configs', '/client/v1/configs',
+  ]);
+});
+
+it('discards a late recovery code when the cabinet is closed', async () => {
+  setup();
+  let deliver!: (response: Response) => void;
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { deliver = resolve })));
+  session = createClientSession('portal');
+  const rotation = session.rotateRecovery();
+  session.stop();
+  deliver(Response.json({ recovery_code: 'rotated-code' }));
+  await expect(rotation).rejects.toMatchObject({ name: 'AbortError' });
+});

@@ -242,6 +242,34 @@ class HostTests(unittest.TestCase):
             host.final_cleanup({'components': {}})
             remove.assert_not_called()
 
+    def test_panel_uses_go_masque_consumers_without_tomllib(self):
+        import sys
+        with patch.dict(sys.modules, tomllib=None), patch.object(host,'present',side_effect=lambda path:path=='/etc/masque/masque.toml'), patch.object(host,'run',return_value=''), patch.object(host,'registry',return_value={'components':{}}):
+            self.assertEqual(host.remaining_ufw_listener_consumer('panel',9443,'tcp',masque_checked=True),'')
+
+    @unittest.skipUnless(os.geteuid()==0, 'requires root-owned recovery receipt')
+    def test_cleanup_requires_finished_firewall_even_with_install_marker(self):
+        import uuid
+        name=str(uuid.uuid4())
+        work=pathlib.Path(self.temp.name,'provisioning')
+        directory=work/name/'firewall'
+        directory.mkdir(parents=True,mode=0o700)
+        receipt=directory/'ufw.json'
+        with patch.object(host,'PROVISIONING_ROOT',str(work)):
+            for marked in (False,True):
+                if marked:(directory.parent/'done').touch()
+                for phase in ('waiting','restoring','restore_failed','confirmed','rolled_back'):
+                    receipt.write_text(json.dumps(dict(operation=name,phase=phase)))
+                    if phase in ('confirmed','rolled_back'):
+                        host.provisioning_cleanup_units()
+                    else:
+                        with self.assertRaisesRegex(RuntimeError,'unfinished firewall'):
+                            host.provisioning_cleanup_units()
+                (directory/'foreign').touch()
+                with self.assertRaisesRegex(RuntimeError,'remaining firewall'):
+                    host.provisioning_cleanup_units()
+                (directory/'foreign').unlink()
+
     def test_provisioning_artifacts_and_unknown_data(self):
         import uuid
         work = pathlib.Path(self.temp.name, 'provisioning')

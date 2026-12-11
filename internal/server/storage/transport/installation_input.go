@@ -91,6 +91,19 @@ func (s *Store) EditInstallationInput(ctx context.Context, id, attempt util.UUID
 		}
 		saved.Message = p.Inner
 	}
+	if strings.HasSuffix(saved.Message.Type, ".bootstrap") {
+		var job operations.BootstrapJob
+		if err = json.Unmarshal(saved.Message.Payload, &job); err != nil {
+			return err
+		}
+		snapshot, err := json.Marshal(job.Snapshot)
+		if err != nil {
+			return err
+		}
+		if _, err = s.execTx(ctx, tx, s.bind("update server_operations set snapshot=? where id=?"), string(snapshot), id); err != nil {
+			return err
+		}
+	}
 	raw, err = json.Marshal(saved)
 	if err != nil {
 		return err

@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import runpy
 from pathlib import Path
 import subprocess
 import tempfile
@@ -48,6 +49,98 @@ class RunnerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             r.validate({'unknown': 1})
 
+    def test_web_firewall_choice_and_plan_survive_console_resume(self):
+        plan = dict(policies=dict(incoming='DROP', outgoing='ACCEPT', routed='DROP'), changes=[], entries=[])
+        checked = dict(config=dict(r.defaults(), enable_ufw=True), fields={},
+                       checks=[dict(name='UFW', level='ok', mode='inactive', plan=plan)])
+        with patch.object(self.op, 'prepare', return_value=checked):
+            with self.assertRaisesRegex(ValueError, 'plan changed'):
+                self.op.confirm(checked['config'], 'stale-review')
+            self.assertEqual(self.op.state['status'], 'draft')
+            self.op.confirm(checked['config'], r.ufw_review(checked['checks'][0]))
+        terminal = io.StringIO()
+        self.op.interactive(terminal, reader=io.StringIO('no\n'))
+        self.assertIn('В веб-мастере выбрано включение UFW', terminal.getvalue())
+        self.op.confirm({'enable_ufw': False})
+        self.assertTrue(self.op.state['config']['enable_ufw'])
+        self.assertEqual(self.op.state['ufw_selection']['plan'], plan)
+
+    def test_partial_awg_rollback_keeps_surviving_rules(self):
+        repair = runpy.run_path(str(r.ASSETS / 'ufw_transaction.py'))['native_repair_commands']
+        marker = {'/etc/lazgate-amnezia-ufw'}
+        first = '-A INPUT -p udp -m udp --dport 123 -m comment --comment lazgate-awg -j ACCEPT'
+        last = first.replace('123', '124')
+        hook = '-A INPUT -j ufw-before-input'
+        foreign = '-A INPUT -j LOG'
+        baseline = [first, hook, last]
+        for current in ([foreign, hook], [foreign, hook, last], [first, foreign, hook]):
+            with self.subTest(current=current):
+                live = list(current)
+                for command in repair(baseline, live, 4, marker):
+                    operation, chain, pos, rule = command.split(' ', 3)
+                    self.assertEqual(operation, '-I')
+                    live.insert(int(pos)-1, '-A '+chain+' '+rule)
+                self.assertEqual([line for line in live if line != foreign], baseline)
+                self.assertEqual([line for line in live if line in current], current)
+                self.assertEqual(repair(baseline, live, 4, marker), [])
+                self.assertEqual(repair(baseline, current, 4, set()), [])
+
+    def test_active_panel_preflight_rejects_missing_grpc_without_opt_in(self):
+        import types
+        from unittest.mock import Mock
+        config = dict(domain='panel.test')
+        failure = 'IPv6 incoming tcp/9443: missing permission'
+        active = types.SimpleNamespace(active_panel_plan=Mock(side_effect=RuntimeError(failure)))
+        with patch.dict('sys.modules', ufw_activation=active), patch.object(self.op, 'phase'), \
+                patch.object(r.subprocess, 'run', return_value=subprocess.CompletedProcess([],0,'UFW: active')):
+            for console in (None, io.StringIO()):
+                self.op.console = console
+                report = self.op.prepare(config)
+                self.assertEqual(report['checks'][-1], dict(name='UFW', level='error', message=failure))
+                with self.assertRaisesRegex(ValueError, '9443'):
+                    self.op.confirm(config)
+                self.assertEqual(self.op.state['status'], 'draft')
+                active.active_panel_plan.assert_called_with(self.op.release, console is not None)
+
+    def test_concurrent_authorized_keys_append(self):
+        import base64, types
+        probe = runpy.run_path(str(r.ASSETS/'probe_key.py'))
+        account = types.SimpleNamespace(pw_dir=self.temp.name,pw_uid=os.geteuid())
+        directory = self.directory/'.ssh'
+        directory.mkdir(mode=0o700)
+        keys = directory/'authorized_keys'
+        keys.write_bytes(b'original-admin-key\n')
+        keys.chmod(0o600)
+        class AppendDuringRead(io.FileIO):
+            def read(inner):
+                original = super().read()
+                with keys.open('ab') as admin:
+                    admin.write(b'simultaneous-admin-key\n')
+                return original
+        raw = bytes.fromhex('0000000b')+b'ssh-ed25519'+bytes.fromhex('00000020')+bytes(32)
+        record=dict(public='ssh-ed25519 '+base64.b64encode(raw).decode(),id='44444444-4444-4444-8444-444444444444',deadline=2000000000,challenge='a'*64)
+        with patch.object(probe['pwd'],'getpwuid',return_value=account), patch.object(os,'fdopen',side_effect=lambda fd,*args,**kw:AppendDuringRead(fd,'r+')):
+            probe['update']('add',record)
+        original, admin, grant = keys.read_bytes().splitlines()
+        self.assertEqual((original,admin),(b'original-admin-key',b'simultaneous-admin-key'))
+        self.assertTrue(grant.endswith(('ufw-check-'+record['id']).encode()))
+
+    def test_ownership_failure_preserves_ssh_proof(self):
+        import contextlib, sys, time
+        with patch.object(sys, 'path', [str(r.ASSETS), *sys.path]):
+            import ufw_activation as ufw
+        receipt = dict(id='attempt', challenge='proof', phase='waiting', deadline=time.time()+120,
+                       active_digest='digest', connection='peer', panel_running=False)
+        with patch.object(ufw.life, 'locked', contextlib.nullcontext), patch.object(ufw, 'read', return_value=receipt), \
+                patch.object(ufw, 'mode', return_value='active'), patch.object(ufw, 'command'), \
+                patch.object(ufw.txn, 'verify_listeners'), patch.object(ufw.txn, 'configuration_digest', return_value='digest'), \
+                patch.object(ufw.txn, 'publish_ownership', side_effect=RuntimeError('ownership error')), patch.object(ufw, 'restore') as restore:
+            with self.assertRaisesRegex(RuntimeError,'ownership error'):
+                ufw.confirm('attempt','proof')
+            restore.assert_called_once_with(receipt)
+        self.assertEqual(receipt['verified'], ['management_ssh'])
+        self.assertEqual(receipt['failed_check'], 'ownership')
+
     def test_native_receives_installer_release_not_environment_override(self):
         with patch.dict(os.environ, {'LAZ_VERSION': 'v9.9.9', 'LAZ_INSTALLER_RELEASE': 'v9.9.9'}):
             with patch.object(r.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run:
@@ -78,6 +171,17 @@ class RunnerTest(unittest.TestCase):
             child.communicate('done\n', timeout=5)
         next_owner = r.Operation(directory)
         next_owner.close()
+
+    def test_firewall_activation_precedes_download_and_services(self):
+        self.confirm()
+        self.op.state['config']['enable_ufw'] = True
+        calls = []
+        with patch.object(self.op, 'phase', side_effect=lambda name, config: calls.append(name)), \
+                patch.object(self.op, 'activate_firewall', side_effect=lambda: calls.append('ufw')), \
+                patch.object(self.op, 'result', return_value={}), patch('sys.stdout', io.StringIO()):
+            self.op.run()
+            self.op.run()
+        self.assertEqual(calls, ['reserve', 'packages', 'ufw', 'download', 'files', 'services', 'health'])
 
     def test_retry_progress_and_protected_result(self):
         self.confirm()
@@ -164,6 +268,15 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(result['invite'], invite)
         self.assertEqual(result['url'], 'https://test.example/private/login')
         self.assertNotIn('DO_NOT_PRINT', json.dumps(result))
+        import types
+        from unittest.mock import Mock
+        (self.directory/'launcher.json').write_text('{}')
+        probe = types.SimpleNamespace(BINARY='installer',command=Mock(side_effect=subprocess.CalledProcessError(1,'probe')))
+        self.confirm()
+        with patch.dict('sys.modules',ufw_activation=probe), patch.object(r,'ROOT',root), patch.object(self.op,'phase'), patch('sys.stdout',io.StringIO()):
+            self.op.run()
+        self.assertEqual(self.op.state['steps'][-1]['error'],'Could not inspect public gRPC listeners')
+
 
 
 if __name__ == '__main__':

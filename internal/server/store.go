@@ -31,6 +31,7 @@ import (
 // Each service and HTTP application receives only its own contract.
 type Store interface {
 	updates.Store
+	ListAdminIdentityProfiles() []model.AdminIdentityProfile
 	ListAdminIdentityProfilesChecked() ([]model.AdminIdentityProfile, error)
 	ListAmneziaWGAssignedIPv4(util.UUID) ([]string, error)
 	AgentInstallationStore

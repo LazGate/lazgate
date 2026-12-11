@@ -13,6 +13,29 @@ import (
 
 var ErrNetworkInspection = errors.New("Не удалось проверить сеть VPN-сервера")
 
+type expectedInstallationKey struct{}
+
+// VerifyManagementExchange sends a read-only request with a new command ID over
+// the authenticated stream belonging to the installation discovered on the VPS.
+func VerifyManagementExchange(ctx context.Context, requester RuntimeRequester, node, installation util.UUID) error {
+	if installation.IsZero() {
+		return ErrNetworkInspection
+	}
+	ctx, cancel := context.WithTimeout(context.WithValue(ctx, expectedInstallationKey{}, installation), 10*time.Second)
+	defer cancel()
+	for {
+		_, err := InspectNetwork(ctx, requester, node, false)
+		if !errors.Is(err, ErrAgentNodeNotConnected) && !errors.Is(err, ErrAgentSessionReplaced) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
 func InspectNetwork(ctx context.Context, requester RuntimeRequester, node util.UUID, checkIPv6 bool) (networkprobe.Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

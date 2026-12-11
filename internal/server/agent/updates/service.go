@@ -25,6 +25,7 @@ type Store interface {
 	GetAmneziaWGNodeConfig(util.UUID) (model.AmneziaWGNodeConfig, error)
 }
 type Service struct {
+	AgentExchange     provisioning.AgentExchange
 	ReleaseCompleted  chan struct{}
 	catalogChecksOnce sync.Once
 	catalogChecks     chan chan error

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"laz/internal/server/common/storageerrors"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -20,7 +21,17 @@ import (
 	"laz/internal/server/common/sessionstreams"
 )
 
-type Auth struct{ store AuthStore }
+type Auth struct {
+	store AuthStore
+	// Serialize password changes and password-based login for each user.
+	passwordLocks [64]sync.Mutex
+}
+
+func (a *Auth) lockPassword(id util.UUID) func() {
+	mu := &a.passwordLocks[int(id[0])%len(a.passwordLocks)]
+	mu.Lock()
+	return mu.Unlock
+}
 
 func NewAuth(st AuthStore) *Auth { return &Auth{store: st} }
 
@@ -96,9 +107,10 @@ func HasRequiredUserPasswordComposition(password string) bool {
 	return hasLetter && hasDigit && hasSymbol
 }
 
-func (a *Auth) SetupStrongUser(user model.User, password string) (StrongTokens, model.AuthIdentity, model.AuthSession, error) {
+func (a *Auth) SetupStrongUser(user model.User, password string) (StrongTokens, string, model.AuthSession, error) {
+	defer a.lockPassword(user.ID)()
 	if err := a.ValidateUserPassword(user.Username, password); err != nil {
-		return StrongTokens{}, model.AuthIdentity{}, model.AuthSession{}, err
+		return StrongTokens{}, "", model.AuthSession{}, err
 	}
 	identity, err := a.store.FindActiveUserIdentityByUserID(user.ID)
 	if errors.Is(err, storageerrors.ErrNotFound) {
@@ -110,36 +122,39 @@ func (a *Auth) SetupStrongUser(user model.User, password string) (StrongTokens, 
 		})
 	}
 	if err != nil {
-		return StrongTokens{}, model.AuthIdentity{}, model.AuthSession{}, err
+		return StrongTokens{}, "", model.AuthSession{}, err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		return StrongTokens{}, model.AuthIdentity{}, model.AuthSession{}, err
+		return StrongTokens{}, "", model.AuthSession{}, err
 	}
-	credential, err := a.store.GetAuthCredential(identity.ID, model.AuthCredentialTypePassword)
-	if errors.Is(err, storageerrors.ErrNotFound) {
-		_, err = a.store.CreateAuthCredential(model.AuthCredential{IdentityID: identity.ID, Type: model.AuthCredentialTypePassword, SecretHash: string(hash), Status: model.StatusActive})
-	} else if err == nil {
-		credential.SecretHash = string(hash)
-		credential.FailedAttempts = 0
-		credential.LockedUntil = time.Time{}
-		credential.Status = model.StatusActive
-		_, err = a.store.UpdateAuthCredential(credential)
-	}
+	code, codeHash, err := NewStrongRecoveryCode()
 	if err != nil {
-		return StrongTokens{}, model.AuthIdentity{}, model.AuthSession{}, err
+		return StrongTokens{}, "", model.AuthSession{}, err
 	}
-	return a.CreateStrongSession(identity, user.ID)
+	tokens, session, err := newStrongSession(identity.ID, user.ID)
+	if err != nil {
+		return StrongTokens{}, "", model.AuthSession{}, err
+	}
+	session, err = a.store.SetInitialUserPassword(session, string(hash), codeHash)
+	if err != nil {
+		return StrongTokens{}, "", model.AuthSession{}, err
+	}
+	return tokens, code, session, nil
 }
 
 func (a *Auth) LoginStrongUser(user model.User, password string) (StrongTokens, model.AuthIdentity, model.AuthSession, error) {
+	defer a.lockPassword(user.ID)()
 	identity, err := a.store.FindActiveUserIdentityByUserID(user.ID)
 	if err != nil {
 		return StrongTokens{}, model.AuthIdentity{}, model.AuthSession{}, err
 	}
 	credential, err := a.store.GetAuthCredential(identity.ID, model.AuthCredentialTypePassword)
-	if err != nil || credential.Status != model.StatusActive {
+	if err != nil {
 		return StrongTokens{}, model.AuthIdentity{}, model.AuthSession{}, err
+	}
+	if credential.Status != model.StatusActive {
+		return StrongTokens{}, model.AuthIdentity{}, model.AuthSession{}, ClientAuthErrInvalid{}
 	}
 	if !credential.LockedUntil.IsZero() && time.Now().UTC().Before(credential.LockedUntil) {
 		return StrongTokens{}, model.AuthIdentity{}, model.AuthSession{}, ClientAuthErrLocked{}
@@ -155,21 +170,25 @@ func (a *Auth) LoginStrongUser(user model.User, password string) (StrongTokens, 
 	credential.FailedAttempts = 0
 	credential.LockedUntil = time.Time{}
 	_, _ = a.store.UpdateAuthCredential(credential)
-	return a.CreateStrongSession(identity, user.ID)
+	tokens, session, err := newStrongSession(identity.ID, user.ID)
+	if err == nil {
+		session, err = a.store.CreateAuthSession(session)
+	}
+	return tokens, identity, session, err
 }
 
-func (a *Auth) CreateStrongSession(identity model.AuthIdentity, userID util.UUID) (StrongTokens, model.AuthIdentity, model.AuthSession, error) {
+func newStrongSession(identityID, userID util.UUID) (StrongTokens, model.AuthSession, error) {
 	raw, err := accesstoken.New()
 	if err != nil {
-		return StrongTokens{}, model.AuthIdentity{}, model.AuthSession{}, err
+		return StrongTokens{}, model.AuthSession{}, err
 	}
 	refresh, err := accesstoken.New()
 	if err != nil {
-		return StrongTokens{}, model.AuthIdentity{}, model.AuthSession{}, err
+		return StrongTokens{}, model.AuthSession{}, err
 	}
 	now := time.Now().UTC()
-	session, err := a.store.CreateAuthSession(model.AuthSession{IdentityID: identity.ID, UserID: userID, TokenHash: raw.Hash(), RefreshTokenHash: refresh.Hash(), RefreshExpiresAt: now.Add(StrongRefreshTTL), RefreshAbsoluteUntil: now.Add(StrongRefreshAbsoluteTTL), Status: model.StatusActive, ExpiresAt: now.Add(StrongSessionTTL)})
-	return StrongTokens{Access: raw, Refresh: refresh}, identity, session, err
+	session := model.AuthSession{IdentityID: identityID, UserID: userID, TokenHash: raw.Hash(), RefreshTokenHash: refresh.Hash(), RefreshExpiresAt: now.Add(StrongRefreshTTL), RefreshAbsoluteUntil: now.Add(StrongRefreshAbsoluteTTL), Status: model.StatusActive, ExpiresAt: now.Add(StrongSessionTTL)}
+	return StrongTokens{Access: raw, Refresh: refresh}, session, nil
 }
 
 func (a *Auth) StrongContextFromSession(session model.AuthSession) (StrongAuthContext, bool) {

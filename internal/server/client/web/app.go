@@ -6,8 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-chi/httprate"
-
 	accesstoken "laz/internal/common/security/token"
 	"laz/internal/common/util"
 
@@ -67,13 +65,6 @@ func New(config Config) *App {
 		applicationSettings:          config.ApplicationSettings,
 		appName:                      config.AppName,
 	}
-}
-
-func (a *App) limitByIP(limit int) func(http.Handler) http.Handler {
-	if !a.rateLimits.Enabled {
-		return func(next http.Handler) http.Handler { return next }
-	}
-	return httprate.LimitByIP(limit, time.Minute)
 }
 
 func (a *App) connectPage(w http.ResponseWriter, r *http.Request) {
@@ -175,7 +166,7 @@ func (a *App) configs(w http.ResponseWriter, r *http.Request) {
 	policy := a.clientSelfService.EffectivePolicy(token.UserID)
 	payload["policy"] = EffectivePolicyItem(policy)
 	payload["nodes"] = a.allowedNodeViews(policy)
-	payload["pin_enabled"] = a.pinEnabled(token.UserID)
+	payload["pin_enabled"] = a.hasStrongPasswordCredential(token.UserID)
 	payload["csrf_token"] = csrfToken
 	httpx.JSON(w, http.StatusOK, payload)
 }
@@ -192,10 +183,6 @@ func (a *App) allowedNodeViews(policy model.EffectiveConnectionPolicy) []Node {
 		}
 	}
 	return items
-}
-
-func (a *App) pinEnabled(userID util.UUID) bool {
-	return a.hasStrongPasswordCredential(userID)
 }
 
 func (a *App) hasStrongPasswordCredential(userID util.UUID) bool {

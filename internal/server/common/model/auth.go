@@ -3,7 +3,6 @@ package model
 import (
 	"time"
 
-	digest "laz/internal/common/digest"
 	"laz/internal/common/util"
 )
 
@@ -43,14 +42,4 @@ type AuthCredential struct {
 	Status         Status
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
-}
-
-type AuthRecoveryCode struct {
-	ID         util.UUID
-	IdentityID util.UUID
-	CodeHash   digest.SHA256
-	Status     Status
-	UsedAt     time.Time
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
 }

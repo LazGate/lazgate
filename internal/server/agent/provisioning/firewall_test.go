@@ -32,7 +32,7 @@ func TestBootstrapRechecksAcceptedUFWPolicy(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			err := recheckUFWPolicy(ctx, func(_ context.Context, script string) (string, error) {
-				if script != firewall.InspectUFWFingerprint {
+				if script != firewall.InspectActiveUFWFingerprint {
 					t.Fatalf("unexpected operation %q", script)
 				}
 				return tt.output, tt.runError

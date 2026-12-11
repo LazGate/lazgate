@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"laz/internal/common/util"
+	"laz/internal/server/common/model"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -131,5 +132,32 @@ func TestBootstrapTerminalAndFallback(t *testing.T) {
 				t.Fatal("fallback path not logged")
 			}
 		})
+	}
+}
+
+type unavailableBootstrapStore struct {
+	profiles, lookup, revoke error
+}
+
+func (s unavailableBootstrapStore) ListAdminIdentityProfilesChecked() ([]model.AdminIdentityProfile, error) {
+	return nil, s.profiles
+}
+func (s unavailableBootstrapStore) FindActiveSystemOwnerInvite(time.Time) (model.AdminInvite, error) {
+	return model.AdminInvite{}, s.lookup
+}
+func (s unavailableBootstrapStore) RevokeAdminInvite(util.UUID) (model.AdminInvite, error) {
+	return model.AdminInvite{}, s.revoke
+}
+
+func TestBootstrapRequiresSuccessfulOwnershipChecks(t *testing.T) {
+	failure := errors.New("storage unavailable")
+	for _, st := range []unavailableBootstrapStore{{profiles: failure}, {lookup: failure}, {revoke: failure}} {
+		_, created, err := EnsureBootstrapOwnerInvite(st, func(model.AdminRole, time.Duration, string, util.UUID, string) (BootstrapInvite, error) {
+			t.Fatal("issued owner invitation after a storage failure")
+			return BootstrapInvite{}, nil
+		})
+		if created || !errors.Is(err, failure) {
+			t.Fatalf("created=%v err=%v", created, err)
+		}
 	}
 }

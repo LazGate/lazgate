@@ -14,16 +14,27 @@ import (
 // active filter tables. Its raw output is for the planner, not the GUI.
 const InspectUFWPolicy = InspectUFW + `set -eu
 test "$ufw_state" != absent || exit 0
-test "$(id -u)" = 0 || { echo 'UFW policy inspection requires root' >&2; exit 1; }
-ufw_addresses6=$(ip -6 -o address show scope global)
+` + inspectUFWRuleTables
+
+// InspectActiveUFWPolicy skips dormant configuration during normal installation.
+const InspectActiveUFWPolicy = InspectUFW + `set -eu
+test "$ufw_state" = active || exit 0
+` + inspectUFWRuleTables
+
+const InspectPublicIPv6 = `ufw_addresses6=$(ip -6 -o address show scope global)
 ufw_global6=$(printf '%s\n' "$ufw_addresses6" | awk 'NF && $2 != "awg0" && $2 != "masque0" && $2 != "lz-awg-out"')
 if test -n "$ufw_global6"; then printf '%s\n' 'GLOBAL6: yes'; else printf '%s\n' 'GLOBAL6: no'; fi
-ufw_ipv6=$(awk -F= '/^[[:space:]]*IPV6[[:space:]]*=/ {gsub(/[[:space:]]/, "", $2); print $2}' /etc/default/ufw)
+`
+
+const inspectUFWRuleTables = `test "$(id -u)" = 0 || { echo 'UFW policy inspection requires root' >&2; exit 1; }
+` + InspectPublicIPv6 + `ufw_ipv6=$(awk -F= '/^[[:space:]]*IPV6[[:space:]]*=/ {gsub(/[[:space:]]/, "", $2); print $2}' /etc/default/ufw)
 case "$ufw_ipv6" in yes|no) ;; *) echo 'Cannot determine UFW IPv6 support from /etc/default/ufw' >&2; exit 1;; esac
 printf 'IPV6: %s\n' "$ufw_ipv6"
-ufw_output=$(awk -F= '/^[[:space:]]*DEFAULT_OUTPUT_POLICY[[:space:]]*=/ {gsub(/[[:space:]"]/, "", $2); gsub(sprintf("%c", 39), "", $2); print $2}' /etc/default/ufw)
-case "$ufw_output" in ACCEPT|DROP|REJECT) ;; *) echo 'Cannot determine UFW default output policy' >&2; exit 1;; esac
-printf 'OUTPUT: %s\n' "$ufw_output"
+for chain in INPUT OUTPUT FORWARD; do
+ policy=$(awk -F= -v key="DEFAULT_${chain}_POLICY" '$1 ~ ("^[[:space:]]*" key "[[:space:]]*$") {gsub(/[[:space:]"]/, "", $2); gsub(sprintf("%c", 39), "", $2); print $2}' /etc/default/ufw)
+ case "$policy" in ACCEPT|DROP|REJECT) ;; *) echo "Cannot determine UFW default $chain policy" >&2; exit 1;; esac
+ printf '%s: %s\n' "$chain" "$policy"
+done
 printf '%s\n' '--- config'
 sha256sum /etc/default/ufw /etc/ufw/ufw.conf /etc/ufw/before.rules /etc/ufw/after.rules
 for path in /etc/ufw/before6.rules /etc/ufw/after6.rules /etc/ufw/before.init /etc/ufw/after.init /etc/ufw/sysctl.conf; do
@@ -60,11 +71,12 @@ type familyPolicy struct {
 }
 
 type UFWPolicy struct {
-	Mode        UFWMode
-	IPv6        bool
-	GlobalIPv6  bool
-	Fingerprint [32]byte
-	families    map[Family]familyPolicy
+	ConfiguredDefaults map[Direction]string
+	Mode               UFWMode
+	IPv6               bool
+	GlobalIPv6         bool
+	Fingerprint        [32]byte
+	families           map[Family]familyPolicy
 }
 
 // ParseUFWPolicy rejects truncated reports and distinguishes an unavailable
@@ -94,13 +106,19 @@ func ParseUFWPolicy(raw string) (UFWPolicy, error) {
 			break
 		}
 		result.IPv6 = ipv6 == "IPV6: yes"
-		var configuredOutput string
-		if strings.HasPrefix(sections, "OUTPUT: ") {
-			configuredOutput, sections, _ = strings.Cut(strings.TrimPrefix(sections, "OUTPUT: "), "\n")
-			switch configuredOutput {
+		result.ConfiguredDefaults = make(map[Direction]string)
+		for _, direction := range []Direction{Incoming, Outgoing, Routed} {
+			prefix := rootChain(direction) + ": "
+			if !strings.HasPrefix(sections, prefix) {
+				continue
+			}
+			var value string
+			value, sections, _ = strings.Cut(strings.TrimPrefix(sections, prefix), "\n")
+			switch value {
 			case "ACCEPT", "DROP", "REJECT":
+				result.ConfiguredDefaults[direction] = value
 			default:
-				return UFWPolicy{}, fmt.Errorf("invalid configured UFW output policy")
+				return UFWPolicy{}, fmt.Errorf("invalid configured UFW %s policy", rootChain(direction))
 			}
 		}
 		result.families = make(map[Family]familyPolicy)
@@ -136,7 +154,7 @@ func ParseUFWPolicy(raw string) (UFWPolicy, error) {
 			// Netfilter can represent a terminal UFW REJECT via a chain
 			// rather than the root policy. Neither a persistent restriction
 			// nor a stricter running kernel should be treated as allow.
-			if configuredOutput != "" && configuredOutput != "ACCEPT" {
+			if configuredOutput := result.ConfiguredDefaults[Outgoing]; configuredOutput != "" && configuredOutput != "ACCEPT" {
 				defaults[Outgoing] = configuredOutput
 			}
 			_, savedText, _ := strings.Cut(parts[i+2], "\n")
@@ -185,47 +203,13 @@ func (p UFWPolicy) RestrictedOutput() bool {
 	return false
 }
 
+// HasRuleTables reports whether the observation includes a rule inventory.
+func (p UFWPolicy) HasRuleTables() bool { return len(p.families) > 0 }
+
 // RuleFileDigest binds an operation to the exact persistent rules it planned.
 func (p UFWPolicy) RuleFileDigest(family Family) ([32]byte, bool) {
 	policy, ok := p.families[family]
 	return policy.fileDigest, ok
-}
-
-// WithoutListener projects the policy after removing an exact CLI listener.
-// The caller must independently verify its ownership with the host executor.
-func (p UFWPolicy) WithoutListener(flow Flow) (UFWPolicy, error) {
-	family, ok := p.families[flow.Family]
-	if !ok {
-		return p, fmt.Errorf("UFW IPv%d is unavailable", flow.Family)
-	}
-	without := func(rules []filterRule) ([]filterRule, int) {
-		out := make([]filterRule, 0, len(rules))
-		count := 0
-		for _, rule := range rules {
-			if rule.chain == cliChain(flow.Family, Incoming) && rule.action == "ACCEPT" &&
-				!rule.extra && rule.Transport == flow.Transport && rule.Destination == flow.Destination &&
-				!rule.Source.IsValid() && rule.Input == "" && rule.Output == "" &&
-				len(rule.ports) == 1 && rule.matchesPort(flow.Port) && rule.ports[0].low == rule.ports[0].high {
-				count++
-				continue
-			}
-			out = append(out, rule)
-		}
-		return out, count
-	}
-	saved, savedCount := without(family.saved)
-	live, liveCount := without(family.live)
-	if savedCount > 1 || p.Mode == UFWActive && liveCount != savedCount {
-		return p, fmt.Errorf("UFW IPv%d listener %s has ambiguous saved/live rules", flow.Family, flow)
-	}
-	family.saved, family.live = saved, live
-	families := make(map[Family]familyPolicy, len(p.families))
-	for key, value := range p.families {
-		families[key] = value
-	}
-	families[flow.Family] = family
-	p.families = families
-	return p, nil
 }
 
 type disposition string
@@ -298,14 +282,42 @@ func PlanUFW(policy UFWPolicy, requirements []Requirement) ([]PlanEntry, error) 
 					// Plan dormant permissions from their persistent representation.
 					// Never infer future OUTPUT policy from the disabled kernel.
 					family.live = family.saved
-					family.defaults = map[Direction]string{Outgoing: "unknown (UFW disabled)"}
+					family.defaults = policy.ConfiguredDefaults
 				}
 				entry.Disposition, entry.Detail = family.plan(req.Flow)
+				if policy.Mode == UFWInactive {
+					switch entry.Disposition {
+					case alreadyAllowed:
+						entry.Detail = "подходящее разрешение найдено в сохранённых правилах UFW"
+					case defaultAllows:
+						entry.Detail = "сохранённая политика OUTPUT ACCEPT; требуется проверка пути после включения"
+					}
+				}
 			}
 		}
 		out = append(out, entry)
 	}
 	return out, nil
+}
+
+// PlanActivation allows a missing outbound permission only for a single
+// declared destination and transport port. Unbounded requirements, such as a
+// download that may redirect, still require adequate existing policy.
+func PlanActivation(policy UFWPolicy, requirements []Requirement) ([]PlanEntry, error) {
+	entries, err := PlanUFW(policy, requirements)
+	if err != nil {
+		return nil, err
+	}
+	for i, entry := range entries {
+		if entry.Disposition != outgoingPolicy || entry.Direction != Outgoing || entry.Port == 0 ||
+			!entry.Destination.IsSingleIP() || policy.Mode != UFWInactive ||
+			policy.ConfiguredDefaults[Outgoing] == "" {
+			continue
+		}
+		entries[i].Disposition = missingAllow
+		entries[i].Detail = "требуется постоянное исходящее разрешение для указанного адреса и порта"
+	}
+	return entries, nil
 }
 
 func (p familyPolicy) plan(flow Flow) (disposition, string) {
@@ -319,15 +331,31 @@ func (p familyPolicy) plan(flow Flow) (disposition, string) {
 		}
 		switch rule.action {
 		case "DROP", "REJECT":
-			if flow.Direction == Routed && rule.action == "DROP" && rule.Input == flow.Input && rule.awgGeoIP {
-				// Amnezia's destination ACL stays in the root FORWARD chain.
+			if rule.action == "DROP" && rule.awgGeoIP && (flow.Direction == Incoming || flow.Direction == Routed && rule.Input == flow.Input) {
+				// Amnezia's destination ACL stays ahead of UFW on awg0.
 				// A later UFW permission does not supersede it.
 				continue
 			}
 			return conflictingRule, "возможен конфликт с прямым правилом " + rule.description()
 		case "ACCEPT":
+			if rule.nativeVPNAllow {
+				continue
+			}
 			return configurationDrift, "прямое разрешение вне UFW CLI требует проверки порядка правил: " + rule.description()
 		case "", "LOG", "NFLOG":
+		case "LZ_MASQUE_IN", "LZ_MASQUE_FWD":
+			expected := "INPUT"
+			if rule.action == "LZ_MASQUE_FWD" {
+				expected = "FORWARD"
+			}
+			if root != expected || rule.raw != "-A "+root+" -j "+rule.action {
+				return configurationDrift, "unexpected MASQUE firewall jump"
+			}
+			for _, member := range p.live {
+				if member.chain == rule.action && !member.nativeVPNAllow {
+					return conflictingRule, "unrecognized MASQUE firewall rule: " + member.description()
+				}
+			}
 		case "LZC_GUARD_IN", "LZC_GUARD_OUT":
 			if rule.action == "LZC_GUARD_IN" && flow.Direction != Routed ||
 				rule.action == "LZC_GUARD_OUT" && flow.Direction != Outgoing {
@@ -362,6 +390,9 @@ func (p familyPolicy) plan(flow Flow) (disposition, string) {
 		return alreadyAllowed, "подходящее внешнее разрешение найдено в UFW CLI и в действующих правилах"
 	}
 	if flow.Direction == Outgoing {
+		if p.defaults[Outgoing] == "" {
+			return outgoingPolicy, "не удалось определить политику OUTPUT"
+		}
 		if p.defaults[Outgoing] != "ACCEPT" {
 			return outgoingPolicy, "политика OUTPUT " + p.defaults[Outgoing] + "; требуется явное исходящее разрешение"
 		}
@@ -434,6 +465,7 @@ type filterRule struct {
 	ports           []portInterval
 	establishedOnly bool
 	awgGeoIP        bool
+	nativeVPNAllow  bool
 }
 
 func rootChain(dir Direction) string {
@@ -566,6 +598,8 @@ func parseFilterRules(family Family, text string, saved bool) ([]filterRule, map
 	}
 	policies := map[string]Direction{"INPUT": Incoming, "OUTPUT": Outgoing, "FORWARD": Routed}
 	if !saved {
+		chains["LZ_MASQUE_IN"] = Incoming
+		chains["LZ_MASQUE_FWD"] = Routed
 		for _, direction := range policies {
 			for _, hook := range []string{"before-logging", "before", "after", "after-logging"} {
 				chains[ufwHookChain(family, direction, hook)] = direction
@@ -715,6 +749,34 @@ func parseFilterRule(family Family, direction Direction, line string) (filterRul
 		}
 		inverted = false
 	}
+	if r.action == "ACCEPT" {
+		args := append([]string(nil), args[2:len(args)-2]...)
+		iface := "masque0"
+		if r.chain == "INPUT" || r.chain == "FORWARD" {
+			iface = "awg0"
+			marker := "-m comment --comment lazgate-awg"
+			text := " " + strings.Join(args, " ") + " "
+			if !strings.Contains(text, " "+marker+" ") {
+				return r, nil
+			}
+			args = strings.Fields(strings.Replace(text, " "+marker+" ", " ", 1))
+		}
+		switch r.chain {
+		case "INPUT", "LZ_MASQUE_IN":
+			if len(args) == 6 && args[0] == "-p" && (args[1] == "udp" || r.chain == "LZ_MASQUE_IN" && args[1] == "tcp") && args[2] == "-m" && args[3] == args[1] && args[4] == "--dport" {
+				n, e := strconv.ParseUint(args[5], 10, 16)
+				r.nativeVPNAllow = e == nil && n != 0
+			}
+		case "FORWARD", "LZ_MASQUE_FWD":
+			// iptables -S emits the network prefix before the interface.
+			if len(args) == 4 && args[0] == "-s" && r.Source.IsValid() && args[2] == "-i" && args[3] == iface {
+				r.nativeVPNAllow = true
+			}
+			if len(args) == 8 && args[0] == "-d" && r.Destination.IsValid() && args[2] == "-o" && args[3] == iface && args[4] == "-m" && args[5] == "conntrack" && args[6] == "--ctstate" && (args[7] == "ESTABLISHED,RELATED" || args[7] == "RELATED,ESTABLISHED") {
+				r.nativeVPNAllow = true
+			}
+		}
+	}
 	return r, nil
 }
 
@@ -798,9 +860,21 @@ func ruleWords(line string) ([]string, error) {
 
 // InspectUFWFingerprint repeats the same observation without printing the
 // actual rules. Capture and check the script before starting the hash command.
-const InspectUFWFingerprint = `set -eu
+const InspectUFWFingerprint = fingerprintStart + InspectUFWPolicy + fingerprintEnd
+const InspectActiveUFWFingerprint = fingerprintStart + InspectActiveUFWPolicy + fingerprintEnd
+
+const fingerprintStart = `set -eu
 ufw_report=$(sh <<'LAZGATE_UFW_REPORT'
-` + InspectUFWPolicy + `LAZGATE_UFW_REPORT
+`
+const fingerprintEnd = `LAZGATE_UFW_REPORT
 )
 printf '%s\n' "$ufw_report" | sha256sum
 `
+
+// NewPackagePolicy describes the package defaults reviewed before installation.
+// Callers must inspect the real package before accepting or enabling these rules.
+func NewPackagePolicy(publicIPv6 bool) UFWPolicy {
+	return UFWPolicy{Mode: UFWInactive, IPv6: true, GlobalIPv6: publicIPv6,
+		ConfiguredDefaults: map[Direction]string{Incoming: "DROP", Outgoing: "ACCEPT", Routed: "DROP"},
+		families:           map[Family]familyPolicy{IPv4: {}, IPv6: {}}}
+}

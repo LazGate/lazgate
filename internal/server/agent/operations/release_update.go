@@ -3,6 +3,7 @@ package operations
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"laz/internal/common/diagnostics"
+	"laz/internal/common/firewall"
 	"laz/internal/common/queue"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning"
@@ -20,6 +22,7 @@ const ReleaseResume = "release.resume"
 
 const ReleaseAdmission = "release.admission"
 
+const ReleaseFirewall = "release.ufw"
 const ReleaseLaunch = "release.launch"
 const ReleaseNotStarted = "release.not_started"
 const ReleaseObserve = "release.observe"
@@ -154,6 +157,12 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 		if err != nil {
 			return Result{Status: queue.StatusFailed, PublicReason: diagnostics.Text("Could not revalidate the plan: " + err.Error() + ". Retry after a temporary failure; if the host changed, review a new plan")}, nil
 		}
+		if err := h.Service.ReviewFirewall(ctx, p.NodeID, &fresh, p.Plan.Firewall != nil); err != nil {
+			return Result{Status: queue.StatusFailed, PublicReason: diagnostics.Text(err.Error())}, nil
+		}
+		if fresh.Firewall != nil && len(fresh.Firewall.Blockers) > 0 {
+			return Result{Status: queue.StatusFailed, PublicReason: diagnostics.Text(fresh.Firewall.Blockers[0])}, nil
+		}
 		fresh.ID = p.Plan.ID
 		if p.CoLocated {
 			if p.PanelOperation.IsZero() || fresh.Inventory.HostID != p.Plan.Inventory.HostID || fresh.Inventory.VPSFingerprint.IsZero() || fresh.Inventory.VPSFingerprint != p.Plan.Inventory.VPSFingerprint {
@@ -162,6 +171,11 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 			// The reviewed panel replacement necessarily changed the full host
 			// fingerprint. Require the entire VPS subset and all planned actions to match.
 			p.Plan.Inventory = fresh.Inventory
+		}
+		// An already queued release may predate path snapshots. Capture its
+		// baseline before launch while still matching the reviewed inventory.
+		if p.Plan.NetworkPaths == nil {
+			p.Plan.NetworkPaths = fresh.NetworkPaths
 		}
 		if !reflect.DeepEqual(fresh, p.Plan) {
 			return Result{Status: queue.StatusFailed, PublicReason: "Host state or release plan changed before launch; review a new plan"}, nil
@@ -177,7 +191,31 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 				return Result{Status: queue.StatusFailed, PublicReason: diagnostics.Text(err.Error())}, nil
 			}
 		}
+		var selection string
+		switch fresh.Inventory.UFWMode {
+		case firewall.UFWAbsent:
+			selection = "UFW is not installed. This update requires no UFW rules."
+		case firewall.UFWInactive:
+			selection = "UFW is disabled. This update requires no UFW rules."
+		case firewall.UFWActive:
+			selection = "UFW is active."
+		}
+		if fresh.Firewall != nil && fresh.Inventory.UFWMode == firewall.UFWActive {
+			selection = "UFW activation requested. UFW is already active."
+		} else if fresh.Firewall != nil {
+			selection = "UFW activation requested."
+		}
+		if selection != "" {
+			now := time.Now().UnixMilli()
+			action := provisioning.Action{ID: p.OperationID.Derive("release/ufw-selection"), Kind: "check", Name: selection, Step: ReleaseAdmission, Executor: "Panel", State: "done", StartedAtMS: now, FinishedAtMS: now}
+			if err := h.Journal.RecordAction(ctx, m.ID, action); err != nil {
+				return Result{}, err
+			}
+		}
 		p.StartedAt = time.Now()
+		if fresh.Firewall != nil && fresh.Inventory.UFWMode != firewall.UFWActive {
+			return next(ReleaseFirewall, 0), nil
+		}
 		return next(ReleaseLaunch, 0), nil
 	case ReleaseNotStarted:
 		if p.LaunchError != "" {
@@ -204,6 +242,32 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 			r.PublicReason = diagnostics.Text(e.Error())
 		}
 		return r, nil
+	case ReleaseFirewall:
+		run := func(ctx context.Context, script string) (string, error) { return h.Service.Run(ctx, p.NodeID, script) }
+		err := updates.ActivateHost(ctx, p.OperationID, p.Plan.Inventory.UFWMode, p.Plan.Firewall, run, func(ctx context.Context) error { return h.Service.VerifyCurrentHost(ctx, p.NodeID, p.Plan) })
+		var restored *updates.FirewallRestoredError
+		if err != nil && !errors.As(err, &restored) {
+			return fail(err), nil
+		}
+		if restored != nil && h.Journal != nil {
+			now := time.Now().UnixMilli()
+			action := provisioning.Action{ID: p.OperationID.Derive("release/ufw-rollback"), Kind: "check", Name: "UFW changes rolled back", Step: ReleaseFirewall, Executor: "Panel", State: "done", Output: diagnostics.Text(restored.Error()), StartedAtMS: now, FinishedAtMS: now}
+			if err := h.Journal.RecordAction(ctx, m.ID, action); err != nil {
+				return Result{}, err
+			}
+		}
+		inv, invErr := h.Service.InventoryAfterActivation(ctx, p.NodeID, p.OperationID, p.Plan.Inventory)
+		if invErr != nil {
+			return fail(invErr), nil
+		}
+		p.Plan.Inventory = inv
+		result := next(ReleaseLaunch, 0)
+		if restored != nil {
+			result.PublicReason = restored.Error()
+		} else {
+			result.PublicReason = "UFW enabled and verified"
+		}
+		return result, nil
 	case ReleaseLaunch:
 		var e error
 		if p.NodeID.IsZero() {
@@ -361,6 +425,9 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (Resu
 		}
 		p.ConfirmAttempts++
 		e := h.Service.Ready(ctx, p.Plan, p.StartedAt)
+		if e == nil && !p.NodeID.IsZero() && (p.Plan.Inventory.UFWMode != "" || p.Plan.Firewall != nil) {
+			e = h.Service.VerifyUpdatedPaths(ctx, p.NodeID, p.Plan)
+		}
 		if e == nil {
 			_, e = control("confirm")
 		}

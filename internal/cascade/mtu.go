@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"laz/internal/common/atomicfile"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -272,12 +273,12 @@ func (p tunnelMTUChange) apply(ctx context.Context, restore bool) error {
 	if !restore {
 		raw := p.config.withEffective(p.target)
 		if !bytes.Equal(raw, p.config.raw) {
-			return atomicWrite(tunnelConfigPath, raw)
+			return atomicfile.WritePrivate(tunnelConfigPath, raw)
 		}
 	}
 	return nil
 }
 
 func (p tunnelMTUChange) rollback(ctx context.Context) error {
-	return errors.Join(setTunnelMTU(ctx, p.previous), atomicWrite(tunnelConfigPath, p.config.raw))
+	return errors.Join(setTunnelMTU(ctx, p.previous), atomicfile.WritePrivate(tunnelConfigPath, p.config.raw))
 }

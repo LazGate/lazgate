@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"laz/internal/common/digest"
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
 	"laz/internal/server/common/sessionstreams"
@@ -20,6 +22,7 @@ func TestSessionStreamRevocation(t *testing.T) {
 	}
 	defer st.Close()
 	testSessionStreamRevocation(t, st)
+	t.Run("UserRecovery", func(t *testing.T) { testUserRecovery(t, st) })
 }
 func testSessionStreamRevocation(t *testing.T, st *SQLStore) {
 	identity, err := st.CreateAuthIdentity(model.AuthIdentity{Kind: model.AuthIdentityKindAdmin, Login: "stream-revocation-" + util.New().String()})
@@ -158,7 +161,20 @@ func testSessionStreamRevocation(t *testing.T, st *SQLStore) {
 	session := create()
 	disabled := attach(session)
 	identity.Status = model.StatusDeleted
-	if _, err := st.UpdateAuthIdentity(identity); err != nil {
+	profile, err := st.CreateAdminProfile(model.AdminProfile{IdentityID: identity.ID, Role: model.AdminRoleAdmin, Status: model.StatusActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := profile
+	wrong.ID = util.New()
+	if _, err := st.SaveAdministrator(identity, wrong); err == nil {
+		t.Fatal("missing profile accepted")
+	}
+	stored, err := st.GetAuthIdentity(identity.ID)
+	if err != nil || stored.Status != model.StatusActive || !disabled.Open() {
+		t.Fatalf("failed edit changed identity or live stream: %v", err)
+	}
+	if _, err := st.SaveAdministrator(identity, profile); err != nil {
 		t.Fatal(err)
 	}
 	if disabled.Open() {
@@ -189,6 +205,7 @@ func TestPostgresSessionStreamRevocation(t *testing.T) {
 	}
 	defer st.Close()
 	testSessionStreamRevocation(t, st)
+	t.Run("UserRecovery", func(t *testing.T) { testUserRecovery(t, st) })
 }
 
 func TestSessionStreamsRestoreAtStartup(t *testing.T) {
@@ -234,4 +251,102 @@ func TestSessionStreamsRestoreAtStartup(t *testing.T) {
 	if _, err := st.SessionStreams().Register(context.Background(), old, session.TokenHash, nil); err == nil {
 		t.Fatal("old process handle accepted")
 	}
+}
+
+func recoverySession(id util.UUID) model.AuthSession {
+	return model.AuthSession{IdentityID: id, TokenHash: testHash(util.New().String()), RefreshTokenHash: testHash(util.New().String()), ExpiresAt: time.Now().Add(time.Hour), RefreshExpiresAt: time.Now().Add(time.Hour)}
+}
+
+func testUserRecovery(t *testing.T, st *SQLStore) {
+	identity, err := st.CreateAuthIdentity(model.AuthIdentity{Kind: model.AuthIdentityKindUser, UserID: util.New(), Login: "recovery-" + util.New().String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := identity.ID
+	code := testHash("initial recovery code")
+	// Fail the last insert (refresh token) after the credential and session inserts.
+	occupied, err := st.CreateAuthSession(recoverySession(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := recoverySession(id)
+	bad.RefreshTokenHash = occupied.RefreshTokenHash
+	if _, err := st.SetInitialUserPassword(bad, "undelivered verifier", testHash("undelivered")); err == nil {
+		t.Fatal("expected session creation failure")
+	}
+	if _, err := st.GetAuthCredential(id, model.AuthCredentialTypePassword); !errors.Is(err, storageerrors.ErrNotFound) {
+		t.Fatalf("setup persisted a password after session failure: %v", err)
+	}
+	if _, err := st.GetAuthSessionByTokenHash(bad.TokenHash); !errors.Is(err, storageerrors.ErrNotFound) {
+		t.Fatalf("partial setup session: %v", err)
+	}
+	if _, err := st.SetInitialUserPassword(recoverySession(id), "first verifier", code); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetInitialUserPassword(recoverySession(id), "other verifier", testHash("unissued")); err == nil {
+		t.Fatal("second setup replaced the password")
+	}
+	session, err := st.CreateAuthSession(model.AuthSession{IdentityID: id, TokenHash: testHash(id.String()), RefreshTokenHash: testHash("refresh" + id.String()), ExpiresAt: time.Now().Add(time.Hour), RefreshExpiresAt: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := st.SessionStreams().Register(t.Context(), st.SessionStreams().Lookup(session.ID, session.TokenHash), session.TokenHash, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	if _, err := st.RecoverUserPassword(recoverySession(id), testHash("unissued"), testHash("unused"), "wrong"); !errors.Is(err, storageerrors.ErrNotFound) || !stream.Open() {
+		t.Fatalf("invalid code changed access: %v", err)
+	}
+	if _, err := st.RecoverUserPassword(bad, code, testHash("undelivered"), "undelivered verifier"); err == nil {
+		t.Fatal("expected recovery session failure")
+	}
+	credBefore, err := st.GetAuthCredential(id, model.AuthCredentialTypePassword)
+	if err != nil || credBefore.SecretHash != "first verifier" || !stream.Open() {
+		t.Fatalf("session failure changed password or revoked access: %v", err)
+	}
+	if _, err := st.RecoverUserPassword(recoverySession(id), testHash("undelivered"), testHash("unused"), "wrong"); !errors.Is(err, storageerrors.ErrNotFound) {
+		t.Fatal("accepted undelivered code", err)
+	}
+	results := make(chan error, 2)
+	next := testHash("replacement code")
+	for range 2 {
+		go func() {
+			_, err := st.RecoverUserPassword(recoverySession(id), code, next, "second verifier")
+			results <- err
+		}()
+	}
+	first, second := <-results, <-results
+	if !((first == nil && errors.Is(second, storageerrors.ErrNotFound)) || (second == nil && errors.Is(first, storageerrors.ErrNotFound))) {
+		t.Fatalf("concurrent recovery: %v, %v", first, second)
+	}
+	cred, err := st.GetAuthCredential(id, model.AuthCredentialTypePassword)
+	if err != nil || cred.SecretHash != "second verifier" || stream.Open() {
+		t.Fatalf("recovery state inconsistent: %v", err)
+	}
+	if _, err := st.GetActiveAuthSessionByTokenHash(session.TokenHash); err == nil {
+		t.Fatal("old session active")
+	}
+	// Older installations may already have several live codes for this identity.
+	legacy := testHash("older still-active code")
+	at := ts(now())
+	if _, err := st.authExec("insert into auth_recovery_codes(id,identity_id,code_hash,status,created_at,updated_at) values(?,?,?,?,?,?)", util.New(), id, legacy, model.StatusActive, at, at); err != nil {
+		t.Fatal(err)
+	}
+	rotated := testHash("rotated")
+	if err := st.IssueRecoveryCode(id, rotated); err != nil {
+		t.Fatal(err)
+	}
+	for _, old := range []digest.SHA256{legacy, next} {
+		if _, err := st.RecoverUserPassword(recoverySession(id), old, testHash("unused"), "wrong"); !errors.Is(err, storageerrors.ErrNotFound) {
+			t.Fatal("old code survived reset", err)
+		}
+	}
+	if _, err := st.RecoverUserPassword(recoverySession(id), rotated, testHash("last code"), "third verifier"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RecoverUserPassword(recoverySession(id), rotated, testHash("unused"), "wrong"); !errors.Is(err, storageerrors.ErrNotFound) {
+		t.Fatal("reset code worked twice", err)
+	}
+
 }

@@ -32,11 +32,7 @@ func TestVersionedScriptsParse(t *testing.T) {
 		})
 	}
 }
-func TestNewestFirst(t *testing.T) {
-	got, err := VersionsNewestFirst([]Version{"1.9.0", "2.0.0", "1.10.0"})
-	if err != nil || len(got) != 3 || got[0] != "2.0.0" || got[1] != "1.10.0" {
-		t.Fatalf("%v %v", got, err)
-	}
+func TestVersionPathRejectsInvalidVersions(t *testing.T) {
 	for _, version := range []Version{"../evil", "1.0.0/evil", "01.0.0"} {
 		if _, err := version.Path(Caddy); err == nil {
 			t.Fatal(version)

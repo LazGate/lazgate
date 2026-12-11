@@ -74,7 +74,7 @@ const executor = computed(() => {
 const description = computed(() => operationActionTitle(props.action));
 const output = computed(() => {
   const text = fullText.value ?? props.action.output;
-  return props.action.kind === 'wait' && text ? operationReason(text) : text;
+  return (props.action.kind === 'wait' || props.action.name === 'UFW changes rolled back') && text ? operationReason(text) : text;
 });
 const reason = computed(() => status.value.tone === 'error' ? output.value?.trim().split('\n').at(-1)?.slice(0, 240) : '');
 </script>

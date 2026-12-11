@@ -102,9 +102,13 @@ A healthy agent alone is not an end-to-end client connectivity test.
 
 ### UFW and shared hosts
 
-When UFW is active, LazGate applies managed rules to the live firewall and saves
-them for reboot. When UFW is installed but disabled, LazGate prepares persistent
-rules without enabling it. Check reported conflicts and outbound restrictions
+Select **Enable UFW if it is disabled** during preflight to review the permissions for existing services and management SSH. Before installing the VPN, LazGate installs any missing UFW package, applies the reviewed permissions and opens a fresh SSH connection. The VPS restores its previous firewall configuration if confirmation does not arrive within 120 seconds. Ordinary VPN installation then proceeds using the resulting firewall state.
+
+After installation, LazGate checks new VPN ports and routes separately. The journal identifies paths that could not be verified when no client traffic was observed.
+
+By default, when UFW is active, LazGate applies managed rules to the live firewall and saves
+them for reboot. When UFW is absent or disabled, VPN installation skips UFW
+rule preparation. Other network checks still run. Check reported conflicts and outbound restrictions
 before retrying preflight. The wizard does not migrate firewall rules or startup
 hooks from earlier installations. Provider firewalls must be configured separately.
 Inspect reported Caddy and listener conflicts before sharing web ports with

@@ -1,0 +1,2 @@
+# The Windows launcher is shipped with CRLF line endings.
+deploy/install.cmd whitespace=trailing-space,space-before-tab,cr-at-eol

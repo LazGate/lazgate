@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"laz/internal/common/firewall"
 	"laz/internal/common/queue"
+
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/agent/updates"
@@ -501,4 +503,49 @@ func TestExplicitAckContinuationUsesConfirmedHostAttempt(t *testing.T) {
 			t.Fatal(r, err)
 		}
 	}
+}
+
+type readyFirewallNode struct {
+	updates.Store
+	installation util.UUID
+}
+
+func (s readyFirewallNode) GetNodeRuntime(util.UUID) (model.NodeRuntime, error) {
+	return model.NodeRuntime{AgentStatus: "online", AgentVersion: "1.0.0", LastHeartbeatAt: time.Now()}, nil
+}
+func (s readyFirewallNode) GetActiveNodeInstance(id util.UUID) (model.NodeInstance, error) {
+	return model.NodeInstance{ID: id.Derive("instance"), NodeID: id, Host: "127.0.0.1"}, nil
+}
+func (s readyFirewallNode) GetActiveAgentInstallation(util.UUID) (model.AgentInstallation, error) {
+	return model.AgentInstallation{ID: s.installation}, nil
+}
+func TestReleaseConfirmRejectsUnverifiedNewUDPWithRecordedAction(t *testing.T) {
+	id, node, installation := util.New(), util.New(), util.New()
+	rec := new(updateRecorder)
+	p := ReleaseUpdate{OperationID: id, NodeID: node, StartedAt: time.Now().Add(-time.Second), Plan: updates.Plan{ID: id, NodeIDs: []util.UUID{node}, Inventory: updates.Inventory{UFWMode: firewall.UFWActive}, NetworkPaths: []firewall.PlanEntry{{Requirement: firewall.Requirement{Component: "hysteria", Flow: firewall.Flow{Family: firewall.IPv4, Direction: firewall.Incoming, Transport: firewall.UDP, Port: 443}}}}, Components: []updates.PlannedComponent{{Installed: updates.Installed{Component: updates.Hysteria, InstallationID: installation}, Target: updates.ComponentRelease{Version: "1.0.0"}}}}}
+	service := &updates.Service{Store: readyFirewallNode{installation: installation}, ConfirmHysteria: func(context.Context, util.UUID, util.UUID) error { return nil }}
+	confirm, _ := updates.ControlScript(id, "confirm")
+	service.RunRemote = func(ctx context.Context, node util.UUID, script string) (string, error) {
+		switch {
+		case script == confirm:
+			t.Fatal("release confirmation sent despite blocked new UDP port")
+		case script == firewall.InspectPublicIPv6:
+			return "GLOBAL6: no", nil
+		case strings.Contains(script, "LAZGATE_TRAFFIC"):
+			return "UNVERIFIED IPv4 UDP/7443", nil
+		}
+		return "listen: ':7443'", nil
+	}
+	msg := p.Message(ReleaseConfirm)
+	ctx := provisioning.WithActionRecorder(t.Context(), rec, msg.ID, ReleaseConfirm)
+	result, err := (ReleaseUpdateHandler{Journal: rec, Service: service}).Handle(ctx, msg)
+	if err != nil || len(result.Next) != 1 || result.Next[0].Type != ReleaseObserve || !strings.Contains(result.PublicReason, "7443") {
+		t.Fatalf("missing release failure: %+v %v", result, err)
+	}
+	for _, a := range rec.actions {
+		if a.Name == "Verify changed VPN ports and transit" && a.State == "failed" {
+			return
+		}
+	}
+	t.Fatal("blocked UDP check not recorded")
 }

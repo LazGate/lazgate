@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -162,4 +163,100 @@ func containsIPv6Deny(v []string) bool {
 		}
 	}
 	return false
+}
+
+// InstalledFirewallRequirements reads the bind addresses, proxy switches and
+// tunnel pools of the running installation from its native configuration.
+func InstalledFirewallRequirements(raw []byte) ([]firewall.Requirement, []netip.Prefix, error) {
+	var n nativeConfig
+	if err := toml.Unmarshal(raw, &n); err != nil {
+		return nil, nil, err
+	}
+	if len(n.Listeners) == 0 {
+		return nil, nil, fmt.Errorf("MASQUE has no configured listeners")
+	}
+	var flows []firewall.Requirement
+	for _, l := range n.Listeners {
+		bind, err := netip.ParseAddrPort(l.Address)
+		if err != nil || bind.Port() == 0 || bind.Addr().Zone() != "" {
+			return nil, nil, fmt.Errorf("invalid MASQUE listener address")
+		}
+		transport := firewall.TCP
+		switch l.Transport {
+		case HTTP2:
+		case HTTP3:
+			transport = firewall.UDP
+		default:
+			return nil, nil, fmt.Errorf("unknown MASQUE listener transport")
+		}
+		addr := bind.Addr().Unmap()
+		if addr.IsLoopback() {
+			continue
+		}
+		f := firewall.Flow{Direction: firewall.Incoming, Transport: transport, Port: bind.Port(), Family: firewall.IPv4}
+		if addr.Is6() {
+			f.Family = firewall.IPv6
+		}
+		if !addr.IsUnspecified() {
+			f.Destination = netip.PrefixFrom(addr, addr.BitLen())
+		}
+		flows = append(flows, firewall.Requirement{Flow: f, Reason: "Installed MASQUE listener"})
+	}
+	for _, p := range []struct {
+		transport firewall.Transport
+		proxy     nativeProxy
+	}{{firewall.TCP, n.TCP}, {firewall.UDP, n.UDP}} {
+		if p.proxy.Enabled {
+			flows = append(flows, firewall.ProxyEgressRequirements([]firewall.Transport{p.transport}, !containsIPv6Deny(p.proxy.Deny))...)
+		}
+	}
+	var pools []netip.Prefix
+	if n.IP.Enabled {
+		if n.IP.Name != "masque0" {
+			return nil, nil, fmt.Errorf("unexpected MASQUE tunnel interface")
+		}
+		for index, raw := range []string{n.IP.IPv4Pool, n.IP.IPv6Pool} {
+			if index == 1 && containsIPv6Deny(n.IP.Deny) {
+				continue
+			}
+			p, err := netip.ParsePrefix(raw)
+			if err != nil || p.Addr().Is4() != (index == 0) || p != p.Masked() || !privatePool(p) {
+				return nil, nil, fmt.Errorf("invalid installed MASQUE tunnel pool")
+			}
+			pools = append(pools, p)
+		}
+	}
+	return flows, pools, nil
+}
+
+// VerificationEndpoint is derived from the native listener, not from client credentials.
+type VerificationEndpoint struct {
+	Address         netip.AddrPort
+	Transport       Transport
+	Authenticate    bool
+	Mode            AuthMode
+	CertificatePath string
+}
+
+func InstalledVerificationEndpoint(raw []byte) (VerificationEndpoint, error) {
+	var n nativeConfig
+	if err := toml.Unmarshal(raw, &n); err != nil {
+		return VerificationEndpoint{}, err
+	}
+	if len(n.Listeners) == 0 {
+		return VerificationEndpoint{}, fmt.Errorf("missing MASQUE verification listener")
+	}
+	l := n.Listeners[0]
+	ap, err := netip.ParseAddrPort(l.Address)
+	if err != nil || ap.Port() == 0 {
+		return VerificationEndpoint{}, fmt.Errorf("invalid MASQUE verification listener")
+	}
+	if ap.Addr().IsUnspecified() {
+		ip := netip.MustParseAddr("127.0.0.1")
+		if ap.Addr().Is6() {
+			ip = netip.IPv6Loopback()
+		}
+		ap = netip.AddrPortFrom(ip, ap.Port())
+	}
+	return VerificationEndpoint{Address: ap, Transport: l.Transport, Authenticate: l.Auth.Enabled, Mode: l.Auth.Mode, CertificatePath: n.TLS.CertificatePath}, nil
 }

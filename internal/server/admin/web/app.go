@@ -2,12 +2,11 @@ package web
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/go-chi/httprate"
 
 	transportstore "laz/internal/common/queue"
 	accesstoken "laz/internal/common/security/token"
@@ -150,15 +149,10 @@ func New(config Config) *App {
 			return adminauthsvc.BootstrapInvite{}, err
 		}
 		return adminauthsvc.BootstrapInvite{ID: createdInvite.Invite.ID, URL: app.adminInviteURL(createdInvite.Token), Code: createdInvite.Code, ExpiresAt: createdInvite.Invite.ExpiresAt}, nil
-	}); err == nil && created {
+	}); err != nil {
+		slog.Error("failed to prepare bootstrap owner invitation")
+	} else if created {
 		adminauthsvc.LogBootstrapOwnerInvite(invite, nil)
 	}
 	return app
-}
-
-func (a *App) limitByIP(limit int) func(http.Handler) http.Handler {
-	if !a.rateLimits.Enabled {
-		return func(next http.Handler) http.Handler { return next }
-	}
-	return httprate.LimitByIP(limit, time.Minute)
 }

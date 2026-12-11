@@ -21,9 +21,20 @@ def load(name,path):
 life=load('lifecycle',ROOT/'internal/server/agent/provisioning/uninstall/host.py')
 sys.modules['lifecycle']=life
 ex=load('compat_executor',ROOT/'internal/server/agent/updates/executor.py')
+ex.ufw_txn=load('ufw_transaction',ROOT/'internal/common/firewall/activation.py')
 baseline=load('compat_baseline',ROOT/'internal/server/agent/provisioning/migration_baseline.py')
 
 class Compatibility(unittest.TestCase):
+    def test_update_waits_for_installer_firewall_recovery(self):
+        with patch.object(ex.os.path, 'lexists', return_value=True), patch.object(ex, 'read') as read, \
+                patch.object(life, 'recover_update_preparations'), patch.object(life, 'safe'), \
+                patch.object(ex.os.path, 'isdir', return_value=False):
+            for phase in ('preparing', 'waiting', 'restoring', 'restore_failed', 'unknown',
+                          'rolled_back', 'confirmed', 'already_active', 'failed'):
+                read.return_value = {'phase': phase}
+                self.assertEqual(bool(ex.active_block()), phase in
+                                 ('preparing', 'waiting', 'restoring', 'restore_failed', 'unknown'))
+
     def test_baseline_executes_on_supported_python(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory).resolve();binary=root/'agent';binary.write_text('#!/bin/sh\necho v1.0.0\n');binary.chmod(0o700)
@@ -64,15 +75,17 @@ class EmbeddedCascadeInventory(unittest.TestCase):
                ex.HYSTERIA_DROPIN:'[Service]\nExecStart=\n'+ex.HYSTERIA_EXEC+'\n'}
         registry={'components':{'hysteria':{'origin':'lazgate','phase':'installed','installation_id':'22222222-2222-4222-8222-222222222222'}}}
         layout={key:ex.LAYOUT[key] for key in ('hysteria-agent','hysteria-cascade')}
-        def probe(args):
+        def probe(args, label=None):
+            if label == "Inspect UFW status":return "UFW: inactive"
             if args[-1]=='--version':return 'v1.0.0'
             if args[3]=='ActiveState':return 'active'
             if args[3] in ('RequiredBy','BoundBy','ConsistsOf','PropagatesStopTo'):return ''
             if args[3]=='FragmentPath':return '/etc/systemd/system/'+args[-1]
             if args[-1]=='hysteria-server.service':return ex.HYSTERIA_DROPIN
             return ''
-        with patch.object(ex,'LAYOUT',layout),patch.object(life,'safe'),patch.object(life,'registry',return_value=registry),patch.object(life,'ownership'),patch.object(ex,'marks',return_value=None),patch.object(ex,'active_block',return_value=''),patch.object(ex,'probe',side_effect=probe),patch.object(ex.platform,'machine',return_value='aarch64'),patch.object(ex.os.path,'exists',side_effect=lambda p:str(p) in files),patch.object(ex.os.path,'isdir',return_value=False),patch.object(ex.os,'stat',return_value=SimpleNamespace(st_uid=0,st_mode=0o644)),patch.object(Path,'read_text',lambda self:files[str(self)]),patch.object(ex,'hash_file',side_effect=lambda p:hashlib.sha256(files[p].encode()).hexdigest()):
+        with patch.object(ex,'INSPECT_UFW','fixture',create=True),patch.object(ex,'LAYOUT',layout),patch.object(life,'safe'),patch.object(life,'registry',return_value=registry),patch.object(life,'ownership'),patch.object(ex,'marks',return_value=None),patch.object(ex,'active_block',return_value=''),patch.object(ex,'probe',side_effect=probe),patch.object(ex.platform,'machine',return_value='aarch64'),patch.object(ex.os.path,'exists',side_effect=lambda p:str(p) in files),patch.object(ex.os.path,'isdir',return_value=False),patch.object(ex.os,'stat',return_value=SimpleNamespace(st_uid=0,st_mode=0o644)),patch.object(Path,'read_text',lambda self:files[str(self)]),patch.object(ex,'hash_file',side_effect=lambda p:hashlib.sha256(files[p].encode()).hexdigest()):
             original=ex.inventory()
+            self.assertEqual(original['ufw_mode'], 'inactive')
             self.assertEqual([c['component'] for c in original['components']],['hysteria-agent','hysteria-cascade'])
             for path in (ex.HYSTERIA_CONFIG,ex.HYSTERIA_CLIENT):
                 before=files[path];files[path]+=' changed'

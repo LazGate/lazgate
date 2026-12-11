@@ -20,6 +20,19 @@ safe() {
   [[ -e $1 && ! -L $1 && $(stat -c %u "$1") == 0 ]] || fail "Unsafe managed path: $1"
   [[ -z $(find "$1" -maxdepth 0 -perm /022 -print) ]] || fail "Writable managed path: $1"
 }
+ufw_receipt=/var/lib/lazgate-installer/ufw.json
+cleanup_panel_ufw() {
+  if [[ -e $ufw_receipt ]]; then
+    /var/lib/lazgate-installer/lazgate-installer -mode ufw-uninstall
+  fi
+}
+if [[ -e $ufw_receipt || -L $ufw_receipt ]]; then
+  safe /var/lib/lazgate-installer
+  safe "$ufw_receipt"
+  safe /var/lib/lazgate-installer/lazgate-installer
+  python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["phase"] not in ("already_active","confirmed","rolled_back","failed"))' "$ufw_receipt" ||
+    fail 'UFW verification or recovery is in progress. Wait for its result before uninstalling.'
+fi
 owned_caddy() {
   safe "$root/bin"; safe "$root/bin/caddy"
   [[ -x $root/bin/caddy ]] || fail 'Missing Caddy binary.'
@@ -49,7 +62,7 @@ if [[ -e $sites/.web-lock ]]; then safe "$sites/.web-lock"; fi
 exec 9>"$sites/.web-lock"
 flock -x 9
 remainder=$(find "$root" -mindepth 1 ! -path "$sites" ! -path "$sites/.web-lock" ! -path "$root/.lazgate-installation" -print -quit)
-[[ -n $remainder ]] || { echo 'Nothing to uninstall (native lock skeleton retained).'; exit 0; }
+[[ -n $remainder ]] || { cleanup_panel_ufw; echo 'Nothing to uninstall (native lock skeleton retained).'; exit 0; }
 owned_caddy
 for path in "$root/bin" "$root/Caddyfile" "$root/caddy-sites"; do
   [[ ! -L $path ]] || fail "Refusing symlink: $path"
@@ -120,6 +133,7 @@ else
   find "$sites" -mindepth 1 -maxdepth 1 ! -name .web-lock -exec rm -rf -- {} +
   users=(lazgate lazgate-caddy)
 fi
+cleanup_panel_ufw
 systemctl daemon-reload
 systemctl reset-failed lazgate.service lazgate-caddy.service 2>/dev/null || true
 for user in "${users[@]}"; do
