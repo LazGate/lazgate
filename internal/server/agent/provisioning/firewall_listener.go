@@ -117,6 +117,11 @@ func ensureUFWRules(ctx context.Context, run, fresh RunCommand, component uninst
 				return fmt.Errorf("UFW для %s: %s; отсутствует сохранённое намерение панели для восстановления", entry.Flow, current.Detail)
 			}
 			if !entry.NeedsAllow() {
+				if policy.Mode == firewall.UFWActive {
+					if err := RecordFirewallResult(ctx, "UFW permission already in effect", entry); err != nil {
+						return err
+					}
+				}
 				continue
 			}
 		case "LAZGATE_UFW_RECORD present":
@@ -151,6 +156,15 @@ func ensureUFWRules(ctx context.Context, run, fresh RunCommand, component uninst
 		}
 		if _, err := fresh(ctx, confirm); err != nil {
 			return fmt.Errorf("новое SSH-подключение для подтверждения UFW не завершилось: %w", err)
+		}
+		if policy.Mode == firewall.UFWActive {
+			name := "UFW permission confirmed"
+			if entry.NeedsAllow() {
+				name = "Installation UFW permission confirmed"
+			}
+			if err := RecordFirewallResult(ctx, name, entry); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

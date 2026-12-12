@@ -118,3 +118,24 @@ COMMIT
 		t.Fatalf("absent firewall after active preflight: %v", err)
 	}
 }
+
+func TestUFWRemovalJournalKeepsConfirmedCascadeRouteOnPartialFailure(t *testing.T) {
+	recorder := &memoryActionRecorder{}
+	ctx := WithActionRecorder(t.Context(), recorder, util.New(), "firewall.transit.reconcile")
+	failure := errors.New("second rule still in use")
+	run := func(context.Context, string) (string, error) {
+		return `UFW resource already in requested state
+LAZGATE_UFW_REMOVED {"flow":{"family":6,"direction":"routed","input_interface":"masque0","output_interface":"lz-awg-out","source":"fd12::/64"},"reason":"VPN transit route no longer required by masque"}
+Retained UFW permission for shared Caddy`, failure
+	}
+	if err := runUFWRetirement(ctx, run, ""); !errors.Is(err, failure) {
+		t.Fatal(err)
+	}
+	if len(recorder.actions) != 1 {
+		t.Fatalf("unexpected journal actions: %+v", recorder.actions)
+	}
+	action := recorder.actions[0]
+	if action.Name != "UFW permission removed - IPv6 routed in masque0 out lz-awg-out from fd12::/64" || action.Output != "VPN transit route no longer required by masque" {
+		t.Fatal(action)
+	}
+}

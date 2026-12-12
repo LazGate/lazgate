@@ -189,6 +189,11 @@ def change():
             self._read_rules()
             if matches() != ([] if remove else [0]):
                 raise RuntimeError('UFW command did not produce the expected permanent rule')
+            if remove:
+                scope = args[:args.index('comment')]
+                reason = os.environ.get('LAZGATE_UFW_REMOVAL_REASON')
+                print(f"Removed UFW rule: IPv{family} {' '.join(scope)}" + (f" — {reason}" if reason else ''), flush=True)
+                print('UFW owned rule removal verified', flush=True)
             return output
 
         backend.set_rule = guarded_set_rule

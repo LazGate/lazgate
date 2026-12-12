@@ -2,6 +2,19 @@
 
 [English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
 
+## 0.1.12
+
+### Added
+
+- After enabling UFW, the web installer lists permitted connections and their purpose, including ports, addresses, and whether access comes from a new rule, an existing rule, or the default policy. The diagnostic log also records the result.
+- During VPN installation, the operation journal distinguishes newly added UFW rules from existing permissions. When ports or routes change, including when a participant leaves a cascade, the journal identifies each rule actually removed and explains why. Transit entries include the subnet and both interfaces.
+
+### Changed
+
+- The web installer offers a time zone dropdown and manual entry for other IANA names.
+- The firewall checkbox describes the action for the VPS: install and enable UFW, or enable the existing installation. The wizard hides this option when UFW is active.
+- The timeout for marking a VPN server unavailable now appears beside the health check interval.
+
 ## 0.1.11
 
 ### Added

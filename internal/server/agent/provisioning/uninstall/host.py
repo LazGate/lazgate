@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 ROOT = '/var/lib/lazgate'
 LOCK = '/run/lazgate-host.lock'
-VERSION = '1.3.24'
+VERSION = '1.3.25'
 CADDY_SITES = '/opt/lazgate/caddy-sites'
 CLEANUP_ROOT = '/var/lib/lazgate-cleanup'
 PROVISIONING_ROOT = '/var/lib/lazgate-provisioning'
@@ -1057,7 +1057,7 @@ def ufw_installation_owner(component, installation, cleaning=False):
     ownership(component, installation)
 
 
-def ufw_change_listener(record, action, digest=None, mode=''):
+def ufw_change_listener(record, action, digest=None, mode='', reason=''):
     if not re.fullmatch('[a-f0-9]{64}', digest or '') and digest is not None:
         raise RuntimeError('invalid UFW rules fingerprint')
     family = record['family']
@@ -1079,8 +1079,17 @@ def ufw_change_listener(record, action, digest=None, mode=''):
         args.insert(1 if route else 0, 'delete')
     if mode not in ('', 'active', 'inactive'):
         raise RuntimeError('invalid expected UFW mode')
-    run_script('apply-firewall.py', UFW_CHANGE_SOURCE, '/usr/bin/python3', action, family, digest, *args,
-               purpose='Apply the UFW rule change', env=('env', 'LC_ALL=C', 'LAZGATE_EXPECTED_UFW_MODE=' + mode))
+    output = run_script('apply-firewall.py', UFW_CHANGE_SOURCE, '/usr/bin/python3', action, family, digest, *args,
+               purpose='Apply the UFW rule change', env=('env', 'LC_ALL=C', 'LAZGATE_EXPECTED_UFW_MODE=' + mode,
+                                                         'LAZGATE_UFW_REMOVAL_REASON=' + reason))
+    if action == 'remove' and 'UFW owned rule removal verified' in output.splitlines():
+        if route:
+            flow = dict(direction='routed', input_interface=incoming, output_interface=outgoing, source=source)
+        else:
+            flow = dict(direction='incoming', transport=transport, port=record['port'], destination=destination)
+        flow['family'] = int(family)
+        print('LAZGATE_UFW_REMOVED ' + json.dumps(dict(flow=flow, reason=reason)), flush=True)
+
 
 
 def ufw_inspect_listener(component, installation, family, port, transport, established=False):
@@ -1680,7 +1689,8 @@ def settings_transaction(component, action, installation, operation):
         for marker, record in current.items():
             if marker in state['changed'] and marker not in state['records']:
                 ufw_remove_listener(component, installation, record['family'], port=record['port'],
-                                    transport=record.get('transport', 'udp'), check_consumers=True, retain_consumed=True)
+                                    transport=record.get('transport', 'udp'), check_consumers=True, retain_consumed=True,
+                                    reason='VPN settings rolled back')
         for marker, record in state['records'].items():
             if marker in state['changed'] and current.get(marker) != record:
                 ufw_restore_settings_rule(record, state['rules'][record['family']])
@@ -1973,7 +1983,7 @@ def ufw_retire_switch_listener(component, installation, family, port, transport)
         raise RuntimeError('cannot confirm ownership of UFW %s/%d listener before switching ports' % (protocol, port))
     run_script('check-ufw-hooks.sh', UFW_STOCK_HOOKS_SOURCE, '/bin/sh', purpose='Check system UFW hooks')
     ufw_remove_listener(component, installation, family, port=port, transport=transport,
-                        check_consumers=True, ignore_socket=own, retain_consumed=True)
+                        check_consumers=True, ignore_socket=own, retain_consumed=True, reason='VPN listener configuration changed')
 
 
 def ufw_open_listener(component, installation, family, port, digest, transport='udp', mode='', web_scope=''):
@@ -2047,7 +2057,7 @@ def ufw_confirm_listener(component, installation, family, marker, port=None, tra
 
 
 def ufw_remove_listener(component, installation, family, rollback_marker=None, port=None, check_consumers=False,
-                        transport='udp', retain_consumed=False, ignore_socket=False, digest=None, mode=''):
+                        transport='udp', retain_consumed=False, ignore_socket=False, digest=None, mode='', reason='VPN listener no longer required'):
     record = ufw_record(installation, family, port, transport)
     if record is None:
         return
@@ -2073,10 +2083,9 @@ def ufw_remove_listener(component, installation, family, rollback_marker=None, p
     settings_note_rule(component, record, 'remove')
     record['phase'] = 'removing'
     save_ufw_record(record)
-    if digest is None:
-        ufw_change_listener(record, 'remove')
-    else:
-        ufw_change_listener(record, 'remove', digest, mode)
+    if rollback_marker:
+        reason = 'Unconfirmed firewall change rolled back'
+    ufw_change_listener(record, 'remove', digest, mode, reason)
     ufw_disarm_watchdog(component, record)
     remove(path)
 
@@ -2317,7 +2326,8 @@ def ufw_retire_routes(component, installation, retain, egress=None):
             continue
         if egress and ufw_route_scope(record['transport'], record['family'])[1] != egress:
             continue
-        ufw_remove_listener(component, installation, record['family'], port=1, transport=record['transport'])
+        ufw_remove_listener(component, installation, record['family'], port=1, transport=record['transport'],
+                            reason='Cascade participant disconnected' if egress == 'lz-awg-out' else 'VPN transit route no longer required by ' + component)
 
 
 def transfer_ufw_to_caddy(component, installation, family, port):
@@ -2371,7 +2381,7 @@ def clean_caddy_ufw():
         consumer = remaining_ufw_listener_consumer('caddy', port, 'tcp')
         if consumer:
             raise RuntimeError('Caddy TCP/%d permission still has a consumer: %s' % (port, consumer))
-        ufw_change_listener(record, 'remove')
+        ufw_change_listener(record, 'remove', reason='Last managed Caddy listener removed')
         remove(path)
     os.rmdir(directory)
 

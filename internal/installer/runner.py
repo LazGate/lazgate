@@ -275,6 +275,14 @@ class Operation:
         while True:
             state = json.loads(receipt.read_text())
             if state['phase'] in ('confirmed', 'already_active', 'rolled_back'):
+                with (self.directory / 'diagnostic.private.log').open('a') as log:
+                    print('UFW activation:', state['phase'], file=log)
+                    if state['phase'] == 'confirmed':
+                        for entry in state['plan']['entries']:
+                            status = 'permission added' if entry['disposition'] == 'needs-allow' else entry['disposition']
+                            scope = ' '.join(str(entry[key]) for key in ('input_interface', 'source', 'output_interface', 'destination') if entry.get(key))
+                            print(f"UFW {status}: {entry['reason']} · IPv{entry['family']} {entry['direction']} "
+                                  f"{entry.get('transport', '')}/{entry.get('port') or '*'} {scope}", file=log)
                 return
             if result.returncode or state['phase'] not in ('preparing', 'waiting', 'restoring') or time.time() > state['deadline'] + 30:
                 raise ValueError('UFW recovery requires inspection. See diagnostic.private.log.')

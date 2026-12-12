@@ -1,3 +1,4 @@
+import io
 import importlib.util
 import pathlib
 import tempfile
@@ -22,6 +23,20 @@ class HostTests(unittest.TestCase):
         self.patcher = patch.object(host, 'ROOT', self.root)
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
+
+    def test_ufw_removal_receipt_requires_verified_mutation(self):
+        record = dict(family='4', transport='route/awg0/lz-awg-out/10.72.0.0/24', marker='test')
+        for result in ('UFW resource already in requested state', 'UFW owned rule removal verified'):
+            with patch.object(host, 'UFW_CHANGE_SOURCE', '', create=True), patch.object(host, 'run_script', return_value=result):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    host.ufw_change_listener(record, 'remove', '0' * 64, reason='VPN transit route no longer required by amnezia')
+                if result.endswith('requested state'):
+                    self.assertEqual(buf.getvalue(), '')
+                else:
+                    receipt = json.loads(buf.getvalue().removeprefix('LAZGATE_UFW_REMOVED '))
+                    self.assertEqual(receipt['flow'], dict(family=4, direction='routed', source='10.72.0.0/24',
+                                                          input_interface='awg0', output_interface='lz-awg-out'))
 
     def test_settings_caddy_reload_failure_does_not_stop_recovered_vpn(self):
         operation = '87ac8f50-3c88-45b1-8c11-bb455a49cf89'
@@ -74,7 +89,7 @@ class HostTests(unittest.TestCase):
                 events.append('timer')
             return ''
 
-        def change(record, action, digest=None, mode=''):
+        def change(record, action, digest=None, mode='', reason=''):
             events.append(action)
             if action == 'append':
                 raise RuntimeError('interrupted after write')
@@ -150,7 +165,7 @@ class HostTests(unittest.TestCase):
                     armed.discard(value['marker'])
                     interrupt('disarm')
 
-                def change(value, action, digest=None, mode=''):
+                def change(value, action, digest=None, mode='', reason=''):
                     if action == 'append':
                         self.assertIn(value['marker'], armed)
                         live.add(value['marker'])

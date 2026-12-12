@@ -5,6 +5,23 @@ let lastState, lastChecks=[], lastMessage='';
 let stage=0, checking=false, checkPassed=false, starting=false, defaultPlaceholder='';
 let session=sessionStorage.getItem('lazgate-installer-session'), config, timer;
 const numericFields=['telemetry_retention_days','availability_retention_days','traffic_retention_days','telemetry_interval_seconds','heartbeat_interval_seconds'];
+const zoneList=$('#timezone-list'), customZone=$('#timezone-input');
+function setZoneMode(){
+  const custom=zoneList.value==='custom';
+  $('#custom-zone').hidden=!custom;
+  customZone.disabled=!custom;
+}
+function populateZones(current){
+  const zones=new Set(['UTC','Europe/Moscow','Europe/Berlin','America/New_York',...(Intl.supportedValuesOf?.('timeZone') ?? [])]);
+  if(current)zones.add(current);
+  zoneList.replaceChildren(...[...zones].sort().map(zone=>new Option(zone,zone)));
+  const other=new Option(t('Enter an IANA time zone'),'custom');
+  other.dataset.i18n='Enter an IANA time zone';
+  zoneList.add(other);
+  zoneList.value=current || 'UTC';
+  setZoneMode();
+}
+zoneList.addEventListener('change',setZoneMode);
 function validateInputs(){
   for(const input of form.querySelectorAll('input,textarea')){
     input.setCustomValidity('');
@@ -15,10 +32,11 @@ function validateInputs(){
 }
 function updateHints(){
   const input=form.elements.heartbeat_interval_seconds, seconds=Number(input.value)*3;
-  $('#threshold').textContent=input.value&&input.checkValidity()?(t('The server is considered unavailable after {seconds} seconds without VPN status updates.', {seconds})):'';
+  $('#threshold').textContent=input.value&&input.checkValidity()?(t('If the panel receives no VPN status reports for {seconds} seconds, it marks the server as unavailable.', {seconds})):'';
 }
 function readConfig(){
   const values=Object.fromEntries(new FormData(form));
+  if(zoneList.value==='custom')values.timezone=customZone.value.trim();
   for(const key of numericFields)values[key]=Number(values[key]);
   if(form.elements.enable_ufw.checked)values.enable_ufw=true;
   else delete values.enable_ufw;
@@ -26,7 +44,7 @@ function readConfig(){
 }
 function summary(c){
   const items=[["Domain",c.domain==='auto'?t("Detected automatically"):c.domain],["Service name",c.name],["Time zone",c.timezone],["Release",lastState?.release||''],["Detailed VPN history",t('{count} days',{count:c.telemetry_retention_days})],["Availability history",t('{count} days',{count:c.availability_retention_days})],["Detailed statistics",t('{count} days',{count:c.traffic_retention_days})],["Statistics collection",t('{count} sec',{count:c.telemetry_interval_seconds})],["VPN health checks",t('{count} sec',{count:c.heartbeat_interval_seconds})],["Public placeholder HTML",t(c.blank_page_html&&c.blank_page_html!==defaultPlaceholder?"Custom placeholder":"Default placeholder")]];
-  if(c.enable_ufw)items.push(['UFW',t('Enable UFW if disabled')]);
+  if(c.enable_ufw)items.push(['UFW',t($('#ufw-action').dataset.i18n)]);
   const box=$('#summary');box.replaceChildren();
   for(const [label,value] of items){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=t(label);dd.textContent=value;box.append(dt,dd);}
 }
@@ -102,20 +120,22 @@ function transient(error){
   return error instanceof TypeError || error.name==='TimeoutError' || error.status>=500 || error.status===408 || error.status===429;
 }
 const retryNotice='The wizard is temporarily unavailable. Retrying…';
-function firewallPlan(plan){
+function firewallPlan(plan, applied=false){
   const list=document.createElement('ul');
   const add=text=>{const li=document.createElement('li');li.textContent=text;list.append(li);};
   const policy=plan.policies;
   add(`INPUT ${policy.incoming} · OUTPUT ${policy.outgoing} · FORWARD ${policy.routed}`);
   for(const entry of plan.entries){
-    const status=entry.disposition==='needs-allow'?'Add permission':entry.disposition==='default-allows'?'Allowed by policy':'Already allowed';
+    const status=entry.disposition==='needs-allow'?(applied?'Permission added':'Add permission'):entry.disposition==='default-allows'?'Allowed by policy':'Already allowed';
     const direction=entry.direction==='outgoing'?'OUTPUT':entry.direction==='routed'?'FORWARD':'INPUT';
     const source=entry.source||t('any address'), destination=entry.destination||t('any address');
     const protocol=entry.transport?.toUpperCase()||t('any protocol');
     const service=entry.port?protocol+'/'+entry.port:protocol;
     const from=[entry.input_interface,source].filter(Boolean).join(' ');
     const to=[entry.output_interface,destination].filter(Boolean).join(' ');
-    add(`${t(status)} · ${direction} · IPv${entry.family} ${service} · ${from} → ${to}`);
+    let purpose=entry.reason;
+    if(purpose==='managed Caddy listener')purpose=entry.port===80?'HTTP access and certificate issuance':'HTTPS access to the panel';
+    add(`${t(status)} · ${t(purpose || '')} · ${direction} · IPv${entry.family} ${service} · ${from} → ${to}`);
   }
   return list;
 }
@@ -179,9 +199,16 @@ async function poll(generation=++pollGeneration){
     renderUFW();
     if(s.ufw?.plan){
       const plan=$('#ufw-applied-plan');
-      const key=s.ufw.id+i18n.locale;
+      const applied=s.ufw.phase==='confirmed';
+      const key=[s.ufw.id,i18n.locale,applied].join('/');
+      if(plan.dataset.applied!==String(applied)){
+        plan.open=applied;
+        plan.dataset.applied=String(applied);
+      }
       if(plan.dataset.rendered!==key){
-        plan.querySelector('div').replaceChildren(firewallPlan(s.ufw.plan));
+        plan.querySelector('summary').textContent=t(applied?'UFW configuration after activation':'UFW activation plan');
+        plan.querySelector('summary').dataset.i18n=applied?'UFW configuration after activation':'UFW activation plan';
+        plan.querySelector('div').replaceChildren(firewallPlan(s.ufw.plan,applied));
         plan.dataset.rendered=key;
       }
       plan.hidden=false;
@@ -190,17 +217,17 @@ async function poll(generation=++pollGeneration){
     if(!configInitialized){
       defaultPlaceholder=s.config.blank_page_html||'';
       for(const [key,value] of Object.entries(s.config)){
-        if(key==='enable_ufw')form.elements.enable_ufw.checked=value===true;
+        if(key==='timezone')populateZones(value);
+        else if(key==='enable_ufw')form.elements.enable_ufw.checked=value===true;
         else if(form.elements[key])form.elements[key].value=value;
       }
-      if(s.initial_ufw==='active'||s.initial_ufw==='absent'){
-        $('#ufw-option').hidden=s.initial_ufw==='active';
-        form.elements.enable_ufw.checked=false;
-        const existing=$('#ufw-existing');
-        existing.dataset.i18n=s.initial_ufw==='active'?'UFW is active.':'UFW is not installed. Selecting the option will install the package.';
-        existing.textContent=t(existing.dataset.i18n);
-        existing.hidden=false;
-      }
+      const active=s.initial_ufw==='active';
+      $('#ufw-heading').hidden=active;
+      $('#ufw-option').hidden=active;
+      if(active || s.initial_ufw==='absent')form.elements.enable_ufw.checked=false;
+      const action=$('#ufw-action');
+      action.dataset.i18n=s.initial_ufw==='absent'?'Install and enable UFW on this VPS':'Enable UFW on this VPS';
+      action.textContent=t(action.dataset.i18n);
       configInitialized=true;
       validateInputs();
       updateHints();

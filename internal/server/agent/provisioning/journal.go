@@ -3,6 +3,7 @@ package provisioning
 import (
 	"context"
 	"errors"
+	"laz/internal/common/firewall"
 	"laz/internal/common/hostfirewall"
 	"strings"
 	"time"
@@ -124,6 +125,24 @@ func RecordFirewallRollback(ctx context.Context, operation util.UUID, cause stri
 		ID: operation.Derive("install/ufw/" + output), Name: "UFW changes rolled back",
 		Kind: "check", Step: journal.step, Executor: "Panel", State: "done",
 		Output: output, StartedAtMS: now, FinishedAtMS: now,
+	})
+}
+
+// RecordFirewallResult attaches verified firewall evidence to the current step.
+func RecordFirewallResult(ctx context.Context, name string, entry firewall.PlanEntry) error {
+	journal, ok := ctx.Value(actionContextKey{}).(actionContext)
+	if !ok {
+		return nil
+	}
+	name += " - " + entry.Flow.String()
+	output := entry.Reason
+	now := time.Now().UnixMilli()
+	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return journal.recorder.RecordAction(persist, journal.messageID, Action{
+		ID:   journal.messageID.Derive(journal.step + "/" + name + "/" + output),
+		Name: name, Kind: "check", Step: journal.step, Executor: "Panel", State: "done",
+		Output: executionDiagnostics(ctx, output), StartedAtMS: now, FinishedAtMS: now,
 	})
 }
 

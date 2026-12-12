@@ -59,8 +59,8 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 		}
 		// Detach removes the service override after stopping a marked MASQUE
 		// instance. The operation backup decides whether it should run again.
-		_, err = s.runOperation(ctx, p, script+resumeSources(p))
-		return err
+		output, err := s.runOperation(ctx, p, script+resumeSources(p))
+		return provisioning.RecordUFWRemovals(ctx, output, err)
 	}
 
 	b, err := s.Store.GetAmneziaWGNodeConfig(p.Plan.Link.ExitNodeID)
@@ -242,8 +242,8 @@ func (s *Service) ApplyTunnel(ctx context.Context, p operations.CascadeUpdate) e
 			}
 			script += detach
 		}
-		_, err = s.runOperation(ctx, p, script)
-		return err
+		output, err := s.runOperation(ctx, p, script)
+		return provisioning.RecordUFWRemovals(ctx, output, err)
 	}
 	if !v.Hysteria {
 		b, err := s.Store.GetAmneziaWGNodeConfig(p.Plan.Link.ExitNodeID)

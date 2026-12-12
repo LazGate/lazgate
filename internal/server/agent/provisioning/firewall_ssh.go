@@ -2,6 +2,8 @@ package provisioning
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"laz/internal/common/firewall"
 	"laz/internal/common/util"
@@ -28,6 +30,35 @@ func overlapsManagementSSH(flow, ssh firewall.Flow) bool {
 		(!flow.Destination.IsValid() || flow.Destination.Overlaps(ssh.Destination))
 }
 
+// A batch can fail after removing its first rule. Import each completed
+// removal before returning the command error or testing the SSH path again.
+func runUFWRetirement(ctx context.Context, run RunCommand, script string) error {
+	output, runErr := run(ctx, script)
+	return RecordUFWRemovals(ctx, output, runErr)
+}
+
+// RecordUFWRemovals imports host receipts, including those from a cascade detach.
+func RecordUFWRemovals(ctx context.Context, output string, runErr error) error {
+	for line := range strings.SplitSeq(output, "\n") {
+		raw, ok := strings.CutPrefix(line, "LAZGATE_UFW_REMOVED ")
+		if !ok {
+			continue
+		}
+		var removal struct {
+			Flow   firewall.Flow
+			Reason string
+		}
+		if err := json.Unmarshal([]byte(raw), &removal); err != nil {
+			return errors.Join(runErr, fmt.Errorf("decode confirmed UFW removal: %w", err))
+		}
+		entry := firewall.PlanEntry{Requirement: firewall.Requirement{Flow: removal.Flow, Reason: removal.Reason}}
+		if err := RecordFirewallResult(ctx, "UFW permission removed", entry); err != nil {
+			return errors.Join(runErr, err)
+		}
+	}
+	return runErr
+}
+
 // RetireUFWRules checks the trusted SSH path before and after the host
 // removes obsolete resources. The host procedure checks resource ownership
 // and actual consumers before changing a rule.
@@ -35,7 +66,7 @@ func RetireUFWRules(ctx context.Context, run RunCommand, script string) error {
 	if _, err := firewallSSHFlow(ctx, run); err != nil {
 		return err
 	}
-	if _, err := run(ctx, script); err != nil {
+	if err := runUFWRetirement(ctx, run, script); err != nil {
 		return err
 	}
 	if _, err := firewallSSHFlow(ctx, run); err != nil {
@@ -92,7 +123,7 @@ func RetireSettingsUFWListeners(ctx context.Context, run RunCommand, component u
 	if changes.Len() == 0 {
 		return nil
 	}
-	if _, err := run(ctx, prepare+changes.String()); err != nil {
+	if err := runUFWRetirement(ctx, run, prepare+changes.String()); err != nil {
 		return err
 	}
 	if _, err := firewallSSHFlow(ctx, run); err != nil {

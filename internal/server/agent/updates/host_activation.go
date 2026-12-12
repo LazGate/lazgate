@@ -153,6 +153,15 @@ func ActivateInstallationHost(ctx context.Context, id util.UUID, run provisionin
 	if err != nil {
 		return "", err
 	}
+	for _, entry := range entries {
+		name := "UFW permission already in effect"
+		if entry.NeedsAllow() {
+			name = "Installation UFW permission confirmed"
+		}
+		if err := provisioning.RecordFirewallResult(ctx, name, entry); err != nil {
+			return "", err
+		}
+	}
 	return "UFW enabled and verified", nil
 }
 
