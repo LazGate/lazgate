@@ -23,9 +23,10 @@ type SettingsStore interface {
 	UpdateMasqueNodeConfig(model.MasqueNodeConfig, int64, []model.MasqueConnectionMaterial, *provisioning.NetworkSettings) error
 }
 type SettingsOperation struct {
-	Store       SettingsStore
-	Hub         *Hub
-	Certificate func(context.Context, util.UUID, string) error
+	Store               SettingsStore
+	Hub                 *Hub
+	CertificateFirewall func(context.Context, util.UUID, string) error
+	Certificate         func(context.Context, util.UUID, string) error
 }
 
 func (s SettingsOperation) Matches(p operations.SettingsUpdate) bool { return p.Masque != nil }
@@ -33,6 +34,18 @@ func (s SettingsOperation) PrepareNetwork(p *operations.SettingsUpdate, enabled 
 	p.Masque.OutgoingIPv6 = enabled
 	return "", nil
 }
+func (s SettingsOperation) PrepareFirewall(ctx context.Context, p operations.SettingsUpdate) (string, error) {
+	return provisioning.ApplyRecoverableVPNSettings(ctx, s.Store, uninstall.Masque, p.NodeID, p.RecoveryID(), false, true, func(ctx context.Context) (string, error) {
+		if s.CertificateFirewall != nil && (p.Resuming || p.PreviousMasque != nil && p.Masque.EndpointHost != p.PreviousMasque.EndpointHost) {
+			if err := s.CertificateFirewall(ctx, p.NodeID, p.Masque.EndpointHost); err != nil {
+				return "", err
+			}
+		}
+		_, err := s.prepareFirewall(ctx, p, false)
+		return "", err
+	})
+}
+
 func (s SettingsOperation) Apply(ctx context.Context, id util.UUID, p operations.SettingsUpdate, rollback bool) (reason string, err error) {
 	c := p.Masque
 	if rollback {
@@ -45,12 +58,19 @@ func (s SettingsOperation) Apply(ctx context.Context, id util.UUID, p operations
 	defer cancel()
 	return provisioning.ApplyRecoverableVPNSettings(ctx, s.Store, uninstall.Masque, p.NodeID, p.RecoveryID(), rollback, p.DeferRecoveryCommit || len(p.Related) > 0, func(ctx context.Context) (string, error) {
 		if p.Resuming || p.PreviousMasque != nil && p.Masque.EndpointHost != p.PreviousMasque.EndpointHost {
+			if !p.FirewallPrepared && s.CertificateFirewall != nil {
+				if err := s.CertificateFirewall(ctx, p.NodeID, c.EndpointHost); err != nil {
+					return "", err
+				}
+			}
 			if err := s.Certificate(ctx, p.NodeID, c.EndpointHost); err != nil {
 				return "", fmt.Errorf("Не удалось подготовить сертификат для публичного домена: %w", err)
 			}
 		}
-		if _, err := s.prepareFirewall(ctx, p, rollback); err != nil {
-			return "", err
+		if rollback || !p.FirewallPrepared {
+			if _, err := s.prepareFirewall(ctx, p, rollback); err != nil {
+				return "", err
+			}
 		}
 		response, err := s.Hub.Request(ctx, p.NodeID, id, &pb.ServerMessage{Type: "edit_server_config", RequestId: protocol.ToProtoUUID(id), EditServerConfig: &pb.EditServerConfig{NodeId: protocol.ToProtoUUID(p.NodeID), Revision: uint64(max(c.ConfigVersionMS, 1)), ServerConfig: &pb.ServerConfig{EndpointHost: c.EndpointHost, SettingsJson: []byte(c.SettingsJSON), OutgoingIpv6: c.OutgoingIPv6}}})
 		if err != nil {

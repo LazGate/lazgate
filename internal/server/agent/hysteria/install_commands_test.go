@@ -15,10 +15,10 @@ import (
 
 func TestInstallConfigurationOrdersNativeCommands(t *testing.T) {
 	for _, tt := range []struct {
-		managed, failWrite, failFirewall bool
+		managed, failWrite bool
 	}{
 		{}, {failWrite: true}, {managed: true},
-		{managed: true, failWrite: true}, {managed: true, failFirewall: true},
+		{managed: true, failWrite: true},
 	} {
 		managed, failWrite := tt.managed, tt.failWrite
 		var calls []string
@@ -45,14 +45,8 @@ func TestInstallConfigurationOrdersNativeCommands(t *testing.T) {
 			return "", nil
 		}})
 		r := &runner{Client: client, Input: InstallInput{HysteriaPort: 443, PublicDomain: "vpn.example.com", MasqueradeURL: "https://example.com"}}
-		_, err := r.writeConfiguration(context.Background(), nil, "", "stats", func() error {
-			calls = append(calls, "firewall")
-			if tt.failFirewall {
-				return errors.New("shared HTTPS rule rejected")
-			}
-			return nil
-		})
-		if (err != nil) != (failWrite || tt.failFirewall) {
+		_, err := r.writeConfiguration(context.Background(), nil, "", "stats")
+		if (err != nil) != failWrite {
 			t.Fatal(err)
 		}
 		want := []string{"probe"}
@@ -61,10 +55,7 @@ func TestInstallConfigurationOrdersNativeCommands(t *testing.T) {
 		}
 		want = append(want, "service", "write")
 		if managed && !failWrite {
-			want = append(want, "firewall")
-			if !tt.failFirewall {
-				want = append(want, "route")
-			}
+			want = append(want, "route")
 		}
 		if !slices.Equal(calls, want) {
 			t.Fatalf("got %v want %v", calls, want)

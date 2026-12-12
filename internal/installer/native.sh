@@ -163,16 +163,18 @@ packages)
 journal_action 'Update the package index'
 LC_ALL=C apt-get update
 journal_done
-if [[ ${LAZ_INSTALLER_ENABLE_UFW:-0} == 1 ]]; then
-journal_action 'Prepare the UFW package'
-  python3 "$LAZ_INSTALLER_RUNTIME/ufw_activation.py" package panel
-journal_done
-fi
 journal_action 'Install required system packages'
 apt_progress=()
 if [[ -n ${LAZ_ACTION_FD:-} ]]; then apt_progress=(-o "APT::Status-Fd=$LAZ_ACTION_FD"); fi
 LC_ALL=C apt-get install "${apt_progress[@]}" -y --no-install-recommends ca-certificates curl jq openssl tar openssh-client
 journal_done
+;;
+ufw)
+if [[ ${LAZ_INSTALLER_ENABLE_UFW:-0} == 1 ]]; then
+journal_action 'Prepare the UFW package'
+  python3 "$LAZ_INSTALLER_RUNTIME/ufw_activation.py" package panel
+journal_done
+fi
 ;;
 download)
 journal_action 'Resolve the public domain and select the release'

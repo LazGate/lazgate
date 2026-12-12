@@ -252,6 +252,10 @@ func (s *Service) RelatedSettings(ctx context.Context, p operations.SettingsUpda
 			if job.UpdateTunnel {
 				err = s.Verify(ctx, job)
 			}
+		case operations.SettingsRoutingFirewall:
+			if job.UpdateRouting {
+				err = s.ApplyFirewall(ctx, job)
+			}
 		case operations.SettingsRoutingApply:
 			if job.UpdateRouting {
 				err = s.ApplyRouting(ctx, job)

@@ -30,7 +30,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var InstallSteps = []string{"masque.install.addresses", "masque.install.dns", "masque.install.binary", "masque.install.dns_wait", "masque.install.certificate", "masque.install.config", "masque.install.register", "masque.install.agent", "masque.install.start", "masque.install.verify", "masque.install.wait_agent"}
+var InstallSteps = []string{"masque.install.addresses", "masque.install.dns", "masque.install.binary", "masque.install.dns_wait", "masque.install.ufw_certificate", "masque.install.certificate", "masque.install.ufw_rules", "masque.install.config", "masque.install.register", "masque.install.agent", "masque.install.start", "masque.install.verify", "masque.install.wait_agent"}
 
 type InstallStore interface {
 	provisioning.SSHTrustStore
@@ -227,6 +227,9 @@ func (i *Installer) HandleBootstrap(ctx context.Context, m queue.Message) (opera
 	}
 	next := s.message(InstallSteps[0])
 	next = operations.PrepareInstallSystem(job.OperationID, provisioning.SSHConfig{Host: s.Input.SSHHost, Port: s.Input.SSHPort, User: native.AgentUser, PrivateKey: s.SSHKey}, job.Upgrade, append(append([]provisioning.Dependency{}, provisioning.BaseDependencies...), native.Dependencies...), next, job.Plan)
+	if s.Input.EnableUFW {
+		next.Type = operations.InstallFirewall
+	}
 	return operations.Result{Status: queue.StatusApplied, Next: []queue.Message{next}}, nil
 }
 
@@ -237,15 +240,14 @@ func (s installState) message(step string) queue.Message {
 
 type runner func(context.Context, string) (string, error)
 
-// EnsureCertificate reuses the installation path, including shared Caddy routing.
-func (i *Installer) EnsureCertificate(ctx context.Context, id util.UUID, domain string) error {
+func (i *Installer) certificateState(ctx context.Context, id util.UUID, domain string) (installState, error) {
 	instance, err := i.store.GetActiveNodeInstance(id)
 	if err != nil {
-		return err
+		return installState{}, err
 	}
 	_, installation, _, err := provisioning.ActiveFirewallAccess(i.store, id)
 	if err != nil {
-		return err
+		return installState{}, err
 	}
 	s := installState{NodeID: id, InstanceID: instance.ID, InstallationID: installation,
 		Input: InstallRequest{SSHHost: instance.Host, SSHPort: instance.SSHPort, PublicDomain: domain}, SSHKey: instance.SSHKey}
@@ -257,6 +259,22 @@ func (i *Installer) EnsureCertificate(ctx context.Context, id util.UUID, domain 
 		s.SharedWeb, e = managedweb.ParseProbe(output)
 		return e
 	})
+	if err != nil {
+		return installState{}, err
+	}
+	return s, nil
+}
+
+func (i *Installer) PrepareCertificateFirewall(ctx context.Context, id util.UUID, domain string) error {
+	s, err := i.certificateState(ctx, id, domain)
+	if err != nil {
+		return err
+	}
+	return i.execute(ctx, "masque.install.ufw_certificate", &s)
+}
+
+func (i *Installer) EnsureCertificate(ctx context.Context, id util.UUID, domain string) error {
+	s, err := i.certificateState(ctx, id, domain)
 	if err != nil {
 		return err
 	}
@@ -387,7 +405,7 @@ func (i *Installer) execute(ctx context.Context, step string, s *installState) e
 			return nil
 		}
 		return ddns.WaitDNS(ctx, s.Input.PublicDomain, s.Input.DDNS)
-	case "masque.install.certificate":
+	case "masque.install.ufw_certificate":
 		return i.withSSH(ctx, *s, func(run runner) error {
 			if err := hostfirewall.CheckACMEEgress(ctx, provisioning.RunCommand(run)); err != nil {
 				return err
@@ -404,10 +422,12 @@ func (i *Installer) execute(ctx context.Context, step string, s *installState) e
 					return err
 				}
 			}
-			if err := provisioning.EnsureUFWListener(ctx, provisioning.RunCommand(run), i.freshFirewallSSH(*s),
-				uninstall.Masque, s.Input.SSHHost, s.InstallationID, firewall.TCP, provisioning.ACMEHTTPPort); err != nil {
-				return err
-			}
+			return provisioning.EnsureUFWListener(ctx, provisioning.RunCommand(run), i.freshFirewallSSH(*s), uninstall.Masque, s.Input.SSHHost, s.InstallationID, firewall.TCP, provisioning.ACMEHTTPPort)
+		})
+	case "masque.install.ufw_rules":
+		return i.withSSH(ctx, *s, func(run runner) error { return i.prepareUFWListeners(ctx, *s, run) })
+	case "masque.install.certificate":
+		return i.withSSH(ctx, *s, func(run runner) error {
 			script, err := native.Certificate(s.Input.PublicDomain, s.SharedWeb)
 			if err != nil {
 				return err
@@ -440,9 +460,6 @@ func (i *Installer) execute(ctx context.Context, step string, s *installState) e
 						return err
 					}
 				}
-			}
-			if err := i.prepareUFWListeners(ctx, *s, run); err != nil {
-				return err
 			}
 			network, err := masqueconfig.NetworkInstallScript(s.Input.Settings, s.OutgoingIPv6)
 			if err != nil {

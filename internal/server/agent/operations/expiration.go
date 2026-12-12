@@ -18,7 +18,7 @@ const (
 // ExpirationPolicy is shared by the worker and transactional completion/cleanup.
 func ExpirationPolicy() queue.ExpirationPolicy {
 	lifetimes := map[string]time.Duration{
-		FinishOperationMarker: 365 * 24 * time.Hour, InstallSystem: 13 * time.Hour,
+		FinishOperationMarker: 365 * 24 * time.Hour, InstallFirewall: 13 * time.Hour, InstallSystem: 13 * time.Hour,
 		ReleaseAdmission: 365 * 24 * time.Hour, ReleaseNotStarted: time.Hour, ReleaseResume: 3 * time.Hour, ReleaseFirewall: 3 * time.Hour, ReleaseLaunch: 3 * time.Hour, ReleaseObserve: 365 * 24 * time.Hour, ReleaseConfirm: 365 * 24 * time.Hour, ReleaseAck: 365 * 24 * time.Hour,
 		"hysteria.install.certificate": 48 * time.Hour,
 		"masque.install.certificate":   48 * time.Hour,
@@ -36,7 +36,7 @@ func ExpirationPolicy() queue.ExpirationPolicy {
 	for _, step := range ResumeSteps {
 		lifetimes[step] = SettingsStepLifetime
 	}
-	for _, step := range []string{"addresses", "dns", "dns_wait", "connect", "check_system", "create_user", "install_or_detect", "write_config", "install_agent", "start_service", "verify", "register_node", "wait_agent", "done"} {
+	for _, step := range []string{"addresses", "dns", "dns_wait", "connect", "check_system", "create_user", "install_or_detect", "ufw_certificate", "ufw_rules", "write_config", "install_agent", "start_service", "verify", "register_node", "wait_agent", "done"} {
 		lifetimes["hysteria.install."+step] = HysteriaStepLifetime
 	}
 	for _, step := range []string{SettingsNetwork, SettingsDNS, SettingsDNSWait, SettingsCleanup} {
@@ -44,13 +44,13 @@ func ExpirationPolicy() queue.ExpirationPolicy {
 	}
 	lifetimes["hysteria.uninstall.cleanup"] = HysteriaStepLifetime
 	lifetimes["vpn.cleanup.adopt"] = HysteriaStepLifetime
-	for _, step := range []string{"addresses", "dns", "dns_wait", "prepare", "launch", "poll", "handoff", "register", "agent", "verify", "wait_agent", "apply_settings", "done"} {
+	for _, step := range []string{"addresses", "dns", "dns_wait", "prepare", "launch", "poll", "ufw_rules", "handoff", "register", "agent", "verify", "wait_agent", "apply_settings", "done"} {
 		lifetimes["awg.install."+step] = AWGQueueLifetime
 	}
 	lifetimes["hysteria.install.install_or_detect"] = 6*time.Hour + 5*time.Minute
 	lifetimes["masque.install.binary"] = 6*time.Hour + 5*time.Minute
 	for typ, lifetime := range lifetimes {
-		if !strings.HasPrefix(typ, ReinstallPrefix) && (typ == InstallSystem || strings.Contains(typ, ".install.")) {
+		if !strings.HasPrefix(typ, ReinstallPrefix) && (IsInstallPreparation(typ) || strings.Contains(typ, ".install.")) {
 			lifetimes[ReinstallPrefix+typ] = lifetime
 		}
 	}

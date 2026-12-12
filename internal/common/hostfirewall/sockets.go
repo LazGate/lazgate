@@ -56,9 +56,7 @@ func CheckActivationSockets(ctx context.Context, run RunCommand, requirements []
 					// With systemd socket activation, PID 1 can be the sole owner
 					// until the next connection starts sshd. The kernel's socket
 					// cgroup identifies the unit even when sshd is not running.
-					if strings.Contains(line, `("sshd",`) ||
-						strings.Contains(line, `("systemd",pid=1,fd=`) &&
-							slices.Contains(fields, "cgroup:/system.slice/ssh.socket") {
+					if sshSocketOwner(line) {
 						matched = true
 						break
 					}
@@ -80,4 +78,10 @@ func CheckActivationSockets(ctx context.Context, run RunCommand, requirements []
 		return errors.New(strings.Join(slices.Compact(unknown), "; "))
 	}
 	return nil
+}
+
+func sshSocketOwner(line string) bool {
+	return strings.Contains(line, `("sshd",`) ||
+		strings.Contains(line, `("systemd",pid=1,fd=`) &&
+			slices.Contains(strings.Fields(line), "cgroup:/system.slice/ssh.socket")
 }

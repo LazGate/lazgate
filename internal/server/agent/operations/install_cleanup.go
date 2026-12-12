@@ -33,7 +33,7 @@ func InstallationCleanupSeed(m queue.Message, kind string) (json.RawMessage, *pr
 	if prefix == "" {
 		return nil, nil, errors.New("unsupported installation")
 	}
-	if m.Type == InstallSystem {
+	if IsInstallPreparation(m.Type) {
 		var state InstallSystemState
 		if err := json.Unmarshal(m.Payload, &state); err != nil {
 			return nil, nil, errors.New("invalid saved system preparation")

@@ -32,6 +32,28 @@ func PanelListeners(ctx context.Context, run RunCommand, ipv6, prospective bool)
 
 // PublicTCPListeners reports externally bound sockets and whether the port is occupied.
 func PublicTCPListeners(ctx context.Context, run RunCommand, port uint16, ipv6 bool) ([]firewall.Requirement, bool, error) {
+	return tcpListeners(ctx, run, port, ipv6, false)
+}
+
+// SSHActivationRequirements retains public SSH bindings when an inactive firewall is enabled.
+func SSHActivationRequirements(ctx context.Context, run RunCommand, connection string, ipv6 bool) ([]firewall.Requirement, error) {
+	ssh, err := firewall.ManagementSSHFlow(connection)
+	if err != nil {
+		return nil, err
+	}
+	entries, _, err := tcpListeners(ctx, run, ssh.Port, ipv6, true)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if entry.Family == ssh.Family && (!entry.Destination.IsValid() || entry.Destination.Contains(ssh.Destination.Addr())) {
+			return entries, nil
+		}
+	}
+	return nil, fmt.Errorf("cannot verify management SSH listener on port %d", ssh.Port)
+}
+
+func tcpListeners(ctx context.Context, run RunCommand, port uint16, ipv6, sshOnly bool) ([]firewall.Requirement, bool, error) {
 	var flows []firewall.Requirement
 	observed := false
 	add := func(f firewall.Family, addr netip.Addr) {
@@ -42,7 +64,11 @@ func PublicTCPListeners(ctx context.Context, run RunCommand, port uint16, ipv6 b
 		if addr.IsValid() && !addr.IsUnspecified() {
 			flow.Destination = netip.PrefixFrom(addr, addr.BitLen())
 		}
-		flows = append(flows, firewall.Requirement{Flow: flow, Reason: "TCP listener"})
+		reason := "TCP listener"
+		if sshOnly {
+			reason = "Management SSH"
+		}
+		flows = append(flows, firewall.Requirement{Flow: flow, Reason: reason})
 	}
 	for _, family := range []firewall.Family{firewall.IPv4, firewall.IPv6} {
 		raw, err := run(ObservationContext(ctx), fmt.Sprintf("LC_ALL=C ss -%d -H -ltnpe 'sport = :%d'", family, port))
@@ -51,6 +77,9 @@ func PublicTCPListeners(ctx context.Context, run RunCommand, port uint16, ipv6 b
 		}
 		for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
 			if line == "" {
+				continue
+			}
+			if sshOnly && !sshSocketOwner(line) {
 				continue
 			}
 			observed = true

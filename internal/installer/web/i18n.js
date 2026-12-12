@@ -121,6 +121,7 @@ window.installerI18n = (() => {
 "Check available space in the installer directory and /opt": "Проверить свободное место в каталоге установщика и /opt",
 "Inspect UFW status and prepare the firewall plan": "Определить состояние UFW и составить план правил",
 "UFW enabled and verified": "UFW включён, доступность проверена",
+"UFW activation": "Включение UFW",
 "Firewall": "Межсетевой экран",
 "UFW is active.": "UFW активен.",
 "UFW is disabled. This installation requires no UFW rules.": "UFW выключен. Для текущей установки разрешения UFW не требуются.",

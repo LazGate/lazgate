@@ -14,7 +14,7 @@ import (
 )
 
 func installationStep(step string) bool {
-	return step == operations.InstallSystem || strings.HasPrefix(step, "hysteria.install.") || strings.HasPrefix(step, "awg.install.") || strings.HasPrefix(step, "masque.install.")
+	return operations.IsInstallPreparation(step) || strings.HasPrefix(step, "hysteria.install.") || strings.HasPrefix(step, "awg.install.") || strings.HasPrefix(step, "masque.install.")
 }
 
 func (s *Store) checkpointInstallation(ctx context.Context, tx *sql.Tx, id util.UUID, m queue.Message) error {

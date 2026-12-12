@@ -13,7 +13,7 @@ import (
 )
 
 func TestSettingsCascadeConfirmationAndCoordinatedRollback(t *testing.T) {
-	for _, failure := range []string{"", SettingsApply, SettingsTunnelApply, SettingsTunnelVerify, SettingsRoutingApply, SettingsRoutingVerify} {
+	for _, failure := range []string{"", SettingsApply, SettingsTunnelApply, SettingsTunnelVerify, SettingsRoutingFirewall, SettingsRoutingApply, SettingsRoutingVerify} {
 		t.Run(failure, func(t *testing.T) {
 			var calls []string
 			h := SettingsUpdateHandler{
@@ -63,7 +63,7 @@ func TestSettingsCascadeConfirmationAndCoordinatedRollback(t *testing.T) {
 				}
 			}
 			if failure == "" {
-				want := []string{SettingsApply, SettingsTunnelApply, SettingsTunnelVerify, SettingsRoutingApply, SettingsRoutingVerify, SettingsPublish, SettingsCascadeCleanup}
+				want := []string{SettingsApply, SettingsTunnelApply, SettingsTunnelVerify, SettingsRoutingFirewall, SettingsRoutingApply, SettingsRoutingVerify, SettingsPublish, SettingsCascadeCleanup}
 				if !reflect.DeepEqual(calls, want) {
 					t.Fatal(calls)
 				}
@@ -136,7 +136,7 @@ func TestSettingsRecoveryCommitsOnlyAfterCascadeVerification(t *testing.T) {
 			}
 		} else if !reflect.DeepEqual(calls, []string{
 			"cascade.arm", SettingsApply, "cascade.check", "vpn.check", SettingsTunnelApply,
-			"cascade.check", "vpn.check", SettingsTunnelVerify, "cascade.check", "vpn.check", SettingsRoutingApply,
+			"cascade.check", "vpn.check", SettingsTunnelVerify, "cascade.check", "vpn.check", SettingsRoutingFirewall, "cascade.check", "vpn.check", SettingsRoutingApply,
 			"cascade.check", "vpn.check", SettingsRoutingVerify, "cascade.check", "vpn.check", "cascade.commit",
 			"vpn.commit", SettingsPublish, "cascade.forget", SettingsCascadeCleanup, "vpn.forget",
 		}) {

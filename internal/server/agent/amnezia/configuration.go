@@ -53,6 +53,12 @@ func (s SettingsOperation) PrepareNetwork(p *workqueue.SettingsUpdate, enabled b
 	p.Amnezia = &c
 	return "", nil
 }
+func (s SettingsOperation) PrepareFirewall(ctx context.Context, p workqueue.SettingsUpdate) (string, error) {
+	return provisioning.ApplyRecoverableVPNSettings(ctx, s.Store, uninstall.Amnezia, p.NodeID, p.RecoveryID(), false, true, func(ctx context.Context) (string, error) {
+		return "", s.applyUFW(ctx, *p.Amnezia, p.PreviousAmnezia, p.Network != nil)
+	})
+}
+
 func (s SettingsOperation) Apply(ctx context.Context, requestID util.UUID, p workqueue.SettingsUpdate, rollback bool) (string, error) {
 	return provisioning.ApplyRecoverableVPNSettings(ctx, s.Store, uninstall.Amnezia, p.NodeID, p.RecoveryID(), rollback, p.DeferRecoveryCommit || len(p.Related) > 0, func(ctx context.Context) (string, error) {
 		return s.apply(ctx, requestID, p, rollback, false)
@@ -105,8 +111,10 @@ func (s SettingsOperation) apply(ctx context.Context, requestID util.UUID, p wor
 			command.ServerConfig.ReplacedIpv4Address = netip.PrefixFrom(address, network.Bits()).String()
 		}
 	}
-	if err := s.applyUFW(ctx, *c, previous, p.Network != nil); err != nil {
-		return "", err
+	if rollback || !p.FirewallPrepared && !confirm {
+		if err := s.applyUFW(ctx, *c, previous, p.Network != nil); err != nil {
+			return "", err
+		}
 	}
 	response, err = s.Hub.Request(ctx, p.NodeID, requestID, &amneziaproto.ServerMessage{Type: "edit_server_config", RequestId: protocol.ToProtoUUID(requestID), EditServerConfig: command})
 

@@ -252,7 +252,7 @@ from datetime import datetime, timedelta, timezone
 
 ROOT = '/var/lib/lazgate'
 LOCK = '/run/lazgate-host.lock'
-VERSION = '1.3.25'
+VERSION = '1.3.26'
 CADDY_SITES = '/opt/lazgate/caddy-sites'
 CLEANUP_ROOT = '/var/lib/lazgate-cleanup'
 PROVISIONING_ROOT = '/var/lib/lazgate-provisioning'
@@ -881,7 +881,7 @@ def clean_shared(r, errors):
             print('Incomplete %s: %s' % (component, err), flush=True)
 
 
-def detach_local(component):
+def detach_local(component, retire_firewall=True):
     if component == 'hysteria':
         # The source configuration is removed with the selected installation;
         # no API request is made to the exit node.
@@ -926,6 +926,11 @@ def detach_local(component):
         for unit in ('lazgate-cascade-utils.timer', 'lazgate-cascade-utils.service', ROUTING_UNIT):
             stop(unit)
     run('systemctl', 'daemon-reload', purpose='Reload systemd unit definitions')
+    if retire_firewall:
+        detach_firewall(component)
+
+
+def detach_firewall(component):
     owner = registry()['components'].get(component, {})
     if owner.get('installation_id') and owner.get('origin') == 'lazgate':
         ufw_retire_routes(component, owner['installation_id'], (), egress='lz-awg-out')
@@ -3549,11 +3554,14 @@ def main():
     elif component == 'cascade' and action == 'mtu-migrate':
         with locked():
             cascade_transport_migrate(component, verify_first=True)
-    elif action == 'detach':
+    elif action in ('detach', 'detach-routing', 'detach-firewall'):
         if component != 'cascade' or sys.argv[3] not in ('amnezia', 'masque'):
             raise RuntimeError('invalid cascade participant')
         with locked():
-            detach_local(sys.argv[3])
+            if action == 'detach-firewall':
+                detach_firewall(sys.argv[3])
+            else:
+                detach_local(sys.argv[3], retire_firewall=action == 'detach')
     elif action == 'cleanup-panel-update-data':
         if component != 'caddy' or os.path.exists('/opt/lazgate/bin/laz'):
             raise RuntimeError('remove the panel before collecting its update metadata')

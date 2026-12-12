@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"laz/internal/common/util"
@@ -149,5 +150,44 @@ func TestSensitiveScriptPreservesDiagnosticsAroundSecretOutput(t *testing.T) {
 	output := recorder.actions[1].Output
 	if strings.Contains(output, "canary") || strings.Contains(output, strings.Repeat("a", 64)) || !strings.Contains(output, "Preparing files") || !strings.Contains(output, "Files ready") {
 		t.Fatal("incorrect diagnostic filtering", output)
+	}
+}
+
+func TestSSHJournalLiveLines(t *testing.T) {
+	rec := &memoryActionRecorder{}
+	ctx := WithActionRecorder(context.Background(), rec, util.New(), "install")
+	ctx = WithExecutionSecrets(ctx, []byte(`{"password":"secret-first\nsecret-second"}`))
+	d := &sshActionDetails{}
+	finish, err := beginSSHAction(ctx, "root", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr sshOutput
+	_, _ = out.Write([]byte("ready\nsecret-first\nunfinished"))
+	seen := make(chan struct{}, 1)
+	stop := observeSSHOutput(ctx, &out, &stderr, func(o, e string) {
+		d.preview(o, e)
+		select {
+		case seen <- struct{}{}:
+		default:
+		}
+	})
+	select {
+	case <-seen:
+	case <-time.After(5 * time.Second):
+		stop()
+		t.Fatal("no live output")
+	}
+	stop()
+	d.Output = out.String()
+	if err := finish(nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.actions) != 3 {
+		t.Fatalf("expected start, preview and completion; got %d", len(rec.actions))
+	}
+	progress, end := rec.actions[1], rec.actions[2]
+	if progress.ID != end.ID || progress.State != "running" || end.State != "done" || !strings.Contains(progress.Output, "ready") || strings.Contains(progress.Output, "secret-first") || strings.Contains(progress.Output, "unfinished") || !strings.Contains(end.Output, "unfinished") {
+		t.Fatal("incorrect live or terminal output")
 	}
 }

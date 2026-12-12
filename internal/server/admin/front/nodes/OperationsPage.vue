@@ -7,7 +7,8 @@ import { computed, inject, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import ConfirmDialog from '@shared/ConfirmDialog.vue';
 import { useI18n } from '@shared/i18n';
-import { ElAlert, ElButton, ElSkeleton, ElTableColumn } from 'element-plus';
+import { FileText } from '@lucide/vue';
+import { ElDialog, ElAlert, ElButton, ElSkeleton, ElTableColumn } from 'element-plus';
 import AppTable from '@shared/AppTable';
 import { publicError } from '@shared/error';
 import OperationProgress from './OperationProgress.vue';
@@ -122,11 +123,15 @@ async function cleanupInstallation() {
  await router.push('/nodes/operations/'+encodeURIComponent(result.operation_id));
 }
 onUnmounted(() => { reloadPending = false; const current = request; request = undefined; current?.abort() });
+const configurationOpen = ref(false);
+watch(() => operation.value?.id, () => { configurationOpen.value=false });
 const editingAddresses = ref(false);
 </script>
 
 <template>
-  <PageHeader :title="operation ? `${operationKind(operation.kind)} · ${operationTarget(operation)}` : route.params.operationId ? uiText('Operation') : uiText('Operation log')" :back="route.params.operationId ? journal : filterNode ? `/nodes/${encodeURIComponent(filterNode)}` : '/nodes'" refresh :loading="loading" @refresh="load" />
+  <PageHeader :title="operation ? `${operationKind(operation.kind)} · ${operationTarget(operation)}` : route.params.operationId ? uiText('Operation') : uiText('Operation log')" :back="route.params.operationId ? journal : filterNode ? `/nodes/${encodeURIComponent(filterNode)}` : '/nodes'" refresh :loading="loading" @refresh="load">
+    <template #beforeRefresh><ElButton v-if="attemptView?.configuration" text :icon="FileText" :title="uiText('Configuration')" :aria-label="uiText('Configuration')" @click="configurationOpen=true" /></template>
+  </PageHeader>
   <ElAlert v-if="error" :title="error" type="error" :closable="false" />
   <ElSkeleton v-else-if="!loaded" :rows="5" animated />
   <section v-else-if="operation">
@@ -136,7 +141,7 @@ const editingAddresses = ref(false);
     <div class="operation-controls">
     <template v-if="session.can('nodes:write') && (!operation.kind.startsWith('release.') || session.can('settings:write'))">
       <ElButton v-if="operation.continuation?.available" :loading="retrying" aria-describedby="operation-continue-note" @click="controlInstallation('continue')">Продолжить {{ actionSubject }} *</ElButton>
-      <ElAlert v-if="!operation.continuation?.available && ['failed','expired','cancelled'].includes(operation.state) && operation.continuation?.reason" :title="operation.continuation.reason" type="info" :closable="false" />
+      <ElAlert v-if="!operation.cleanup_operation_id && !operation.continuation?.available && ['failed','expired','cancelled'].includes(operation.state) && operation.continuation?.reason" :title="operation.continuation.reason" type="info" :closable="false" />
     </template>
     <ElButton v-if="operation.reinstallation?.available && session.can('nodes:write')" @click="reinstallConfirmation = { id: operation.id, kind: operation.kind }">Очистить и установить заново</ElButton>
     <RouterLink v-if="operation.input_settings_url && session.can('nodes:write')" :to="operation.input_settings_url"><ElButton>{{ settingsLabel }}</ElButton></RouterLink>
@@ -151,8 +156,8 @@ const editingAddresses = ref(false);
     </template>
     </div>
     <p id="operation-continue-note" v-if="operation.continuation?.available && session.can('nodes:write') && (!operation.kind.startsWith('release.') || session.can('settings:write'))">* Продолжение начнётся с остановившегося этапа. Изменения настроек завершённых этапов не применятся повторно.</p>
-    <details class="operation-attempts" v-if="operation.attempts?.length"><summary>Попытки операции</summary><ElButton v-if="selectedAttempt && operation.actions?.some(a => a.kind === 'cleanup_stage')" @click="selectedAttempt = ''">Все запуски этапов</ElButton><p v-for="attempt in operation.attempts" :key="attempt.id"><ElButton @click="selectedAttempt = attempt.id">{{ attempt.number }} · {{ date(attempt.started_at_ms) }} · {{ attempt.step }}</ElButton></p></details>
-    <section v-if="attemptView?.configuration" :key="attemptView.id"><h2>{{ uiText('Configuration') }}</h2>
+    <details class="operation-attempts" v-if="operation.attempts?.length"><summary>Попытки операции</summary><ElButton v-if="selectedAttempt && operation.actions?.some(a => a.kind === 'cleanup_stage')" @click="selectedAttempt = ''">Все запуски этапов</ElButton><p v-for="attempt in operation.attempts" :key="attempt.id"><ElButton @click="selectedAttempt = attempt.id">{{ uiText('Attempt') }} {{ attempt.number }} · {{ date(attempt.started_at_ms) }}<template v-if="attempt.outcome || attempt.id === operation.attempt_id"> · {{ state(attempt.outcome || operation.state) }}</template></ElButton></p></details>
+    <ElDialog v-if="attemptView?.configuration" :key="attemptView.id" v-model="configurationOpen" destroy-on-close class="application-dialog" width="min(900px, 95vw)" :title="uiText('Configuration')">
       <p>{{ state(attemptView.outcome || operation.state) }}</p>
       <RouterLink v-if="attemptView.source_operation_id" :to="'/nodes/operations/'+attemptView.source_operation_id">{{ uiText('Original operation') }}</RouterLink>
       <ConfigurationView v-if="attemptView.configuration.cleanup" result heading="Cleanup plan" :view="{...attemptView.configuration,before:undefined,defaults:undefined,requested:attemptView.configuration.cleanup}"/>
@@ -162,7 +167,7 @@ const editingAddresses = ref(false);
       <ConfigurationView v-for="[number,confirmed] in confirmedGroups" :key="number" result :heading="uiText('Confirmed results')+' · '+uiText('Attempt')+' '+number" :view="{...attemptView.configuration, before:undefined,defaults:undefined,requested:confirmed}"/>
       <p v-if="!attemptView.confirmed">{{ uiText('Awaiting confirmation') }}</p>
       <p v-for="field in pendingConfirmations" :key="field">{{ field }} — {{ uiText('Pending discovery') }}</p>
-    </section>
+    </ElDialog>
     <RouterLink v-if="operation.state === 'done' && operation.kind !== 'vpn.cleanup' && !/\.uninstall$/.test(operation.kind)" :to="operation.kind==='cascade.update' ? (operation.cascade_id?`/cascades/${operation.cascade_id}`:'/cascades') : `/nodes/${encodeURIComponent(operation.node_id)}`"><ElButton>{{ uiText(operation.kind==='cascade.update'?"Cascades":"Go to server") }}</ElButton></RouterLink>
     <RouterLink v-if="(!operation.kind.includes('.addresses.') || !operation.continuation?.available) && (operation.state === 'restored' || ['failed', 'expired'].includes(operation.state) && ['settings.check','settings.cascade_prepare'].includes(operation.current_step) || ['failed','expired'].includes(operation.state) && (operation.kind.includes('.addresses.') || operation.kind==='cascade.update')) && session.can('nodes:write')" :to="operation.kind==='cascade.update' ? {path:operation.cascade_id?`/cascades/${operation.cascade_id}/edit`:'/cascades/new',query:{retry:operation.id,node_id:operation.node_id}} : operation.kind.includes('.addresses.') ? {path:`/nodes/${encodeURIComponent(operation.node_id)}`,query:{addresses:operation.id}} : { path: `/nodes/${encodeURIComponent(operation.node_id)}/settings`, query: { retry: operation.id } }"><ElButton type="primary">{{ uiText("Fix and retry") }}</ElButton></RouterLink>
     <ElButton v-if="operation.state === 'restore_failed' && session.can('nodes:write')" :loading="retrying" @click="retryRollback">{{ uiText(['cascade.cleanup','settings.cascade_cleanup'].includes(operation.current_step) ? "Retry finalization" : "Retry restore") }}</ElButton>

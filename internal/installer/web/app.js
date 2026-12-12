@@ -7,6 +7,7 @@ let session=sessionStorage.getItem('lazgate-installer-session'), config, timer;
 const numericFields=['telemetry_retention_days','availability_retention_days','traffic_retention_days','telemetry_interval_seconds','heartbeat_interval_seconds'];
 const zoneList=$('#timezone-list'), customZone=$('#timezone-input');
 function setZoneMode(){
+  $('#zone-toggle').textContent=zoneList.selectedOptions[0]?.textContent || '';
   const custom=zoneList.value==='custom';
   $('#custom-zone').hidden=!custom;
   customZone.disabled=!custom;
@@ -22,6 +23,24 @@ function populateZones(current){
   setZoneMode();
 }
 zoneList.addEventListener('change',setZoneMode);
+const zoneToggle=$('#zone-toggle');
+let zoneBeforeOpen='';
+function closeZones(restoreFocus=false){
+  zoneList.hidden=true;zoneToggle.setAttribute('aria-expanded','false');
+  if(restoreFocus)zoneToggle.focus();
+}
+function openZones(){
+  zoneBeforeOpen=zoneList.value;zoneList.hidden=false;zoneToggle.setAttribute('aria-expanded','true');zoneList.focus();
+  zoneList.selectedOptions[0]?.scrollIntoView?.({block:'nearest'});
+}
+zoneToggle.onclick=()=>zoneList.hidden?openZones():closeZones(true);
+zoneToggle.onkeydown=event=>{if(event.key==='ArrowDown'){event.preventDefault();openZones()}};
+zoneList.onclick=()=>{setZoneMode();closeZones(true)};
+zoneList.onkeydown=event=>{
+  if(event.key==='Escape'){event.preventDefault();zoneList.value=zoneBeforeOpen;setZoneMode();closeZones(true)}
+  if(event.key==='Enter'){event.preventDefault();setZoneMode();closeZones(true)}
+};
+zoneList.onblur=event=>{if(event.relatedTarget!==zoneToggle)closeZones()};
 function validateInputs(){
   for(const input of form.querySelectorAll('input,textarea')){
     input.setCustomValidity('');
@@ -83,7 +102,7 @@ async function runChecks(){
   }catch(e){message(e.message);}
   finally{checking=false;showStage(2);renderCheckState();}
 }
-const names={reserve:"Reserve directories",packages:"System packages",download:"Download and verify releases",files:"Keys and configuration",services:"Start services",health:"Check service and HTTPS"};
+const names={ufw:'UFW activation',reserve:"Reserve directories",packages:"System packages",download:"Download and verify releases",files:"Keys and configuration",services:"Start services",health:"Check service and HTTPS"};
 const statuses={pending:"Pending",running:"Running",done:"Done",error:"Error"};
 const descriptions={reserve:"Preparing directories and checking permissions.",packages:"Installing required system packages.",download:"Downloading the selected release and verifying its files.",files:"Saving service settings and creating keys.",services:"Configuring and starting services.",health:"Checking service availability and the secure connection."};
 let renderedSteps='', configInitialized=false;
@@ -348,6 +367,9 @@ form.addEventListener('submit',e=>{
   if(new TextEncoder().encode(form.elements.blank_page_html.value).length>65536){$('[data-error="blank_page_html"]').textContent=t("Placeholder HTML must not exceed 64 KiB");return;}
   config=readConfig();checkPassed=false;summary(config);showStage(1,true);
 });
+form.elements.enable_ufw.addEventListener('change',()=>{
+  config=readConfig();checkPassed=false;reviewedUFW='';summary(config);
+});
 $('#review-back').onclick=()=>{checkPassed=false;showStage(0,true);};
 $('#checks-back').onclick=()=>{checkPassed=false;message('');showStage(1,true);};
 $('#check').onclick=runChecks;$('#check-again').onclick=runChecks;
@@ -399,7 +421,7 @@ async function authenticate(){
 }
 window.addEventListener('hashchange',authenticate);
 function renderLanguage(){
-  i18n.render();renderConnection();validateInputs();updateHints();checks(lastChecks);message(lastMessage);
+  i18n.render();setZoneMode();renderConnection();validateInputs();updateHints();checks(lastChecks);message(lastMessage);
   if(config)summary(config);
   showStage(stage);renderCheckState();
   if(lastState&&lastState.status!=='draft')progress(lastState);

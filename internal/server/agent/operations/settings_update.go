@@ -15,25 +15,28 @@ import (
 )
 
 const (
-	SettingsCascadePrepare = "settings.cascade_prepare"
-	SettingsTunnelApply    = "settings.tunnel_apply"
-	SettingsTunnelVerify   = "settings.tunnel_verify"
-	SettingsRoutingApply   = "settings.routing_apply"
-	SettingsRoutingVerify  = "settings.routing_verify"
-	SettingsCascadeCleanup = "settings.cascade_cleanup"
-	SettingsCheck          = "settings.check"
-	SettingsNetwork        = "settings.network"
-	SettingsDNS            = "settings.dns"
-	SettingsDNSWait        = "settings.dns_wait"
-	SettingsCleanup        = "settings.cleanup_dns"
-	SettingsApply          = "settings.apply"
-	SettingsPublish        = "settings.publish"
-	SettingsRollback       = "settings.rollback"
+	SettingsCascadePrepare  = "settings.cascade_prepare"
+	SettingsTunnelApply     = "settings.tunnel_apply"
+	SettingsTunnelVerify    = "settings.tunnel_verify"
+	SettingsRoutingFirewall = "settings.routing_ufw"
+	SettingsRoutingApply    = "settings.routing_apply"
+	SettingsRoutingVerify   = "settings.routing_verify"
+	SettingsCascadeCleanup  = "settings.cascade_cleanup"
+	SettingsCheck           = "settings.check"
+	SettingsNetwork         = "settings.network"
+	SettingsDNS             = "settings.dns"
+	SettingsDNSWait         = "settings.dns_wait"
+	SettingsCleanup         = "settings.cleanup_dns"
+	SettingsFirewall        = "settings.ufw_rules"
+	SettingsApply           = "settings.apply"
+	SettingsPublish         = "settings.publish"
+	SettingsRollback        = "settings.rollback"
 )
 
-var SettingsSteps = []string{SettingsCheck, SettingsNetwork, SettingsDNS, SettingsDNSWait, SettingsCascadePrepare, SettingsApply, SettingsTunnelApply, SettingsTunnelVerify, SettingsRoutingApply, SettingsRoutingVerify, SettingsCleanup, SettingsPublish, SettingsCascadeCleanup, SettingsRollback}
+var SettingsSteps = []string{SettingsCheck, SettingsNetwork, SettingsDNS, SettingsDNSWait, SettingsCascadePrepare, SettingsFirewall, SettingsApply, SettingsTunnelApply, SettingsTunnelVerify, SettingsRoutingFirewall, SettingsRoutingApply, SettingsRoutingVerify, SettingsCleanup, SettingsPublish, SettingsCascadeCleanup, SettingsRollback}
 
 type SettingsUpdate struct {
+	FirewallPrepared     bool                          `json:"firewall_prepared,omitempty"`
 	ResolvedOutgoingIPv6 *bool                         `json:"resolved_outgoing_ipv6,omitempty"`
 	PreviousAddresses    *AddressChange                `json:"previous_addresses,omitempty"`
 	PreviousNetwork      *provisioning.NetworkSettings `json:"previous_network,omitempty"`
@@ -79,6 +82,7 @@ func (p SettingsUpdate) Message(step string) queue.Message {
 }
 
 type SettingsUpdateHandler struct {
+	Firewall         func(context.Context, SettingsUpdate) (string, error)
 	PrepareRelated   func(context.Context, *SettingsUpdate) error
 	RelatedStep      func(context.Context, SettingsUpdate, string) error
 	RelatedRecovery  func(context.Context, SettingsUpdate, string) error
@@ -186,7 +190,11 @@ func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (R
 	}
 	var next, reason string
 	var err error
-	applyStep := SettingsApply
+	firstApplyStep := SettingsApply
+	if h.Firewall != nil {
+		firstApplyStep = SettingsFirewall
+	}
+	applyStep := firstApplyStep
 	if h.PrepareRelated != nil {
 		applyStep = SettingsCascadePrepare
 	}
@@ -251,9 +259,9 @@ func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (R
 				next = SettingsRollback
 			}
 		} else {
-			next = SettingsApply
+			next = firstApplyStep
 		}
-	case SettingsApply:
+	case SettingsFirewall, SettingsApply:
 		if !p.PreviousRecovery.IsZero() {
 			if err := h.recoverPrevious(ctx, p); err != nil {
 				return Result{RetryAt: time.Now().Add(5 * time.Second)}, err
@@ -262,7 +270,8 @@ func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (R
 			p.Related = nil
 			p.RefreshRelated = false
 			p.GroupDecision = false
-			step := SettingsApply
+			p.FirewallPrepared = false
+			step := firstApplyStep
 			if h.PrepareRelated != nil {
 				step = SettingsCascadePrepare
 			}
@@ -290,7 +299,7 @@ func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (R
 				}
 			}
 			p.RefreshRelated = false
-			next := p.Message(SettingsApply)
+			next := p.Message(firstApplyStep)
 			next.ID = util.New()
 			return Result{Status: queue.StatusApplied, Next: []queue.Message{next}}, nil
 		}
@@ -320,6 +329,16 @@ func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (R
 			}
 		}
 		p.DeferRecoveryCommit = h.VPNRecovery != nil
+		if msg.Type == SettingsFirewall {
+			reason, err = h.Firewall(ctx, p)
+			next = SettingsApply
+			if reason != "" {
+				next = SettingsRollback
+			} else if err == nil {
+				p.FirewallPrepared = true
+			}
+			break
+		}
 		reason, err = h.Apply(ctx, msg.ID, p, false)
 		next = SettingsPublish
 		if p.Network != nil {
@@ -331,7 +350,7 @@ func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (R
 		if reason != "" {
 			next = SettingsRollback
 		}
-	case SettingsTunnelApply, SettingsTunnelVerify, SettingsRoutingApply, SettingsRoutingVerify:
+	case SettingsTunnelApply, SettingsTunnelVerify, SettingsRoutingFirewall, SettingsRoutingApply, SettingsRoutingVerify:
 		if e := h.confirmRecovery(ctx, p, "check"); e != nil {
 			reason, next = e.Error(), SettingsRollback
 		} else if e := h.RelatedStep(ctx, p, msg.Type); e != nil {
@@ -488,7 +507,7 @@ func (p SettingsUpdate) nextRelated(after string) string {
 		routing = routing || r.UpdateRouting
 	}
 	passed := after == ""
-	for _, step := range []string{SettingsTunnelApply, SettingsTunnelVerify, SettingsRoutingApply, SettingsRoutingVerify} {
+	for _, step := range []string{SettingsTunnelApply, SettingsTunnelVerify, SettingsRoutingFirewall, SettingsRoutingApply, SettingsRoutingVerify} {
 		if step == after {
 			passed = true
 			continue
@@ -499,7 +518,7 @@ func (p SettingsUpdate) nextRelated(after string) string {
 		if (step == SettingsTunnelApply || step == SettingsTunnelVerify) && tunnel {
 			return step
 		}
-		if (step == SettingsRoutingApply || step == SettingsRoutingVerify) && routing {
+		if (step == SettingsRoutingFirewall || step == SettingsRoutingApply || step == SettingsRoutingVerify) && routing {
 			return step
 		}
 	}

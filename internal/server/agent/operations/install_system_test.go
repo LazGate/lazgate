@@ -201,6 +201,7 @@ func TestInstallLogsFirewallRollbackBeforePackageOutcome(t *testing.T) {
 	for _, status := range []string{"FAILED\n100\nrepository failed", "REBOOT\n"} {
 		op := util.New()
 		msg := PrepareInstallSystem(op, provisioning.SSHConfig{}, true, nil, queue.Message{ID: util.New()})
+		msg.Type = InstallFirewall
 		var snapshot provisioning.ServerSnapshot
 		for key, value := range map[string]any{
 			provisioning.UFWPolicyFactID:   provisioning.UFWPolicyFact{EnableUFW: true, Mode: firewall.UFWInactive},
@@ -225,6 +226,10 @@ func TestInstallLogsFirewallRollbackBeforePackageOutcome(t *testing.T) {
 			return "", nil
 		}}
 		result, err := handler.Handle(ctx, msg)
+		if err != nil || len(result.Next) != 1 || result.Next[0].Type != InstallSystem {
+			t.Fatal(result, err)
+		}
+		result, err = handler.Handle(ctx, result.Next[0])
 		if err != nil || len(journal.actions) != 1 || (status == "REBOOT\n") != (len(result.Next) == 1) {
 			t.Fatal(result, err, journal.actions)
 		}

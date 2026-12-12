@@ -62,16 +62,23 @@ var diagnosticPrivateBlock = regexp.MustCompile(`(?s)-----BEGIN [^-]*PRIVATE KEY
 // Keep independent diagnostic lines, while masking whole multiline key blocks
 // before splitting. Wire fragments are assembled before this function is called.
 func executionDiagnostics(ctx context.Context, value string) string {
+	return diagnostics.Text(maskedExecutionLines(ctx, value))
+}
+
+func maskedExecutionLines(ctx context.Context, value string) string {
 	value = diagnosticPrivateBlock.ReplaceAllString(value, "<redacted>")
 	secrets, _ := ctx.Value(diagnosticSecretsKey{}).([]string)
 	for _, secret := range secrets {
 		if strings.ContainsAny(secret, "\r\n") {
 			value = strings.ReplaceAll(value, secret, "<redacted>")
+			for _, line := range strings.FieldsFunc(secret, func(r rune) bool { return r == '\n' || r == '\r' }) {
+				value = strings.ReplaceAll(value, line, "<redacted>")
+			}
 		}
 	}
 	lines := strings.Split(value, "\n")
 	for i, line := range lines {
-		lines[i] = executionText(ctx, line)
+		lines[i] = opaqueCredential.ReplaceAllString(diagnostics.FullOutput(line, secrets...), diagnostics.Redacted)
 	}
-	return diagnostics.Text(strings.Join(lines, "\n"))
+	return strings.Join(lines, "\n")
 }

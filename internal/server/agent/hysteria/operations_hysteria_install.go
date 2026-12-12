@@ -88,7 +88,7 @@ func (h HysteriaInstallHandler) Handle(ctx context.Context, msg transportstore.M
 	}
 	nextType := nextInstallStep(msg.Type)
 	if nextType == StepTypeDNSWait && stepResult.State.Input.DDNS == nil {
-		nextType = StepTypeCertificate
+		nextType = StepTypeUFWCertificate
 	}
 	nextRaw, _ := json.Marshal(HysteriaInstallPayload{OperationID: payload.OperationID, State: stepResult.State})
 	next := transportstore.Message{

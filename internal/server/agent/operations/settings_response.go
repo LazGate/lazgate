@@ -14,6 +14,7 @@ import (
 )
 
 type SettingsProtocol interface {
+	PrepareFirewall(context.Context, SettingsUpdate) (string, error)
 	Matches(SettingsUpdate) bool
 	PrepareNetwork(*SettingsUpdate, bool) (string, error)
 	Apply(context.Context, util.UUID, SettingsUpdate, bool) (string, error)
@@ -22,6 +23,14 @@ type SettingsProtocol interface {
 
 func NewSettingsUpdateHandler(adapters ...SettingsProtocol) SettingsUpdateHandler {
 	return SettingsUpdateHandler{
+		Firewall: func(ctx context.Context, p SettingsUpdate) (string, error) {
+			for _, adapter := range adapters {
+				if adapter.Matches(p) {
+					return adapter.PrepareFirewall(ctx, p)
+				}
+			}
+			return "В операции отсутствуют настройки VPN", nil
+		},
 		ConfigureNetwork: func(p *SettingsUpdate, enabled bool) (string, error) {
 			for _, a := range adapters {
 				if a.Matches(*p) {

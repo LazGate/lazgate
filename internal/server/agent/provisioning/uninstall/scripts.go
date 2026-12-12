@@ -13,7 +13,7 @@ import (
 
 // ProcedureVersion is the version of the installation/removal contract, not
 // the upstream VPN release. Changing any embedded procedure requires a bump.
-const ProcedureVersion Version = "1.3.25"
+const ProcedureVersion Version = "1.3.26"
 
 //go:embed host.py
 var embeddedHostSource string
@@ -169,9 +169,15 @@ func CollectSharedScript() string {
 }
 
 func DetachScript(component Component) (string, error) {
+	return detachProcedure(component, "detach-routing")
+}
+func DetachFirewallScript(component Component) (string, error) {
+	return detachProcedure(component, "detach-firewall")
+}
+func detachProcedure(component Component, action string) (string, error) {
 	if component != Amnezia && component != Masque {
 		return "", fmt.Errorf("invalid Linux cascade participant")
 	}
 	path, _ := ProcedureVersion.Path(Cascade)
-	return "/bin/sh " + util.ShellQuote(path) + " detach " + util.ShellQuote(string(component)) + "\n", nil
+	return "/bin/sh " + util.ShellQuote(path) + " " + action + " " + util.ShellQuote(string(component)) + "\n", nil
 }

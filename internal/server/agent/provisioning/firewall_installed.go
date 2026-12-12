@@ -31,11 +31,9 @@ func HostActivationRequirements(ctx context.Context, run RunCommand, publicIPv6,
 	problems = append(problems, issues...)
 	tuple, err := run(ObservationContext(ctx), ReadFirewallSSHConnection)
 	if err == nil {
-		var ssh firewall.Flow
-		ssh, err = firewall.ManagementSSHFlow(tuple)
-		if err == nil {
-			flows = append(flows, firewall.Requirement{Flow: ssh, Reason: "Management SSH"})
-		}
+		var ssh []firewall.Requirement
+		ssh, err = hostfirewall.SSHActivationRequirements(ctx, run, tuple, publicIPv6)
+		flows = append(flows, ssh...)
 	}
 	if err != nil {
 		problems = append(problems, fmt.Errorf("management SSH: %w", err))

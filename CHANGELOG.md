@@ -2,6 +2,14 @@
 
 [English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
 
+## 0.1.14
+
+### Changed
+
+- VPN installations track firewall changes as separate stages. The UFW activation option appears on the confirmation screen. Enabling UFW preserves public SSH access on the management port.
+- The operation journal shows SSH output while commands run, refreshes active background stages more frequently, and displays the result of each attempt. A button opens the selected attempt’s configuration.
+- The web installer uses a styled time zone selector. Installation progress now groups system package actions under the corresponding stage.
+
 ## 0.1.13
 
 ### Added

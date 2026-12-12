@@ -314,6 +314,10 @@ func stepDisplayName(stepType string) string {
 		return "Создание SSH-пользователя Hysteria agent"
 	case StepTypeInstallDetect:
 		return "Установка Hysteria2"
+	case StepTypeUFWCertificate:
+		return "Правила UFW для выпуска сертификата"
+	case StepTypeUFWRules:
+		return "Правила UFW для VPN"
 	case StepTypeCertificate:
 		return "Получение TLS-сертификата"
 	case StepTypeWriteConfig:
@@ -522,9 +526,9 @@ func (r *runner) installHysteria(ctx context.Context, conn *ssh.Client) error {
 	r.ok(StepTypeInstallDetect, "Проверенный бинарник Hysteria2 установлен.")
 	return nil
 }
-func (r *runner) writeConfig(ctx context.Context, conn *ssh.Client, obfsPassword, statsSecret string, prepareSharedHTTPS func() error) (string, error) {
+func (r *runner) writeConfig(ctx context.Context, conn *ssh.Client, obfsPassword, statsSecret string) (string, error) {
 	r.start(StepTypeWriteConfig)
-	value, err := r.writeConfiguration(ctx, conn, obfsPassword, statsSecret, prepareSharedHTTPS)
+	value, err := r.writeConfiguration(ctx, conn, obfsPassword, statsSecret)
 	if err != nil {
 		r.fail(StepTypeWriteConfig, err)
 		return "", r.SafeError(err)

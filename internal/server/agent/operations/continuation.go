@@ -54,7 +54,7 @@ func ContinuationReason(kind, step string) string {
 		}
 	case "hysteria2.install", "amneziawg.install", "masque.install":
 		prefix := map[string]string{"hysteria2.install": "hysteria.install.", "amneziawg.install": "awg.install.", "masque.install": "masque.install."}[kind]
-		if step == InstallSystem || resumableInstallStep(prefix, step) {
+		if IsInstallPreparation(step) || resumableInstallStep(prefix, step) {
 			return ""
 		}
 		return "У старой установки нет устойчивого checkpoint подготовки SSH"
@@ -112,7 +112,7 @@ func PrepareContinuation(kind string, m queue.Message, attempt util.UUID, now ti
 	}
 	envelope["retry_id"], _ = json.Marshal(attempt)
 	switch m.Type {
-	case SettingsApply, SettingsTunnelApply, SettingsTunnelVerify, SettingsRoutingApply, SettingsRoutingVerify:
+	case SettingsFirewall, SettingsApply, SettingsTunnelApply, SettingsTunnelVerify, SettingsRoutingFirewall, SettingsRoutingApply, SettingsRoutingVerify:
 		var p SettingsUpdate
 		if err := json.Unmarshal(m.Payload, &p); err != nil {
 			return m, err
@@ -120,12 +120,13 @@ func PrepareContinuation(kind string, m queue.Message, attempt util.UUID, now ti
 		if p.PreviousRecovery.IsZero() {
 			p.PreviousRecovery = p.RecoveryID()
 		}
+		delete(envelope, "firewall_prepared")
 		envelope["previous_recovery"], _ = json.Marshal(p.PreviousRecovery)
 		envelope["recovery_attempt"], _ = json.Marshal(attempt)
 		m.Type = SettingsApply
 	}
 	// Keep the accepted snapshot: resumption is not a new global inspection.
-	if m.Type == InstallSystem {
+	if IsInstallPreparation(m.Type) {
 		var state InstallSystemState
 		if err := json.Unmarshal(m.Payload, &state); err != nil {
 			return m, err
@@ -181,9 +182,9 @@ func resumableInstallStep(prefix, step string) bool {
 		return false
 	}
 	steps := map[string]string{
-		"hysteria.install.": "bootstrap addresses dns install_or_detect dns_wait certificate write_config register_node install_agent start_service verify wait_agent done",
-		"awg.install.":      "bootstrap addresses dns prepare launch poll handoff register agent verify wait_agent apply_settings dns_wait done",
-		"masque.install.":   "bootstrap addresses dns binary dns_wait certificate config register agent start verify wait_agent",
+		"hysteria.install.": "bootstrap addresses dns install_or_detect dns_wait ufw_certificate certificate ufw_rules write_config register_node install_agent start_service verify wait_agent done",
+		"awg.install.":      "bootstrap addresses dns prepare launch poll ufw_rules handoff register agent verify wait_agent apply_settings dns_wait done",
+		"masque.install.":   "bootstrap addresses dns binary dns_wait ufw_certificate certificate ufw_rules config register agent start verify wait_agent",
 	}
 	for _, suffix := range strings.Fields(steps[prefix]) {
 		if step == prefix+suffix {

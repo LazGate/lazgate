@@ -58,7 +58,7 @@ it.each(['amneziawg.install', 'amneziawg.reinstall'])('cleans an unregistered fa
 it('keeps installation history but hides retry after cleanup was requested', async () => {
   const source = '10000000-0000-4000-8000-000000000001';
   const cleanup = '10000000-0000-4000-8000-000000000002';
-  const json = vi.fn(async () => ({ id: source, node_id: 'unregistered-node', node_name: 'Incomplete VPN', kind: 'amneziawg.install', state: 'failed', current_step: 'awg.install.prepare', cleanup_operation_id: cleanup, steps: [], started_at_ms: 1 }));
+  const json = vi.fn(async () => ({ id: source, node_id: 'unregistered-node', node_name: 'Incomplete VPN', kind: 'amneziawg.install', state: 'failed', current_step: 'awg.install.prepare', cleanup_operation_id: cleanup, continuation: { available: false, reason: 'Запрошена очистка; прежняя установка больше не может продолжаться' }, steps: [], started_at_ms: 1 }));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/nodes/operations/:operationId', component: OperationsPage }] });
   await router.push('/nodes/operations/' + source); await router.isReady();
   const host = document.createElement('div'); document.body.append(host);
@@ -70,6 +70,7 @@ it('keeps installation history but hides retry after cleanup was requested', asy
     await vi.advanceTimersByTimeAsync(0);
     expect(host.textContent).toContain('Incomplete VPN');
     expect(host.textContent).toContain('Продолжить её нельзя');
+    expect(host.textContent).not.toContain('прежняя установка больше не может продолжаться');
     expect(host.textContent).not.toContain('Повторить этап установки');
     const link = host.querySelector(`a[href="/nodes/operations/${cleanup}"]`);
     expect(link?.textContent).toContain('Открыть операцию очистки');
@@ -188,4 +189,25 @@ it.each(['back', 'forward'] as const)('dismisses reinstallation confirmation on 
     const writes = json.mock.calls.filter(([, init]) => init?.method === 'POST');
     expect(writes).toEqual([[path(b) + '/reinstall', { method: 'POST' }]]);
   } finally { app.unmount(); host.remove() }
+});
+
+it('opens the selected configuration from the action before refresh', async () => {
+  const operation = { id:'op', kind:'amneziawg.install', node_name:'VPN', state:'failed', current_step:'install.system_packages',
+    started_at_ms:1, attempt_id:'a', attempts:[{id:'a',number:1,started_at_ms:1,
+      configuration:{version:1,kind:'amneziawg.install',name:'Archived VPN',requested:{ssh_host:'192.0.2.8',ssh_port:2222}}}] };
+  const router=createRouter({history:createMemoryHistory(),routes:[{path:'/nodes/operations/:operationId',component:OperationsPage}]});
+  await router.push('/nodes/operations/op');await router.isReady();
+  const host=document.createElement('div');document.body.append(host);
+  const app=createApp(()=>h(OperationsPage));app.use(router);app.use(createAppI18n('ru'));
+  app.provide(adminContext,{json:async()=>operation,operationsRevision:ref(0),can:()=>true} as unknown as AdminSession);
+  app.mount(host);
+  try {
+    await new Promise(resolve=>setTimeout(resolve,0));
+    expect(host.textContent).not.toContain('Archived VPN');
+    const buttons=host.querySelectorAll<HTMLButtonElement>('.app-page-actions button');
+    expect(buttons).toHaveLength(2);
+    buttons[0]!.click();
+    await new Promise(resolve=>setTimeout(resolve,20));
+    expect(document.body.querySelector('[role=dialog]')?.textContent).toContain('Archived VPN');
+  } finally {app.unmount();host.remove()}
 });

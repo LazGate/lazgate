@@ -65,8 +65,8 @@ func TestAWGPollRebootResume(t *testing.T) {
 		{"SSH not reboot proof", "11111111-1111-4111-8111-111111111111\n2\n1\n", "awg.install.poll", false},
 		{"reboot one", "22222222-2222-4222-8222-222222222222\n2\n1\n", "awg.install.launch", false},
 		{"reboot two", "22222222-2222-4222-8222-222222222222\n3\n1\n", "awg.install.launch", false},
-		{"complete", "11111111-1111-4111-8111-111111111111\n99\n0\n", "awg.install.handoff", false},
-		{"complete with removed state", "11111111-1111-4111-8111-111111111111\nabsent\n0\n", "awg.install.handoff", false},
+		{"complete", "11111111-1111-4111-8111-111111111111\n99\n0\n", "awg.install.ufw_rules", false},
+		{"complete with removed state", "11111111-1111-4111-8111-111111111111\nabsent\n0\n", "awg.install.ufw_rules", false},
 		{"missing state while running", "11111111-1111-4111-8111-111111111111\nabsent\nrunning\n", "awg.install.poll", false},
 		{"missing state with failure", "11111111-1111-4111-8111-111111111111\nabsent\n42\n", "", true},
 		{"unfinished state with zero exit", "11111111-1111-4111-8111-111111111111\n3\n0\n", "", true},
@@ -164,7 +164,7 @@ func TestAWGPollPreservesTransitionPriority(t *testing.T) {
 				wantNext := ""
 				switch {
 				case (stage == "absent" || stage == "99") && exit == "0":
-					wantNext = "awg.install.handoff"
+					wantNext = "awg.install.ufw_rules"
 				case boot != oldBoot && (stage == "2" || stage == "3"):
 					wantNext = "awg.install.launch"
 				case exit == "running" || ((stage == "2" || stage == "3") && exit == "1"):

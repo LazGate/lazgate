@@ -47,10 +47,10 @@ const plans: Record<string, string[]> = {
   'vpn.cleanup.adopt': ['vpn.cleanup.adopt'],
   'node.resume': ['connect','network','dns','dns_wait','cascade_prepare','apply','agent_settings','credentials','cascade','verify'].map(s=>`resume.${s}`),
 	'cascade.update':['prepare','credentials','wait_credentials','apply','verify','publish','cleanup'].map(s=>`cascade.${s}`),
-  'masque.install': ['masque.install.bootstrap', 'install.system_packages', ...['addresses', 'dns', 'binary', 'dns_wait', 'certificate', 'config', 'register', 'agent', 'start', 'verify', 'wait_agent'].map(s => `masque.install.${s}`)],
+  'masque.install': ['masque.install.bootstrap', 'install.system_packages', ...['addresses', 'dns', 'binary', 'dns_wait', 'ufw_certificate', 'certificate', 'ufw_rules', 'config', 'register', 'agent', 'start', 'verify', 'wait_agent'].map(s => `masque.install.${s}`)],
   'masque.restart': ['node.restart'],
-  'hysteria2.install': ['hysteria.install.bootstrap', 'install.system_packages', ...['addresses', 'dns', 'install_or_detect', 'dns_wait', 'certificate', 'write_config', 'register_node', 'install_agent', 'start_service', 'verify', 'wait_agent', 'done'].map(s => `hysteria.install.${s}`)],
-  'amneziawg.install': ['awg.install.bootstrap', 'install.system_packages', ...['addresses', 'dns', 'prepare', 'launch', 'poll', 'handoff', 'register', 'agent', 'verify', 'wait_agent', 'apply_settings', 'dns_wait', 'done'].map(s => `awg.install.${s}`)],
+  'hysteria2.install': ['hysteria.install.bootstrap', 'install.system_packages', ...['addresses', 'dns', 'install_or_detect', 'dns_wait', 'ufw_certificate', 'certificate', 'ufw_rules', 'write_config', 'register_node', 'install_agent', 'start_service', 'verify', 'wait_agent', 'done'].map(s => `hysteria.install.${s}`)],
+  'amneziawg.install': ['awg.install.bootstrap', 'install.system_packages', ...['addresses', 'dns', 'prepare', 'launch', 'poll', 'ufw_rules', 'handoff', 'register', 'agent', 'verify', 'wait_agent', 'apply_settings', 'dns_wait', 'done'].map(s => `awg.install.${s}`)],
   'hysteria2.update': ['settings.check','settings.network','settings.dns','settings.dns_wait','settings.apply','settings.cleanup_dns','settings.publish'],
   'masque.update': ['settings.check','settings.network','settings.dns','settings.dns_wait','settings.apply','settings.cleanup_dns','settings.publish'],
   'amneziawg.update': ['settings.check','settings.network','settings.dns','settings.dns_wait','settings.apply','settings.cleanup_dns','settings.publish'],
@@ -64,7 +64,7 @@ const labels: Record<string, string> = {
   binary: "Install MASQUE", certificate: "Issue TLS certificate", config: "Configure MASQUE", start: "Starting VPN",
   network:"Checking server networking",cleanup_dns:"Removing previous DNS records",
   addresses: "Detecting public addresses", dns: "Creating DNS records", dns_wait: "Checking DNS records",
-  system_packages: "System packages and reboot", bootstrap: "Preparing SSH access", prepare: "Preparing the server",
+  ufw_activation: "UFW activation", ufw_certificate: "UFW rules for certificates", ufw_rules: "VPN firewall rules", system_packages: "System packages and reboot", bootstrap: "Preparing SSH access", prepare: "Preparing the server",
   install_or_detect: "Hysteria2 installation", write_config: "Configuring Hysteria2",
   register_node: "Registering the server", register: "Registering the server",
   install_agent: "Configuring server management", agent: "Configuring server management",
@@ -76,9 +76,9 @@ const labels: Record<string, string> = {
 };
 plans['hysteria2.addresses.update']=plans['hysteria2.update']!.filter(step=>step!=='settings.check');
 plans['amneziawg.addresses.update']=plans['amneziawg.update']!.filter(step=>step!=='settings.check');
-const cascadeLabels:Record<string,string>={prepare:"Preparing cascade",credentials:"Creating credentials",wait_credentials:"Waiting for the exit server to confirm credentials",tunnel:"Updating the outgoing tunnel",tunnel_verify:"Checking the outgoing tunnel",routing_verify:"Checking routing",apply:"Applying routes",verify:"Checking cascade connectivity",publish:"Saving cascade",cleanup:"Finalizing the cascade update",rollback:"Restoring cascade"};
+const cascadeLabels:Record<string,string>={ufw_rules:'Cascade firewall rules',prepare:"Preparing cascade",credentials:"Creating credentials",wait_credentials:"Waiting for the exit server to confirm credentials",tunnel:"Updating the outgoing tunnel",tunnel_verify:"Checking the outgoing tunnel",routing_verify:"Checking routing",apply:"Applying routes",verify:"Checking cascade connectivity",publish:"Saving cascade",cleanup:"Finalizing the cascade update",rollback:"Restoring cascade"};
 const stageLabels: Record<string,string> = {system:'System upgrade',dependencies:'VPN packages and dependencies',prepare:'Preparing VPN sources',build:'Building VPN',install:'Installing VPN'};
-const releaseLabels: Record<string,string> = {'firewall.transit.reconcile':'Актуализация маршрутов UFW','cascade.reinstall.prepare':'Подготовка переустановки каскада','cascade.reinstall.cleanup_routing':'Очистка маршрутов каскада','cascade.reinstall.cleanup_tunnel':'Очистка туннеля каскада','reinstall.cascade_prepare':'Подготовка восстановления каскадов','reinstall.cascade_apply':'Восстановление каскадных связей','reinstall.access':'Сохранение управляющего доступа','reinstall.cleanup':'Очистка для переустановки','reinstall.verify_access':'Проверка нового SSH-соединения','operation.marker.finish':'Finalizing the operation marker on the server','release.admission':'Checking the approved update plan','release.not_started':'Исполнитель не запущен — можно продолжить подготовку','release.launch':'Preparing artifacts and launching executor','release.observe':'Executing and verifying components','release.confirm':'Confirming update result','release.ack':'Completing update'};
+const releaseLabels: Record<string,string> = {'firewall.transit.reconcile':'Актуализация маршрутов UFW','cascade.reinstall.prepare':'Подготовка переустановки каскада','cascade.reinstall.cleanup_ufw':'Cascade firewall rules','settings.routing_ufw':'Cascade firewall rules','cascade.reinstall.cleanup_routing':'Очистка маршрутов каскада','cascade.reinstall.cleanup_tunnel':'Очистка туннеля каскада','reinstall.cascade_prepare':'Подготовка восстановления каскадов','reinstall.cascade_apply':'Восстановление каскадных связей','reinstall.access':'Сохранение управляющего доступа','reinstall.cleanup':'Очистка для переустановки','reinstall.verify_access':'Проверка нового SSH-соединения','operation.marker.finish':'Finalizing the operation marker on the server','release.admission':'Checking the approved update plan','release.not_started':'Исполнитель не запущен — можно продолжить подготовку','release.launch':'Preparing artifacts and launching executor','release.observe':'Executing and verifying components','release.confirm':'Confirming update result','release.ack':'Completing update'};
 export const stepName = (type: string): string => type.startsWith('reinstall.run.') ? `Установка · ${stepName(type.slice(14))}` : uiText(releaseLabels[type] || (type === 'hysteria.uninstall.cleanup' ? "VPN cleanup" : type === 'vpn.cleanup.adopt' ? "Prepare legacy cleanup" : type.startsWith('provision.') ? stageLabels[type.slice(10)] || type : type.startsWith('cascade.') ? cascadeLabels[type.split('.').at(-1)!]||type : type === 'agent.settings.apply'
   ? "Applying VPN statistics and health check settings"
   : labels[type.split('.').at(-1) || ''] || type));
@@ -162,8 +162,13 @@ export function progressSteps(op: Operation): ProgressStep[] {
   for (const type of [...latest.keys(), op.current_step].filter(Boolean)) if (!order.includes(type)) order.push(type);
   const durable = op.kind.endsWith('.install') || (op.actions || []).some(a => a.step.startsWith('provision.'));
   if (durable) {
-    const index = Math.max(0, order.findIndex(type => type.endsWith('.bootstrap')) + 1);
-    order.splice(index, 0, ...['system','dependencies','prepare','build','install'].map(id => `provision.${id}`));
+    const activation = order.findIndex(type=>type.endsWith('install.ufw_activation'));
+    const activationType=order[activation];
+    if (activation >= 0) order.splice(activation,1);
+    const bootstrap = order.findIndex(type => type.endsWith('.bootstrap'));
+    const index = Math.max(0,bootstrap+1);
+    if (activationType) order.splice(index,0,activationType);
+    order.splice(index+(activation>=0?1:0), 0, ...['system','dependencies','prepare','build','install'].map(id => `provision.${id}`).filter(type=>!order.includes(type)));
   }
   const active = inProgress(op.state), current = order.indexOf(op.current_step);
   const rows = order.map((type, i): ProgressStep => {
@@ -185,6 +190,14 @@ export function progressSteps(op: Operation): ProgressStep[] {
     if (!active && type === op.current_step && ['failed', 'expired', 'restore_failed'].includes(op.state)) return { type, state: op.state, completed_at_ms: 0, status: 'error' };
     return { type, state: '', completed_at_ms: 0, status: !active || (current >= 0 && i < current) ? 'skipped' : 'pending' };
   });
+  const wrapper=rows.findIndex(row=>row.type.endsWith('install.system_packages'));
+  if(wrapper>=0 && op.actions?.some(a=>['provision.system','provision.dependencies'].includes(a.step))){
+    const currentStage=rows.find(row=>row.type==='provision.dependencies' && row.status!=='pending') ?? rows.find(row=>row.type==='provision.system');
+    if(currentStage && op.current_step.endsWith('install.system_packages') && (currentStage.status==='pending' || rows[wrapper]!.status==='error')){
+      currentStage.status=rows[wrapper]!.status; currentStage.state=op.state;
+    }
+    rows.splice(wrapper,1);
+  }
   const titles: Record<string,string> = {
     resources: 'Очистка ресурсов VPN', shared: 'Очистка общих компонентов',
     account: 'Управляющая учётная запись', confirm: 'Подтверждение результата',
@@ -224,5 +237,9 @@ export function elapsedTime(start: number, end: number): string {
 }
 
 export function stageActions(op:Operation,type:string):OperationAction[] {
- return (op.actions||[]).filter(a=>a.kind !== 'cleanup_stage' && (a.step===type || (type==='provision.dependencies'&&a.step==='provision.compiler'))).sort((a,b)=>a.started_at_ms-b.started_at_ms || (a.finished_at_ms||0)-(b.finished_at_ms||0));
+ const actions=op.actions||[];
+ const dependencyStart=actions.find(a=>a.step==='provision.dependencies')?.started_at_ms ?? Infinity;
+ const hasPackageStages=actions.some(item=>item.step==='provision.system'||item.step==='provision.dependencies');
+ const legacy=(a:OperationAction)=>a.step.endsWith('install.system_packages') && hasPackageStages && type===(a.started_at_ms<dependencyStart?'provision.system':'provision.dependencies');
+ return actions.filter(a=>a.kind !== 'cleanup_stage' && (a.step===type || legacy(a) || (type==='provision.dependencies'&&a.step==='provision.compiler'))).sort((a,b)=>a.started_at_ms-b.started_at_ms || (a.finished_at_ms||0)-(b.finished_at_ms||0));
 }

@@ -285,7 +285,9 @@ func confirmHostFirewall(ctx context.Context, node util.UUID, p Plan, run provis
 	if err != nil {
 		return rollback(err)
 	}
-	if !slices.ContainsFunc(requirements, func(req firewall.Requirement) bool { return req.Flow == ssh && req.Reason == "Management SSH" }) {
+	if !slices.ContainsFunc(requirements, func(req firewall.Requirement) bool {
+		return req.Reason == "Management SSH" && req.Family == ssh.Family && req.Direction == ssh.Direction && req.Transport == ssh.Transport && req.Port == ssh.Port && (!req.Source.IsValid() || req.Source.Contains(ssh.Source.Addr())) && (!req.Destination.IsValid() || req.Destination.Contains(ssh.Destination.Addr()))
+	}) {
 		return rollback(fmt.Errorf("fresh SSH connection used a different management path"))
 	}
 	if err := verifyRules(firewall.UFWActive); err != nil {

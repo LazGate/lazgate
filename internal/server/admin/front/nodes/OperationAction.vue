@@ -16,7 +16,7 @@ const hasMoreOutput = computed(() => session && props.operationId && props.actio
 const expandedOutput = ref(false);
 const fullText = ref<string>();
 const loadFailed = ref(false);
-watch([expandedOutput, outputPath, hasMoreOutput, () => props.action.state], async ([expanded], _, onCleanup) => {
+watch([expandedOutput, outputPath, hasMoreOutput, () => props.action.state, () => props.action.output], async ([expanded], _, onCleanup) => {
   fullText.value = undefined;
   if (!expanded || !hasMoreOutput.value || !session) return;
   loadFailed.value = false;

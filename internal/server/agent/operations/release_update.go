@@ -400,7 +400,7 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (resu
 		}
 		switch state.State {
 		case "prepared", "resuming", "running":
-			return Result{Status: queue.StatusPending, RetryAt: time.Now().Add(5 * time.Second), PublicReason: "Observing the existing host executor"}, nil
+			return Result{Status: queue.StatusPending, RetryAt: time.Now().Add(2 * time.Second), PublicReason: "Observing the existing host executor"}, nil
 		case "awaiting_confirmation":
 			firstCheck := p.ConfirmationStartedAt.IsZero()
 			if firstCheck {

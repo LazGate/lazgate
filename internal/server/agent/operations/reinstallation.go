@@ -217,7 +217,7 @@ func (w *Worker) RegisterReinstallation(h ReinstallationHandler) {
 	}
 	types := []string{ReinstallAccess, ReinstallCleanup, ReinstallVerify, ReinstallCascadePrepare, ReinstallCascadeApply}
 	for typ := range w.handlers {
-		if typ == InstallSystem || strings.Contains(typ, ".install.") {
+		if IsInstallPreparation(typ) || strings.Contains(typ, ".install.") {
 			types = append(types, ReinstallPrefix+typ)
 		}
 	}

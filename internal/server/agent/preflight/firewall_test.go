@@ -113,6 +113,10 @@ done
 state=$(systemctl is-system-running --wait || :)
 case "$state" in running|degraded) ;; *) exit 1 ;; esac
 apt-get update -qq >&2
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 openssh-server >&2
+ssh-keygen -A >&2
+systemctl reset-failed ssh.service
+systemctl start ssh.service
 test ! -x /usr/sbin/ufw
 echo "ufw ufw/enable boolean true" | debconf-set-selections
 `
@@ -226,6 +230,9 @@ sha256sum /etc/default/ufw /etc/ufw/user.rules /etc/ufw/user6.rules >/root/fixtu
 	request.EnableUFW = true
 	request.SSH.Host = "198.51.100.11"
 	const installedMasque = `set -eu
+systemctl stop ssh.socket ssh.service
+install -d -m755 /run/sshd
+systemd-run --unit=fixture-ssh --property=Type=notify /usr/sbin/sshd -D -p 2022
 install -d -m 0755 /etc/masque
 cat >/etc/masque/masque.toml <<'MASQUE'
 [[listeners]]
@@ -297,7 +304,7 @@ AGENT`
 		case entry.Direction == firewall.Routed && entry.Input == "masque0":
 			masqueTransit = entry.Source.String() == "10.89.0.0/16" && entry.Output != ""
 		case entry.Direction == firewall.Incoming && entry.Port == 2022:
-			ssh = entry.NeedsAllow() && entry.Source.String() == "198.51.100.7/32" && entry.Destination.String() == "198.51.100.11/32"
+			ssh = entry.NeedsAllow() && !entry.Source.IsValid() && !entry.Destination.IsValid()
 		case entry.Direction == firewall.Outgoing && entry.Port == 9443:
 			grpc = entry.NeedsAllow() && entry.Destination.String() == "192.0.2.11/32"
 		case entry.Direction == firewall.Outgoing && entry.Port == 443 && !entry.Destination.IsValid():
@@ -326,7 +333,7 @@ AGENT`
 		case 80:
 			haveRenewal = req.Reason == "hysteria certificate renewal HTTP-01" && req.Direction == firewall.Incoming
 		case 2022:
-			haveSSH = req.Source.String() == "198.51.100.7/32"
+			haveSSH = !req.Source.IsValid() && !req.Destination.IsValid()
 		case 12443:
 			haveMasque = req.Destination.String() == "192.0.2.14/32"
 		case 5443:

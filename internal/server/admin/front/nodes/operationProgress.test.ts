@@ -65,3 +65,15 @@ it('uses remote observations after reload and does not display a stopped unit as
  const row=progressSteps(JSON.parse(JSON.stringify(op))).find(r=>r.type==='provision.build');
  expect(row?.status).toBe('error');expect(row?.reason).toContain('ExecMainStatus=9');
 });
+
+it('shows a launched system upgrade in the active row and keeps its commands',()=>{
+ const rows=progressSteps(operation({
+  current_step:'install.system_packages',state:'waiting',actions:[
+   {id:'observed',kind:'stage',step:'provision.system',executor:'VPS systemd',state:'absent',started_at_ms:2000},
+   {id:'launch',kind:'ssh',step:'install.system_packages',executor:'root',state:'done',started_at_ms:2100}
+  ]
+ }));
+ expect(rows.filter(row=>row.status==='active').map(row=>row.type)).toEqual(['provision.system']);
+ expect(rows.some(row=>row.type==='install.system_packages')).toBe(false);
+ expect(rows.find(row=>row.type==='provision.dependencies')?.status).toBe('pending');
+});

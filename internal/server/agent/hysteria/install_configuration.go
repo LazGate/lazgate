@@ -89,7 +89,7 @@ func (r *runner) prepareWeb(ctx context.Context, conn *ssh.Client) error {
 	}
 	return nil
 }
-func (r *runner) writeConfiguration(ctx context.Context, conn *ssh.Client, obfsPassword, statsSecret string, prepareSharedHTTPS func() error) (string, error) {
+func (r *runner) writeConfiguration(ctx context.Context, conn *ssh.Client, obfsPassword, statsSecret string) (string, error) {
 	if err := r.prepareWeb(ctx, conn); err != nil {
 		return "", r.SafeError(err)
 	}
@@ -111,9 +111,6 @@ func (r *runner) writeConfiguration(ctx context.Context, conn *ssh.Client, obfsP
 		return "", err
 	}
 	if r.SharedCaddy {
-		if err := prepareSharedHTTPS(); err != nil {
-			return "", err
-		}
 		proxy := r.Input.Settings == nil || (r.Input.Settings.Masquerade.Type != "off" && r.Input.Settings.Masquerade.WebMode == "auto")
 		if err := r.Client.ApplyWeb(ctx, conn, r.Input.PublicDomain, proxy); err != nil {
 			return "", r.SafeError(err)

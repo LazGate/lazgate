@@ -165,7 +165,7 @@ class Operation:
         if self.state.get('release') != self.release:
             os.close(self.fd)
             raise ValueError('Operation belongs to a different installer release; use its original installer')
-        if [s['name'] for s in self.state['steps']] != list(PHASES):
+        if [s['name'] for s in self.state['steps']] not in (list(PHASES), ['reserve', 'packages', 'ufw', *PHASES[2:]]):
             raise ValueError('Unknown saved step schema')
 
         previous_checks = self.state.get('check_attempts', [])
@@ -422,6 +422,10 @@ class Operation:
         if self.state['status'] == 'done':
             self.emit()
             return
+        if c.get('enable_ufw') and all(step['name'] != 'ufw' for step in self.state['steps']):
+            # In earlier operations a completed packages step included activation.
+            status = 'done' if self.state['steps'][1]['status'] == 'done' else 'pending'
+            self.state['steps'].insert(2, dict(name='ufw', status=status))
         self.state.update(status='running', finished_at_ms=0)
         self.state.setdefault('started_at_ms', int(time.time()*1000))
         self.save()
@@ -437,7 +441,7 @@ class Operation:
                 self.save()
                 self.emit()
                 self.phase(step['name'], c)
-                if step['name'] == 'packages' and c.get('enable_ufw'):
+                if step['name'] == 'ufw':
                     action = self.start_action(attempt, 'Activate UFW and verify connectivity',
                                                'python3 ufw_activation.py start ' + self.state['id'], 'Python')
                     outcome = self.activate_firewall()

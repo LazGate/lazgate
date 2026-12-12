@@ -33,13 +33,6 @@ func VerifyPanelVPNPaths(connection string) error {
 }
 func panelFirewall(connection string, out io.Writer, expected firewall.UFWMode, verifyTraffic bool) error {
 	var req []firewall.Requirement
-	if connection != "" || expected != firewall.UFWActive {
-		ssh, err := firewall.ManagementSSHFlow(connection)
-		if err != nil {
-			return err
-		}
-		req = append(req, firewall.Requirement{Flow: ssh, Reason: "Management SSH"})
-	}
 	inspect := func(script string) (string, error) {
 		data, err := exec.Command("/bin/sh", "-c", script).CombinedOutput()
 		if err != nil {
@@ -66,6 +59,13 @@ func panelFirewall(connection string, out io.Writer, expected firewall.UFWMode, 
 		return err
 	}
 
+	if connection != "" || expected != firewall.UFWActive {
+		ssh, err := hostfirewall.SSHActivationRequirements(context.Background(), runLocalNetwork, connection, p.GlobalIPv6)
+		if err != nil {
+			return err
+		}
+		req = append(req, ssh...)
+	}
 	nameservers, err := inspect(firewall.InspectNameservers)
 	if err != nil {
 		return err

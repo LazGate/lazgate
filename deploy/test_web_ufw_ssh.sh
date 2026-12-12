@@ -7,7 +7,7 @@ cleanup(){ docker stop "$c" >/dev/null; rm -rf "$d"; }
 trap cleanup EXIT
 arch=$(docker image inspect --format '{{.Architecture}}' "$image")
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -ldflags="-X main.version=v0.0.1" -o "$d/installer" ./cmd/lazgate-installer
-docker exec "$c" sh -ec 'systemctl is-system-running --wait || :; apt-get update -qq; install -d -m700 /var/lib/lazgate-installer; systemctl start ssh'
+docker exec "$c" sh -ec 'systemctl is-system-running --wait || :; apt-get update -qq; apt-get install -y -qq python3; install -d -m700 /var/lib/lazgate-installer; ssh-keygen -A; systemctl reset-failed ssh.service; systemctl start ssh'
 chmod 700 "$d/installer"
 docker cp "$d/installer" "$c:/var/lib/lazgate-installer/lazgate-installer"
 docker cp internal/installer/. "$c:/root/fixture-assets"
@@ -74,7 +74,7 @@ python3 - "$d/absent-plan" "$peer" <<'PYPLAN'
 import json,sys
 plan=json.load(open(sys.argv[1]))
 ssh=next(e for e in plan['entries'] if e['reason']=='Management SSH')
-assert ssh['source'].split('/')[0]==sys.argv[2].split()[0] and ssh['port']==int(sys.argv[2].split()[3])
+assert not ssh.get('source') and ssh['port']==int(sys.argv[2].split()[3])
 assert {80,443,9443} <= {e['port'] for e in plan['entries'] if e.get('direction')=='incoming'}
 assert plan['changes'] and plan['policies']['incoming']=='DROP'
 PYPLAN
@@ -88,7 +88,7 @@ docker exec "$c" sh -ec '
  bash /root/fixture-assets/native.sh packages
  test ! -x /usr/sbin/ufw
  test ! -f /var/lib/lazgate-installer/ufw-package.json
- LAZ_INSTALLER_ENABLE_UFW=1 bash /root/fixture-assets/native.sh packages
+ LAZ_INSTALLER_ENABLE_UFW=1 bash /root/fixture-assets/native.sh ufw
  test "$(ufw status)" = "Status: inactive"
  grep -qx ENABLED=no /etc/ufw/ufw.conf
  python3 /root/fixture-assets/ufw_activation.py package panel
@@ -243,7 +243,9 @@ EXPECT
    docker exec "$c" python3 -c "import json;assert json.load(open('/var/lib/lazgate-installer/ufw.json'))['phase']=='confirmed'"
    docker exec "$c" ufw reload
    docker exec "$c" ufw status | sed -n '1p' | grep -Fx 'Status: active'
-   echo 'PASS: reopened install.sh confirmed via fresh SSH'
+   target=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$c")
+   docker run --rm --entrypoint ssh-keyscan "$image" -4 -T 5 -t ed25519 "$target" | grep -q ' ssh-ed25519 '
+   echo 'PASS: SSH reachable from the launcher and from a second address after activation'
    docker exec -i -w /root/fixture-assets "$c" python3 - "$operation" <<'RESUME'
 import json,sys
 from runner import Operation
@@ -288,7 +290,7 @@ MASQUE
    echo 'PASS: dual-stack gRPC requires a separate IPv6 permission'
    docker exec "$c" systemctl stop lazgate lazgate-caddy fixture-grpc
    docker exec "$c" sh -ec 'exec 7<>/run/lazgate-host.lock; flock -x 7; /var/lib/lazgate-installer/lazgate-installer -mode ufw-uninstall'
-   docker exec "$c" python3 -c "import json;r=json.load(open('/var/lib/lazgate-installer/ufw.json'));assert [i['args'][-1] for i in r['intent']]==['22']"
+   docker exec "$c" python3 -c "import json;r=json.load(open('/var/lib/lazgate-installer/ufw.json'));assert {i['args'][-1] for i in r['intent']}=={'22'}"
    ssh -F "$d/ssh-config" -S none -o BatchMode=yes -p "$port" root@127.0.0.1 true
    echo 'PASS: uninstall removed unused panel rules and retained working management SSH'
  fi

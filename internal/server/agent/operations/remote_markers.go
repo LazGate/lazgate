@@ -68,7 +68,7 @@ func (r *RemoteMarkers) targets(op MarkerOperation, m queue.Message) ([]provisio
 			return nil, err
 		}
 		fallback = p.Access
-	} else if m.Type == InstallSystem {
+	} else if IsInstallPreparation(m.Type) {
 		var p InstallSystemState
 		if err := json.Unmarshal(m.Payload, &p); err != nil {
 			return nil, err

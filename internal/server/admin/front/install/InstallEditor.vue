@@ -128,7 +128,7 @@ const clock = ref(Date.now());
 const checkTimer = setInterval(() => { clock.value = Date.now() }, 1000);
 const checkValid = computed(() => Boolean(checkReport.value?.ok && checkReport.value.check_id && clock.value < Date.parse(checkReport.value.expires_at || '')));
 watch(()=>[identity.ssh_host, identity.ssh_port, identity.bootstrap_user],()=>{ if (!installationID) enableUFW.value=false; observedUFW.value=undefined },{flush:"sync"});
-watch([identity,draft,allowUpgrade],()=>{checkReport.value=undefined;checkedBody='';visited.delete(checkStep)}, {deep:true});
+watch([identity,draft,allowUpgrade,enableUFW],()=>{checkReport.value=undefined;checkedBody='';visited.delete(checkStep)}, {deep:true});
 const currentSettings = computed(() => settingStages[step.value - 1]);
 const sectionIndex = computed(() => sections.findIndex(section => section.id === active.value));
 watch(step, () => { active.value = currentSettings.value?.sections[0] || 'main'; attempted.value = false; void nextTick(()=>document.querySelectorAll<HTMLElement>('.install-navigation .el-step')[step.value]?.scrollIntoView?.({block:'nearest',inline:'center'})) });
@@ -187,12 +187,6 @@ function backSettings() {
 const enterNext = useWizardEnter(() => session.can('nodes:write') && step.value < reviewStep && !confirm.value && !pending.value && !busy.value, next);
 async function go(index: number) { if (pending.value || busy.value || index === step.value || index > reviewStep) return; if (step.value === 1 && index === reviewStep) return finishSettings(); error.value = ''; if (index < step.value) step.value = index; else if (await validate(step.value)) { visited.add(step.value); step.value = visited.has(index) ? index : Math.min(index, step.value + 1) } }
 
-async function selectFirewall(event:Event) {
- enableUFW.value=(event.target as HTMLInputElement).checked;
- checkReport.value=undefined;
- checkedBody='';
- await install(true);
-}
 async function install(check=false) {
   if (pending.value || !session.can('nodes:write')) return;
   if (allowUpgrade.value === undefined) { error.value = 'Choose whether to allow system package upgrades'; return }
@@ -266,8 +260,9 @@ async function leave() { leaving.value = true; await router.push(leaveTarget) }
         <ElRadioGroup v-model="allowUpgrade" :disabled="pending"><ElRadio :value="true">{{uiText('Allow')}}</ElRadio><ElRadio :value="false">{{uiText('Do not allow')}}</ElRadio></ElRadioGroup>
         <p>{{uiText('Without system updates, compatibility and stability may be reduced. Updating packages can disrupt services or SSH access. If allowed, the panel may reboot the server automatically and resume installation. Allow only if these risks are acceptable.')}}</p>
       </ElFormItem></ElForm>
-      <label v-if="installationID">
-        <input type="checkbox" v-model="enableUFW" :disabled="!ufwEditable || pending" @change="editReview=undefined" /> {{uiText('Enable UFW if it is disabled')}}
+      <label v-if="installationID || observedUFW !== 'active'">
+        <input type="checkbox" v-model="enableUFW" :disabled="(!!installationID && !ufwEditable) || pending" @change="editReview=undefined" /> {{uiText('Enable UFW if it is disabled')}}
+        <small>{{uiText('UFW activation applies to this entire VPS.')}}</small>
       </label>
       <PreflightReport v-if="installationID && editReview" :report="editReview" />
       <ElAlert v-if="pending" :title="uiText('Connecting to the server. Do not start the installation again.')" type="info" :closable="false" show-icon class="form-notice" />
@@ -277,10 +272,7 @@ async function leave() { leaving.value = true; await router.push(leaveTarget) }
       <ConfigurationView v-if="checkReport?.ok" :view="checkReport.configuration ?? configuration" />
       <p v-if="pending">{{uiText("Running checks and refreshing the package index. No packages are installed.")}}</p>
       <PreflightReport v-if="checkReport" :report="checkReport" />
-      <label v-if="observedUFW==='inactive' || observedUFW==='absent'">
-        <input type="checkbox" :checked="enableUFW" :disabled="pending" @change="selectFirewall" /> {{uiText('Enable UFW if it is disabled')}}
-        <small>{{uiText('UFW activation applies to this entire VPS.')}}</small>
-      </label>
+
       <p v-if="checkReport?.ok && !checkValid">{{uiText("Run installation checks again (valid for 180 seconds)")}}</p>
       <div class="modal-actions">
         <ElButton :disabled="pending" :icon="ArrowLeft" @click="go(reviewStep)">{{uiText("Back")}}</ElButton>

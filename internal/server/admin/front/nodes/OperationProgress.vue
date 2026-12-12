@@ -74,7 +74,7 @@ const statuses = { success: "Done", active: "In progress", error: "Error", pendi
             </li>
           </ul>
         </details>
-        <div class="step-meta"><span>{{ row.state === 'not_applicable' ? uiText('Not applicable') : row.state === 'expired' ? uiText("Timed out") : row.status === 'active' && operation.state === 'waiting' ? uiText("Awaiting confirmation") : uiText(statuses[row.status]) }}</span><span v-if="row.started_at_ms">{{ uiText("Start time") }} · {{formatDateTime(row.started_at_ms, uiLanguage)}}</span><time v-if="row.completed_at_ms" class="muted" :datetime="new Date(row.completed_at_ms).toISOString()">{{ formatDateTime(row.completed_at_ms, uiLanguage) }}</time></div>
+        <div class="step-meta"><span>{{ row.state === 'not_applicable' ? uiText('Not applicable') : row.state === 'expired' ? uiText("Timed out") : row.status === 'active' && !row.type.startsWith('provision.') && operation.state === 'waiting' ? uiText("Awaiting confirmation") : uiText(statuses[row.status]) }}</span><span v-if="row.started_at_ms">{{ uiText("Start time") }} · {{formatDateTime(row.started_at_ms, uiLanguage)}}</span><time v-if="row.completed_at_ms" class="muted" :datetime="new Date(row.completed_at_ms).toISOString()">{{ formatDateTime(row.completed_at_ms, uiLanguage) }}</time></div>
       </li>
     </ol>
     </section>

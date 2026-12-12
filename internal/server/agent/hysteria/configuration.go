@@ -55,10 +55,19 @@ func (s SettingsOperation) PrepareNetwork(p *workqueue.SettingsUpdate, enabled b
 	p.Hysteria = &c
 	return "", nil
 }
+func (s SettingsOperation) PrepareFirewall(ctx context.Context, p workqueue.SettingsUpdate) (string, error) {
+	return provisioning.ApplyRecoverableVPNSettings(ctx, s.Store, uninstall.Hysteria, p.NodeID, p.RecoveryID(), false, true, func(ctx context.Context) (string, error) {
+		_, err := s.prepareFirewall(ctx, p, false)
+		return "", err
+	})
+}
+
 func (s SettingsOperation) Apply(ctx context.Context, requestID util.UUID, p workqueue.SettingsUpdate, rollback bool) (reason string, err error) {
 	return provisioning.ApplyRecoverableVPNSettings(ctx, s.Store, uninstall.Hysteria, p.NodeID, p.RecoveryID(), rollback, p.DeferRecoveryCommit || len(p.Related) > 0, func(ctx context.Context) (string, error) {
-		if _, err := s.prepareFirewall(ctx, p, rollback); err != nil {
-			return "", err
+		if rollback || !p.FirewallPrepared {
+			if _, err := s.prepareFirewall(ctx, p, rollback); err != nil {
+				return "", err
+			}
 		}
 		return s.apply(ctx, requestID, p, rollback, false)
 	})

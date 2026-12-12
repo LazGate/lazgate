@@ -17,6 +17,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -178,19 +179,70 @@ func classifyCommandFailure(err error, output string) error {
 const maxSSHOutput = 4 << 20
 
 type sshOutput struct {
-	bytes.Buffer
+	buf      bytes.Buffer
+	mu       sync.Mutex
+	complete int
 	overflow bool
 }
 
 func (b *sshOutput) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	n := len(p)
 	remaining := maxSSHOutput - b.Len()
 	if n > remaining {
 		b.overflow = true
 		p = p[:remaining]
 	}
-	_, _ = b.Buffer.Write(p)
+	if end := bytes.LastIndexByte(p, '\n'); end >= 0 {
+		b.complete = b.Len() + end + 1
+	}
+	_, _ = b.buf.Write(p)
 	return n, nil
+}
+
+func (b *sshOutput) Len() int       { return b.buf.Len() }
+func (b *sshOutput) String() string { return b.buf.String() }
+
+// Snapshot only complete lines so a split credential never reaches the journal.
+func (b *sshOutput) lines(previous string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.overflow {
+		return ""
+	}
+	if len(previous) == b.complete {
+		return previous
+	}
+	return string(b.buf.Bytes()[:b.complete])
+}
+
+func observeSSHOutput(ctx context.Context, stdout, stderr *sshOutput, preview func(string, string)) func() {
+	if preview == nil {
+		return func() {}
+	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		prevOut, prevErr := "", ""
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-stop:
+				return
+			case <-ticker.C:
+				out, errOut := stdout.lines(prevOut), stderr.lines(prevErr)
+				if out != prevOut || errOut != prevErr {
+					preview(out, errOut)
+					prevOut, prevErr = out, errOut
+				}
+			}
+		}
+	}()
+	return func() { close(stop); <-done }
 }
 
 func RunSSH(ctx context.Context, conn *ssh.Client, script string) (output string, runErr error) {
@@ -233,7 +285,9 @@ func runSSHCommand(ctx context.Context, conn *ssh.Client, executor, command, inp
 	var stdout, stderr sshOutput
 	session.Stdout, session.Stderr = &stdout, &stderr
 	session.Stdin = strings.NewReader(input)
+	stopPreview := observeSSHOutput(ctx, &stdout, &stderr, details.preview)
 	err = session.Run(command)
+	stopPreview()
 	var exit *ssh.ExitError
 	if err == nil {
 		code := 0

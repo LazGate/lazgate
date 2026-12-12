@@ -108,6 +108,7 @@ type sshActionDetails struct {
 	ErrorOutput                 string
 	Truncated                   bool
 	ProcessExitCode             *int
+	preview                     func(string, string)
 }
 
 // RecordFirewallRollback persists the rollback cause before package work may
@@ -180,6 +181,22 @@ func beginSSHAction(ctx context.Context, executor string, details ...*sshActionD
 	if err := journal.recorder.RecordAction(ctx, journal.messageID, action); err != nil {
 		return nil, err
 	}
+	if len(details) > 0 {
+		last := ""
+		details[0].preview = func(stdout, stderr string) {
+			preview := action
+			preview.Output = sshJournalOutput(ctx, stdout, stderr)
+			preview.Truncated = strings.Contains(preview.Output, "\n...<middle omitted>...\n")
+			if preview.Output == last {
+				return
+			}
+			writeCtx, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			if journal.recorder.RecordAction(writeCtx, journal.messageID, preview) == nil {
+				last = preview.Output
+			}
+		}
+	}
 	return func(runErr error) error {
 		if len(details) > 0 {
 			action.Truncated = details[0].Truncated
@@ -188,15 +205,8 @@ func beginSSHAction(ctx context.Context, executor string, details ...*sshActionD
 			} else {
 				// Filter the output itself, not the command's vocabulary. A script
 				// that writes encoded files can also emit useful diagnostics.
-				action.Output = executionDiagnostics(ctx, details[0].Output)
-				if details[0].ErrorOutput != "" {
-					if action.Output != "" {
-						action.Output += "\n"
-					}
-					action.Output += executionDiagnostics(ctx, details[0].ErrorOutput)
-				}
-				action.Output = executionDiagnostics(ctx, action.Output)
-				action.Truncated = strings.HasSuffix(action.Output, "...<truncated>")
+				action.Output = sshJournalOutput(ctx, details[0].Output, details[0].ErrorOutput)
+				action.Truncated = strings.Contains(action.Output, "\n...<middle omitted>...\n")
 			}
 		}
 		if runErr != nil && action.Output == "" {
@@ -223,6 +233,17 @@ func beginSSHAction(ctx context.Context, executor string, details ...*sshActionD
 		defer cancel()
 		return journal.recorder.RecordAction(persistCtx, journal.messageID, action)
 	}, nil
+}
+
+func sshJournalOutput(ctx context.Context, stdout, stderr string) string {
+	output := maskedExecutionLines(ctx, stdout)
+	if stderr != "" {
+		if output != "" {
+			output += "\n"
+		}
+		output += maskedExecutionLines(ctx, stderr)
+	}
+	return diagnostics.Output(output)
 }
 
 type cancellationBypassKey struct{}

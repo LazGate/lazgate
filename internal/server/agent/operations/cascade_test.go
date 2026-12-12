@@ -49,6 +49,9 @@ func (r *cascadeRuntimeProbe) Verify(context.Context, CascadeUpdate) error {
 func (r *cascadeRuntimeProbe) ApplyTunnel(context.Context, CascadeUpdate) error {
 	return r.run(CascadeTunnel)
 }
+func (r *cascadeRuntimeProbe) ApplyFirewall(context.Context, CascadeUpdate) error {
+	return r.run(CascadeFirewall)
+}
 func (r *cascadeRuntimeProbe) ApplyRouting(ctx context.Context, p CascadeUpdate) error {
 	return r.Apply(ctx, p)
 }
@@ -88,7 +91,7 @@ func TestCascadeConfirmedStepsAndRollback(t *testing.T) {
 				msg = result.Next[0]
 			}
 			if fail == "" {
-				if !reflect.DeepEqual(r.calls, []string{CascadePrepare, CascadeCredentials, CascadeWaitCredentials, CascadeTunnel, CascadeTunnelVerify, CascadeApply, CascadeRoutingVerify, CascadePublish, CascadeCleanup}) {
+				if !reflect.DeepEqual(r.calls, []string{CascadePrepare, CascadeCredentials, CascadeWaitCredentials, CascadeTunnel, CascadeTunnelVerify, CascadeFirewall, CascadeApply, CascadeRoutingVerify, CascadePublish, CascadeCleanup}) {
 					t.Fatal(r.calls)
 				}
 				if result.Status != queue.StatusApplied {
@@ -163,6 +166,13 @@ func TestCascadeReinstallationResumesCleanupWithoutRemovingSharedTunnel(t *testi
 	if err != nil || len(r.Next) != 1 {
 		t.Fatal(r, err)
 	}
+	if r.Next[0].Type != CascadeReinstallFirewall {
+		t.Fatal(r)
+	}
+	r, err = h.Handle(context.Background(), r.Next[0])
+	if err != nil || len(r.Next) != 1 {
+		t.Fatal(r, err)
+	}
 	cleanup := r.Next[0]
 	r, err = h.Handle(context.Background(), cleanup)
 	if err != nil || r.Status != queue.StatusFailed {
@@ -177,7 +187,7 @@ func TestCascadeReinstallationResumesCleanupWithoutRemovingSharedTunnel(t *testi
 	if err != nil || len(r.Next) != 1 || r.Next[0].Type != CascadeCredentials || runtime.removeShared {
 		t.Fatal(r, err)
 	}
-	want := []string{CascadePrepare, CascadeReinstallRouting, CascadeReinstallTunnel, CascadeReinstallTunnel}
+	want := []string{CascadePrepare, CascadeReinstallRouting, CascadeFirewall, CascadeReinstallTunnel, CascadeReinstallTunnel}
 	if !reflect.DeepEqual(runtime.calls, want) {
 		t.Fatal(runtime.calls)
 	}

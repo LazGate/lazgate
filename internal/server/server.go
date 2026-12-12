@@ -228,6 +228,7 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 		return agentcommon.VerifyManagementExchange(ctx, hub, node, installation)
 	}
 	worker.Register(workqueue.InstallSystem, workqueue.InstallSystemHandler{Trust: st, AgentExchange: agentExchange})
+	worker.Register(workqueue.InstallFirewall, workqueue.InstallSystemHandler{Trust: st, AgentExchange: agentExchange})
 	releaseService := &updates.Service{AgentExchange: agentExchange, ReleaseCompleted: make(chan struct{}, 1), Store: st, Source: updates.Source{Base: cfg.AgentDownloadBase}, ServerVersion: cfg.SystemInfo.Version, ConfirmMasque: masqueInstall.ConfirmConfiguration, ConfirmHysteria: (agenthysteria.SettingsOperation{Store: st, Hub: hysteriaAgent}).ConfirmInstalled, ConfirmAmnezia: (agentamnezia.SettingsOperation{Store: st, Hub: amneziaAgent}).ConfirmInstalled}
 	releaseService.Catalog, _ = completer.(updates.CatalogStore)
 	releaseJournal, _ := completer.(provisioning.ActionRecorder)
@@ -255,7 +256,7 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 			model.NodeTypeNativeMasque:    (agentmasque.SettingsOperation{Store: st, Hub: masqueAgent}).ReconcileUFWTransit,
 		}}
 	worker.Register(workqueue.FirewallTransitReconcile, firewallTransit)
-	updateSettings := workqueue.NewSettingsUpdateHandler(agenthysteria.SettingsOperation{Store: st, Hub: hysteriaAgent}, agentamnezia.SettingsOperation{Store: st, Hub: amneziaAgent}, agentmasque.SettingsOperation{Store: st, Hub: masqueAgent, Certificate: masqueInstall.EnsureCertificate})
+	updateSettings := workqueue.NewSettingsUpdateHandler(agenthysteria.SettingsOperation{Store: st, Hub: hysteriaAgent}, agentamnezia.SettingsOperation{Store: st, Hub: amneziaAgent}, agentmasque.SettingsOperation{Store: st, Hub: masqueAgent, CertificateFirewall: masqueInstall.PrepareCertificateFirewall, Certificate: masqueInstall.EnsureCertificate})
 	updateSettings.PrepareRelated = cascadeService.PrepareSettings
 	updateSettings.RelatedStep = cascadeService.RelatedSettings
 	updateSettings.RelatedRecovery = cascadeService.RelatedSettingsRecovery
@@ -284,7 +285,7 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 		worker.Register(typ, agentamnezia.AWGInstallHandler{
 			Installer: awgInstall,
 			ApplySettings: func(ctx context.Context, requestID util.UUID, state agentamnezia.AWGState) (string, error) {
-				p := workqueue.SettingsUpdate{NodeID: state.Identity.NodeID, Amnezia: &state.Config}
+				p := workqueue.SettingsUpdate{FirewallPrepared: true, NodeID: state.Identity.NodeID, Amnezia: &state.Config}
 				reason, err := updateSettings.Apply(ctx, requestID, p, false)
 				if reason != "" || err != nil {
 					return reason, err
@@ -300,6 +301,8 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 		agenthysteria.StepTypeAddresses,
 		agenthysteria.StepTypeDNS,
 		agenthysteria.StepTypeDNSWait,
+		agenthysteria.StepTypeUFWCertificate,
+		agenthysteria.StepTypeUFWRules,
 		agenthysteria.StepTypeCertificate,
 		agenthysteria.StepTypeInstallDetect,
 		agenthysteria.StepTypeWriteConfig,

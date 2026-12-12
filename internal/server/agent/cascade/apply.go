@@ -27,11 +27,98 @@ func (s *Service) Apply(ctx context.Context, p operations.CascadeUpdate) error {
 			return err
 		}
 	}
+	if !p.Detach {
+		if err := s.ApplyFirewall(ctx, p); err != nil {
+			return err
+		}
+	}
 	if err := s.ApplyRouting(ctx, p); err != nil {
 		return err
 	}
 	if p.Detach {
+		if err := s.ApplyFirewall(ctx, p); err != nil {
+			return err
+		}
 		return s.ApplyTunnel(ctx, p)
+	}
+	return nil
+}
+
+func (s *Service) routingSources(p operations.CascadeUpdate, v snapshot) ([]domain.LinuxSource, []util.UUID, bool, error) {
+	b, err := s.Store.GetAmneziaWGNodeConfig(p.Plan.Link.ExitNodeID)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if p.ExitAmnezia != nil {
+		b = *p.ExitAmnezia
+	}
+	var sources []domain.LinuxSource
+	var sourceIDs []util.UUID
+	for _, id := range v.Sources {
+		if p.Detach && id == p.NodeID {
+			continue
+		}
+		n, err := s.Store.GetNode(id)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if n.Status == model.StatusMaintenance || n.Status == model.StatusDeleted {
+			continue
+		}
+		if !p.SettingsRecovery.IsZero() {
+			if _, enrolled := settingsRoutingComponent(p, n.Type); !enrolled {
+				continue
+			}
+		}
+		policy := p.Plan.Membership.Policy
+		if id != p.NodeID {
+			for _, member := range v.State.Memberships {
+				if member.NodeID == id {
+					policy = member.Policy
+				}
+			}
+		}
+		src := domain.LinuxSource{Name: "amnezia", Interface: "awg0", Policy: policy}
+		if n.Type == model.NodeTypeNativeMasque {
+			src.Name = "masque"
+			src.Interface = "masque0"
+			src.LocalUser = "masque"
+		}
+		sources = append(sources, src)
+		sourceIDs = append(sourceIDs, id)
+	}
+	return sources, sourceIDs, b.OutgoingIPv6, nil
+}
+
+func (s *Service) ApplyFirewall(ctx context.Context, p operations.CascadeUpdate) error {
+	v, err := decode(p)
+	if err != nil || v.Hysteria || p.Deferred {
+		return err
+	}
+	if p.Detach {
+		node, err := s.Store.GetNode(p.NodeID)
+		if err != nil {
+			return err
+		}
+		component := uninstall.Amnezia
+		if node.Type == model.NodeTypeNativeMasque {
+			component = uninstall.Masque
+		}
+		script, err := uninstall.DetachFirewallScript(component)
+		if err != nil {
+			return err
+		}
+		output, err := s.runOperation(ctx, p, script)
+		return provisioning.RecordUFWRemovals(ctx, output, err)
+	}
+	sources, ids, ipv6, err := s.routingSources(p, v)
+	if err != nil {
+		return err
+	}
+	for i, src := range sources {
+		if err := s.prepareTunnelTransit(ctx, p, ids[i], src.Name, ipv6); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -63,56 +150,13 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 		return provisioning.RecordUFWRemovals(ctx, output, err)
 	}
 
-	b, err := s.Store.GetAmneziaWGNodeConfig(p.Plan.Link.ExitNodeID)
+	sources, _, ipv6, err := s.routingSources(p, v)
 	if err != nil {
 		return err
-	}
-	if p.ExitAmnezia != nil {
-		b = *p.ExitAmnezia
-	}
-	var sources []domain.LinuxSource
-	var sourceIDs []util.UUID
-	for _, id := range v.Sources {
-		if p.Detach && id == p.NodeID {
-			continue
-		}
-		n, err := s.Store.GetNode(id)
-		if err != nil {
-			return err
-		}
-		if n.Status == model.StatusMaintenance || n.Status == model.StatusDeleted {
-			continue
-		}
-		if !p.SettingsRecovery.IsZero() {
-			if _, enrolled := settingsRoutingComponent(p, n.Type); !enrolled {
-				continue
-			}
-		}
-		policy := p.Plan.Membership.Policy
-		if id != p.NodeID {
-			for _, member := range v.State.Memberships {
-				if member.NodeID == id {
-					policy = member.Policy
-				}
-			}
-		}
-		src := domain.LinuxSource{Name: "amnezia", Interface: "awg0", Policy: policy}
-		if n.Type == model.NodeTypeNativeMasque {
-			src.Name = "masque"
-			src.Interface = "masque0"
-			src.LocalUser = "masque"
-		}
-		sources = append(sources, src)
-		sourceIDs = append(sourceIDs, id)
 	}
 	masque := slices.ContainsFunc(sources, func(src domain.LinuxSource) bool { return src.Name == "masque" })
 	if len(sources) > 0 {
 		if _, err := s.runOperation(ctx, p, "set -eu\n"+transportPreflight(masque, "")+awgTransportCheck); err != nil {
-			return err
-		}
-	}
-	for i, src := range sources {
-		if err := s.prepareTunnelTransit(ctx, p, sourceIDs[i], src.Name, b.OutgoingIPv6); err != nil {
 			return err
 		}
 	}
@@ -126,7 +170,7 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 				continue
 			}
 			found = true
-			raw, e := json.Marshal(domain.Participant{Version: domain.SchemaVersion, Source: source, IPv6: b.OutgoingIPv6})
+			raw, e := json.Marshal(domain.Participant{Version: domain.SchemaVersion, Source: source, IPv6: ipv6})
 			if e != nil {
 				return e
 			}

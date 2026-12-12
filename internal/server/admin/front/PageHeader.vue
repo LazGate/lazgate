@@ -29,8 +29,9 @@ function keyboardBack(event: KeyboardEvent) {
     <ElPageHeader :title="t('Go to parent page')" @back="goBack" @keydown="keyboardBack">
       <template #title><span aria-hidden="true" /></template>
       <template #content><h1>{{ title }}</h1></template>
-      <template v-if="refresh || $slots.actions" #extra>
+      <template v-if="refresh || $slots.actions || $slots.beforeRefresh" #extra>
         <div class="app-page-actions">
+          <slot name="beforeRefresh" />
           <ElButton v-if="refresh" text :icon="RefreshCw" :loading="loading" :disabled="disabled" :title="t('Refresh')" :aria-label="t('Refresh')" @click="emit('refresh')" />
           <slot name="actions" />
         </div>

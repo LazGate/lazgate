@@ -25,7 +25,7 @@ const awgAdmin = "lazgate-amnezia-agent"
 
 const AWGApplySettingsStep = "awg.install.apply_settings"
 
-var AWGSteps = []string{"awg.install.prepare", "awg.install.launch", "awg.install.poll", "awg.install.handoff", "awg.install.register", "awg.install.agent", "awg.install.verify", "awg.install.wait_agent", AWGApplySettingsStep, "awg.install.done", "awg.install.addresses", "awg.install.dns", "awg.install.dns_wait"}
+var AWGSteps = []string{"awg.install.prepare", "awg.install.launch", "awg.install.poll", "awg.install.ufw_rules", "awg.install.handoff", "awg.install.register", "awg.install.agent", "awg.install.verify", "awg.install.wait_agent", AWGApplySettingsStep, "awg.install.done", "awg.install.addresses", "awg.install.dns", "awg.install.dns_wait"}
 
 type AWGRequest struct {
 	OutgoingIPv6        agentprovisioning.OutgoingIPv6Mode `json:"outgoing_ipv6"`
@@ -247,6 +247,14 @@ func (i *Installer) ExecuteAWGStep(ctx context.Context, step string, s AWGState)
 		return result, &InstallError{Code: "REBOOT_TIMEOUT", detail: "provisioning deadline exceeded"}
 	}
 	var err error
+	if (step == "awg.install.ufw_rules" || step == "awg.install.handoff") && s.OutgoingIPv6Enabled == nil {
+		var enabled bool
+		enabled, err = agentprovisioning.DetectOutgoingIPv6(ctx, s.Input.OutgoingIPv6, client.NetworkInventory)
+		if err != nil {
+			return result, err
+		}
+		s.OutgoingIPv6Enabled = &enabled
+	}
 	switch step {
 	case "awg.install.addresses":
 		if s.DDNSSelection == nil && s.Input.DDNS != nil {
@@ -275,7 +283,7 @@ func (i *Installer) ExecuteAWGStep(ctx context.Context, step string, s AWGState)
 	case "awg.install.prepare":
 		if s.Input.InstallerVersion == native.AWGInstallerVersion && agentprovisioning.HasStages(ctx) {
 			err = client.ProvisionStages(ctx, interfaceSetup(s))
-			result.Next = "awg.install.handoff"
+			result.Next = "awg.install.ufw_rules"
 			break
 		}
 		var out string
@@ -309,7 +317,7 @@ func (i *Installer) ExecuteAWGStep(ctx context.Context, step string, s AWGState)
 
 		switch {
 		case status.State == native.InstallerComplete:
-			result.Next = "awg.install.handoff"
+			result.Next = "awg.install.ufw_rules"
 		case status.BootID != s.BootID && (status.RebootStage || (s.Input.InstallerVersion == native.AWGInstallerVersion || s.Input.InstallerVersion == "lazgate-native-1")):
 			s.BootID = status.BootID
 			result.Next = "awg.install.launch"
@@ -319,18 +327,12 @@ func (i *Installer) ExecuteAWGStep(ctx context.Context, step string, s AWGState)
 		default:
 			err = status.Failure()
 		}
-	case "awg.install.handoff":
-		if s.OutgoingIPv6Enabled == nil {
-			var enabled bool
-			enabled, err = agentprovisioning.DetectOutgoingIPv6(ctx, s.Input.OutgoingIPv6, client.NetworkInventory)
-			if err != nil {
-				break
-			}
-			s.OutgoingIPv6Enabled = &enabled
-		}
+	case "awg.install.ufw_rules":
 		if err = i.prepareInstallUFW(ctx, s, client.FirewallCommand); err != nil {
 			break
 		}
+		result.Next = "awg.install.handoff"
+	case "awg.install.handoff":
 		var document native.ConfigurationDocument
 		document, err = handoff(ctx, client, interfaceSetup(s))
 		if err == nil {

@@ -244,7 +244,7 @@ func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
 		}
 	}
 	if reason := provisioning.StagePending(workCtx); reason != "" && intercepted == nil && result.OperationState != "cancelled" {
-		result = Result{Status: transportstore.StatusPending, RetryAt: time.Now().Add(10 * time.Second), PublicReason: reason}
+		result = Result{Status: transportstore.StatusPending, RetryAt: time.Now().Add(provisioning.StageObservationDelay(workCtx)), PublicReason: reason}
 		err = nil
 	}
 	if len(observedEvidence) > 0 && result.ConfigurationEvidence == nil {

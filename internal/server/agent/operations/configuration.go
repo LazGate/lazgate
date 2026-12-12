@@ -166,7 +166,7 @@ func installConfiguration(v *Configuration, proto string, m queue.Message) error
 		}
 		return installConfiguration(v, proto, p.Inner)
 	}
-	if m.Type == InstallSystem {
+	if IsInstallPreparation(m.Type) {
 		var p InstallSystemState
 		if err := json.Unmarshal(m.Payload, &p); err != nil {
 			return err

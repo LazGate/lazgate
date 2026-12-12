@@ -41,5 +41,8 @@ func (i *Installer) HandleBootstrap(ctx context.Context, m queue.Message) (opera
 	}
 	next := NewHysteriaInstallMessage(job.OperationID, state)
 	next = operations.PrepareInstallSystem(job.OperationID, provisioning.SSHConfig{Host: state.Input.SSHHost, Port: state.Input.SSHPort, User: native.AgentUser, PrivateKey: state.PrivateKey}, job.Upgrade, append(append([]provisioning.Dependency{}, provisioning.BaseDependencies...), provisioning.CertificateDependencies...), next, job.Plan)
+	if state.Input.EnableUFW {
+		next.Type = operations.InstallFirewall
+	}
 	return operations.Result{Status: queue.StatusApplied, Next: []queue.Message{next}}, nil
 }

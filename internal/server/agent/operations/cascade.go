@@ -18,6 +18,7 @@ const (
 	CascadePrepare         = "cascade.prepare"
 	CascadeCredentials     = "cascade.credentials"
 	CascadeWaitCredentials = "cascade.wait_credentials"
+	CascadeFirewall        = "cascade.ufw_rules"
 	CascadeApply           = "cascade.apply"
 	CascadeTunnel          = "cascade.tunnel"
 	CascadeTunnelVerify    = "cascade.tunnel_verify"
@@ -27,7 +28,7 @@ const (
 	CascadeRollback        = "cascade.rollback"
 )
 
-var CascadeSteps = []string{CascadePrepare, CascadeCredentials, CascadeWaitCredentials, CascadeTunnel, CascadeTunnelVerify, CascadeApply, CascadeRoutingVerify, CascadePublish, CascadeCleanup, CascadeRollback}
+var CascadeSteps = []string{CascadePrepare, CascadeCredentials, CascadeWaitCredentials, CascadeTunnel, CascadeTunnelVerify, CascadeFirewall, CascadeApply, CascadeRoutingVerify, CascadePublish, CascadeCleanup, CascadeRollback}
 
 var ErrCascadePending = errors.New("waiting for exit server to confirm credential removal")
 
@@ -79,6 +80,7 @@ type CascadeRuntime interface {
 	CredentialsReady(context.Context, CascadeUpdate) (bool, error)
 	Apply(context.Context, CascadeUpdate) error
 	ApplyTunnel(context.Context, CascadeUpdate) error
+	ApplyFirewall(context.Context, CascadeUpdate) error
 	ApplyRouting(context.Context, CascadeUpdate) error
 	VerifyRouting(context.Context, CascadeUpdate) error
 	Verify(context.Context, CascadeUpdate) error
@@ -128,7 +130,7 @@ func (h CascadeHandler) Handle(ctx context.Context, msg queue.Message) (Result, 
 		err = h.Runtime.Prepare(ctx, &p)
 		next = CascadePublish
 		if p.UpdateRouting {
-			next = CascadeApply
+			next = CascadeFirewall
 		}
 		if p.UpdateTunnel {
 			next = CascadeCredentials
@@ -155,17 +157,26 @@ func (h CascadeHandler) Handle(ctx context.Context, msg queue.Message) (Result, 
 		if p.Detach {
 			next = CascadeRoutingVerify
 		}
+	case CascadeFirewall:
+		err = remote(h.Runtime.ApplyFirewall)
+		next = CascadeApply
+		if p.Detach {
+			next = CascadeRoutingVerify
+			if p.RemoveLink {
+				next = CascadeTunnel
+			}
+		}
 	case CascadeApply:
 		err = remote(h.Runtime.ApplyRouting)
 		next = CascadeRoutingVerify
-		if p.Detach && p.RemoveLink {
-			next = CascadeTunnel
+		if p.Detach {
+			next = CascadeFirewall
 		}
 	case CascadeTunnelVerify:
 		err = remote(h.Runtime.Verify)
 		next = CascadePublish
 		if p.UpdateRouting {
-			next = CascadeApply
+			next = CascadeFirewall
 		}
 	case CascadeRoutingVerify:
 		err = remote(h.Runtime.VerifyRouting)

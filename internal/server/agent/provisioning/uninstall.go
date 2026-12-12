@@ -131,13 +131,15 @@ func RunUninstall(ctx context.Context, conn *ssh.Client, component uninstall.Com
 	scanner.Buffer(make([]byte, 4096), maxSSHOutput)
 	confirmed := false
 	type remoteAction struct {
-		details *sshActionDetails
-		finish  func(error) error
-		output  strings.Builder
+		details     *sshActionDetails
+		finish      func(error) error
+		output      sshOutput
+		stopPreview func()
 	}
 	var actions []*remoteAction
 	defer func() {
 		for n := len(actions) - 1; n >= 0; n-- {
+			actions[n].stopPreview()
 			actions[n].details.Output = actions[n].output.String()
 			runErr = errors.Join(runErr, actions[n].finish(errors.New("root command result was not received")))
 		}
@@ -220,6 +222,8 @@ func RunUninstall(ctx context.Context, conn *ssh.Client, component uninstall.Com
 			}
 			action := actions[len(actions)-1]
 			actions = actions[:len(actions)-1]
+			action.stopPreview()
+			action.details.Output = action.output.String()
 			action.details.ErrorOutput = reason
 			if err = action.finish(errors.New(reason)); err != nil {
 				return err
@@ -259,7 +263,9 @@ func RunUninstall(ctx context.Context, conn *ssh.Client, component uninstall.Com
 				_ = conn.Close()
 				return e
 			}
-			actions = append(actions, &remoteAction{details: detail, finish: complete})
+			action := &remoteAction{details: detail, finish: complete}
+			action.stopPreview = observeSSHOutput(commandCtx, &action.output, &sshOutput{}, detail.preview)
+			actions = append(actions, action)
 		} else if status, ok := strings.CutPrefix(line, "LAZGATE_ACTION_EXIT "); ok {
 			fields := strings.Fields(status)
 			if len(fields) != 2 || len(actions) == 0 {
@@ -272,6 +278,7 @@ func RunUninstall(ctx context.Context, conn *ssh.Client, component uninstall.Com
 			}
 			action := actions[len(actions)-1]
 			actions = actions[:len(actions)-1]
+			action.stopPreview()
 			action.details.ProcessExitCode = &code
 			action.details.Output = action.output.String()
 			var actionErr error
@@ -283,7 +290,7 @@ func RunUninstall(ctx context.Context, conn *ssh.Client, component uninstall.Com
 				return e
 			}
 		} else if len(actions) > 0 {
-			actions[len(actions)-1].output.WriteString(line + "\n")
+			_, _ = actions[len(actions)-1].output.Write([]byte(line + "\n"))
 		}
 		if line == "LAZGATE_CLEANUP_RESULT_V1 success" && len(actions) == 0 && stage != nil && stage.Name == "confirm" {
 			if len(delivery) > 0 && !(completed["resources"] && completed["shared"] && completed["account"]) {

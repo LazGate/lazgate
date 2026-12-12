@@ -8,12 +8,13 @@ import (
 )
 
 const (
-	CascadeReinstallPrepare = "cascade.reinstall.prepare"
-	CascadeReinstallRouting = "cascade.reinstall.cleanup_routing"
-	CascadeReinstallTunnel  = "cascade.reinstall.cleanup_tunnel"
+	CascadeReinstallPrepare  = "cascade.reinstall.prepare"
+	CascadeReinstallRouting  = "cascade.reinstall.cleanup_routing"
+	CascadeReinstallFirewall = "cascade.reinstall.cleanup_ufw"
+	CascadeReinstallTunnel   = "cascade.reinstall.cleanup_tunnel"
 )
 
-var CascadeReinstallSteps = []string{CascadeReinstallPrepare, CascadeReinstallRouting, CascadeReinstallTunnel}
+var CascadeReinstallSteps = []string{CascadeReinstallPrepare, CascadeReinstallRouting, CascadeReinstallFirewall, CascadeReinstallTunnel}
 
 // Cleanup removes only this membership's local resources. Shared tunnels stay
 // when the prepared plan has another consumer; registrations and keys survive.
@@ -40,6 +41,11 @@ func (h CascadeReinstallationHandler) Handle(ctx context.Context, m queue.Messag
 		detached := p
 		detached.Detach = true
 		err = h.Runtime.ApplyRouting(ctx, detached)
+		next = CascadeReinstallFirewall
+	case CascadeReinstallFirewall:
+		detached := p
+		detached.Detach = true
+		err = h.Runtime.ApplyFirewall(ctx, detached)
 		next = CascadeReinstallTunnel
 	case CascadeReinstallTunnel:
 		detached := p

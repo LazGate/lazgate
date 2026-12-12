@@ -3,7 +3,7 @@ package operations
 func (p CascadeUpdate) PlannedSteps() []string {
 	steps := []string{CascadePrepare}
 	if p.Detach {
-		steps = append(steps, CascadeApply)
+		steps = append(steps, CascadeApply, CascadeFirewall)
 		if p.RemoveLink {
 			steps = append(steps, CascadeTunnel)
 		}
@@ -13,7 +13,7 @@ func (p CascadeUpdate) PlannedSteps() []string {
 			steps = append(steps, CascadeCredentials, CascadeWaitCredentials, CascadeTunnel, CascadeTunnelVerify)
 		}
 		if p.UpdateRouting {
-			steps = append(steps, CascadeApply, CascadeRoutingVerify)
+			steps = append(steps, CascadeFirewall, CascadeApply, CascadeRoutingVerify)
 		}
 	}
 	return append(steps, CascadePublish, CascadeCleanup)
@@ -27,7 +27,7 @@ func (p SettingsUpdate) PlannedSteps() []string {
 	if p.Network != nil {
 		steps = append(steps, SettingsNetwork, SettingsDNS, SettingsDNSWait)
 	}
-	steps = append(steps, SettingsCascadePrepare, SettingsApply)
+	steps = append(steps, SettingsCascadePrepare, SettingsFirewall, SettingsApply)
 	for next := p.nextRelated(""); next != SettingsCleanup && next != SettingsPublish; next = p.nextRelated(next) {
 		steps = append(steps, next)
 	}

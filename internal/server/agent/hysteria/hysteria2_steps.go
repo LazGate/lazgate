@@ -23,21 +23,23 @@ import (
 )
 
 const (
-	StepTypeAddresses     = "hysteria.install.addresses"
-	StepTypeDNS           = "hysteria.install.dns"
-	StepTypeDNSWait       = "hysteria.install.dns_wait"
-	StepTypeConnect       = "hysteria.install.connect"
-	StepTypeCheckSystem   = "hysteria.install.check_system"
-	StepTypeCreateUser    = "hysteria.install.create_user"
-	StepTypeInstallDetect = "hysteria.install.install_or_detect"
-	StepTypeCertificate   = "hysteria.install.certificate"
-	StepTypeWriteConfig   = "hysteria.install.write_config"
-	StepTypeInstallAgent  = "hysteria.install.install_agent"
-	StepTypeStartService  = "hysteria.install.start_service"
-	StepTypeVerify        = "hysteria.install.verify"
-	StepTypeRegisterNode  = "hysteria.install.register_node"
-	StepTypeWaitAgent     = "hysteria.install.wait_agent"
-	StepTypeDone          = "hysteria.install.done"
+	StepTypeAddresses      = "hysteria.install.addresses"
+	StepTypeDNS            = "hysteria.install.dns"
+	StepTypeDNSWait        = "hysteria.install.dns_wait"
+	StepTypeConnect        = "hysteria.install.connect"
+	StepTypeCheckSystem    = "hysteria.install.check_system"
+	StepTypeCreateUser     = "hysteria.install.create_user"
+	StepTypeInstallDetect  = "hysteria.install.install_or_detect"
+	StepTypeUFWCertificate = "hysteria.install.ufw_certificate"
+	StepTypeUFWRules       = "hysteria.install.ufw_rules"
+	StepTypeCertificate    = "hysteria.install.certificate"
+	StepTypeWriteConfig    = "hysteria.install.write_config"
+	StepTypeInstallAgent   = "hysteria.install.install_agent"
+	StepTypeStartService   = "hysteria.install.start_service"
+	StepTypeVerify         = "hysteria.install.verify"
+	StepTypeRegisterNode   = "hysteria.install.register_node"
+	StepTypeWaitAgent      = "hysteria.install.wait_agent"
+	StepTypeDone           = "hysteria.install.done"
 )
 
 type InstallState struct {
@@ -185,7 +187,8 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 		return StepResult{}, errors.New("bootstrap install steps must run synchronously before enqueue")
 	case StepTypeInstallDetect:
 		err = i.withLazgate(ctx, state, func(conn *ssh.Client) error { return r.installHysteria(ctx, conn) })
-	case StepTypeCertificate:
+	case StepTypeUFWCertificate:
+		r.start(stepType)
 		if !state.Input.ManagedCertificate {
 			break
 		}
@@ -216,7 +219,18 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 					return err
 				}
 			}
-			if err := i.ensureUFWPort(ctx, conn, state, firewall.TCP, agentprovisioning.ACMEHTTPPort); err != nil {
+			return i.ensureUFWPort(ctx, conn, state, firewall.TCP, agentprovisioning.ACMEHTTPPort)
+		})
+	case StepTypeCertificate:
+		if !state.Input.ManagedCertificate {
+			break
+		}
+		err = i.withLazgate(ctx, state, func(conn *ssh.Client) error {
+			run := func(ctx context.Context, script string) (string, error) {
+				return agentprovisioning.RunPrivilegedSSH(ctx, conn, script)
+			}
+			shared, err := r.Client.ProbeWeb(ctx, conn)
+			if err != nil {
 				return err
 			}
 			script, err := agentprovisioning.CertificateScript("hysteria", state.PublicDomain, shared)
@@ -225,7 +239,8 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 			}
 			return agentprovisioning.CertificateJob(ctx, run, state.InstallationID, script)
 		})
-	case StepTypeWriteConfig:
+	case StepTypeUFWRules:
+		r.start(stepType)
 		err = i.withLazgate(ctx, state, func(conn *ssh.Client) error {
 			if state.OutgoingIPv6Enabled == nil {
 				enabled, err := agentprovisioning.DetectOutgoingIPv6(ctx, state.Input.OutgoingIPv6, func(ctx context.Context, script string) (string, error) {
@@ -282,9 +297,14 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 					return err
 				}
 			}
-			serviceName, err := r.writeConfig(ctx, conn, state.ObfsPassword, state.StatsSecret, func() error {
+			if shared {
 				return i.ensureSharedHTTPS(ctx, conn, state)
-			})
+			}
+			return nil
+		})
+	case StepTypeWriteConfig:
+		err = i.withLazgate(ctx, state, func(conn *ssh.Client) error {
+			serviceName, err := r.writeConfig(ctx, conn, state.ObfsPassword, state.StatsSecret)
 			state.ServiceName = serviceName
 			if err == nil && state.Input.Settings == nil {
 				settings, e := r.readSettings(ctx, conn)
@@ -328,6 +348,9 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 		}
 	default:
 		return StepResult{}, errors.New("неизвестный шаг установки Hysteria2")
+	}
+	if err == nil && (stepType == StepTypeUFWCertificate || stepType == StepTypeUFWRules) {
+		r.ok(stepType, stepDisplayName(stepType))
 	}
 	if err != nil && findStep(r.steps, stepType).Status != StepFailed {
 		r.fail(stepType, err)
@@ -490,7 +513,9 @@ var installStepOrder = [...]string{
 	StepTypeDNS,
 	StepTypeInstallDetect,
 	StepTypeDNSWait,
+	StepTypeUFWCertificate,
 	StepTypeCertificate,
+	StepTypeUFWRules,
 	StepTypeWriteConfig,
 	StepTypeRegisterNode,
 	StepTypeInstallAgent,

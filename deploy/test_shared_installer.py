@@ -177,11 +177,35 @@ class RunnerTest(unittest.TestCase):
         self.op.state['config']['enable_ufw'] = True
         calls = []
         with patch.object(self.op, 'phase', side_effect=lambda name, config: calls.append(name)), \
-                patch.object(self.op, 'activate_firewall', side_effect=lambda: calls.append('ufw')), \
+                patch.object(self.op, 'activate_firewall', side_effect=lambda: calls.append('activate')), \
                 patch.object(self.op, 'result', return_value={}), patch('sys.stdout', io.StringIO()):
             self.op.run()
             self.op.run()
-        self.assertEqual(calls, ['reserve', 'packages', 'ufw', 'download', 'files', 'services', 'health'])
+        self.assertEqual(calls, ['reserve', 'packages', 'ufw', 'activate', 'download', 'files', 'services', 'health'])
+
+    def test_resume_repeats_only_the_unfinished_firewall_step(self):
+        self.confirm()
+        self.op.state['config']['enable_ufw'] = True
+        phases = []
+        activations = []
+        def phase(name, config):
+            phases.append(name)
+            if name == 'download' and phases.count(name) == 1:
+                raise r.InstallationStepError('download failed')
+        def activate():
+            activations.append('activation')
+            if len(activations) == 1:
+                raise r.InstallationStepError('activation failed')
+        with patch.object(self.op, 'phase', side_effect=phase), patch.object(self.op, 'activate_firewall', side_effect=activate), patch.object(self.op, 'result', return_value={}), patch('sys.stdout', io.StringIO()):
+            self.op.run()
+            self.assertEqual(self.op.state['steps'][2]['status'], 'error')
+            self.op.run()
+            self.assertEqual(self.op.state['steps'][2]['status'], 'done')
+            self.op.run()
+        self.assertEqual(self.op.state['status'], 'done')
+        self.assertEqual(phases.count('packages'), 1)
+        self.assertEqual(phases.count('download'), 2)
+        self.assertEqual(len(activations), 2)
 
     def test_retry_progress_and_protected_result(self):
         self.confirm()
@@ -225,8 +249,8 @@ class RunnerTest(unittest.TestCase):
         output = io.StringIO()
         with patch.object(self.op, 'phase'), patch.object(subprocess, 'run', side_effect=failed_activation), patch('sys.stdout', output):
             self.op.run()
-        step = json.loads(output.getvalue().splitlines()[-1])['steps'][1]
-        self.assertEqual((step['name'], step['status'], step['error']), ('packages', 'error', diagnostic))
+        step = json.loads(output.getvalue().splitlines()[-1])['steps'][2]
+        self.assertEqual((step['name'], step['status'], step['error']), ('ufw', 'error', diagnostic))
         self.assertNotIn('private traceback', output.getvalue())
 
     def test_native_action_history_and_private_output(self):

@@ -37,7 +37,7 @@ func EditInstallationInput(m queue.Message, edit func(json.RawMessage, *provisio
 		m.Payload, err = json.Marshal(p)
 		return m, err
 	}
-	if m.Type == InstallSystem {
+	if IsInstallPreparation(m.Type) {
 		var p InstallSystemState
 		if err := json.Unmarshal(m.Payload, &p); err != nil {
 			return m, err
@@ -241,7 +241,7 @@ func EditInstallationSeed(m queue.Message, edit func(json.RawMessage) (json.RawM
 		m.Payload, err = json.Marshal(p)
 		return m, err
 	}
-	if m.Type == InstallSystem {
+	if IsInstallPreparation(m.Type) {
 		var p InstallSystemState
 		if err := json.Unmarshal(m.Payload, &p); err != nil {
 			return m, err

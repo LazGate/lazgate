@@ -54,6 +54,7 @@ type stageContext struct {
 	Operation util.UUID
 	Retry     util.UUID
 	Pending   string
+	live      bool
 }
 
 func WithStages(ctx context.Context, operation, retry util.UUID) context.Context {
@@ -72,6 +73,13 @@ func StagePending(ctx context.Context) string {
 		return ""
 	}
 	return s.Pending
+}
+
+func StageObservationDelay(ctx context.Context) time.Duration {
+	if state, _ := ctx.Value(stageContextKey{}).(*stageContext); state != nil && state.live {
+		return 2 * time.Second
+	}
+	return 10 * time.Second
 }
 
 var ErrStagePending = errors.New("remote stage is pending")
@@ -102,6 +110,10 @@ func RunStage(ctx context.Context, run RunCommand, plan Stage) error {
 	if state == nil || state.Operation.IsZero() {
 		return errors.New("remote stage requires a persisted operation identity")
 	}
+	if journal, ok := ctx.Value(actionContextKey{}).(actionContext); ok {
+		journal.step = "provision." + plan.ID
+		ctx = context.WithValue(ctx, actionContextKey{}, journal)
+	}
 	pending := func(reason string) error { state.Pending = reason; return ErrStagePending }
 	out, err := run(context.WithValue(ctx, observationOnlyKey{}, true), stageObservePlanScript(state.Operation, plan))
 	if err != nil {
@@ -123,6 +135,7 @@ func RunStage(ctx context.Context, run RunCommand, plan Stage) error {
 	case "waiting_reboot":
 		return pending("Ожидание запланированной перезагрузки сервера")
 	case "running", "waiting", "recovering", "verifying":
+		state.live = observation.State != "waiting"
 		prefix := map[string]string{"running": "Выполняется", "waiting": "Ожидание ресурса:", "recovering": "Восстановление:", "verifying": "Проверка результата:"}[observation.State]
 		return pending(prefix + " " + stageTitle(plan.ID) + ", действие " + observation.Action)
 	case "intervention":
@@ -156,6 +169,10 @@ func RunStage(ctx context.Context, run RunCommand, plan Stage) error {
 		// A lost ACK must be reconciled before another launch.
 		return pending("Результат запуска уточняется: " + executionDiagnostics(ctx, err.Error()))
 	}
+	if err := recordStage(ctx, plan, StageObservation{State: "running", Action: "start", Attempt: observation.Attempt + 1}); err != nil {
+		return err
+	}
+	state.live = true
 	return pending(reason)
 }
 
