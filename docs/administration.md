@@ -78,6 +78,12 @@ The execution queue is not another copy of the complete operation journal.
 
 ### Operation recovery and cleanup
 
+Open an operation and select an attempt to see its **Configuration**. Installation attempts show the requested settings and the values confirmed by completed steps. For a settings change, **Parameters** shows the old and requested values side by side. Expand **Other parameters** for unchanged values. Each confirmed result identifies the attempt that produced it.
+
+Configuration history is available to administrators with read access for 180 days after the operation finishes, including after server removal. Continuing the operation starts a new attempt and the retention period runs from its new completion time. Earlier attempts recorded before this feature have no configuration snapshot.
+
+![Requested UDP port change and its confirmed result in the operation log](images/en/operation-configuration.png)
+
 Open the operation log and read the last failed step and the reason it stopped.
 If **Continue** is available, fix the cause and resume the same operation.
 Confirmed steps stay complete. If the log offers an editor or a DNS recovery
@@ -103,13 +109,15 @@ installation before enabling cleanup and preserves unrecognized resources.
 
 1. Open **Administration → Updates**. The summary shows the last panel release check. Inspecting hosts and starting updates require both settings and server write permissions.
 2. Select target releases in the table. The panel selection limits the server
-   choices. Rows on the same physical VPS share one target release.
+   choices. Rows on the same physical VPS share one target release. To update only the VPS hosts, select **Do not update** in the panel version selector. The server rows then offer releases compatible with the installed panel.
 3. Choose **Update now** for a row or **Update all** above the table. Review
    the components and affected services, then select **Start update**. VPN
    service may be interrupted.
 4. Follow each target in the operation log. For a batch, LazGate confirms
    the panel update first. The queue then continues with the selected VPS
    releases, even after the browser tab closes.
+
+![Choosing VPS updates while keeping the installed panel version](images/en/updates.png)
 
 The update review offers **Enable UFW if it is disabled** for the selected VPS. This option starts unchecked. Before updating components, LazGate checks existing services, applies the reviewed permissions and opens a fresh SSH connection. The panel requests a fresh reply from each installed agent on its authenticated gRPC stream. The VPS also tests a new gRPC connection with the agent’s client certificate and service account. If confirmation does not arrive within 120 seconds, the VPS restores its previous firewall configuration. The regular update follows confirmation or rollback. A standalone panel updating itself cannot enable UFW without an external SSH connection.
 

@@ -96,6 +96,8 @@ replacement while you are entering an answer.
 Where enabled, the page offers password and recovery controls. Keep recovery
 information private. User-page recovery does not reset an administrator account.
 
+After recovering access, save the new single-use code. The previous code has been consumed and earlier sessions have ended. Resetting the recovery code separately also signs you out of the current session. Save the replacement code before closing the dialog.
+
 Language and light/dark/system theme choices are available for the current user.
 System mode follows the device preference. See [language and appearance](settings.md#language-and-appearance).
 

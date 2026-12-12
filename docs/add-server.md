@@ -44,6 +44,7 @@ can reach IPv6 destinations. You can also explicitly allow or disable outbound I
    Select it in the wizard and enter the name relative to the zone. For
    `vpn.home.dedyn.io` in the zone `home.dedyn.io`, enter `vpn`. The zone apex
    cannot be used as the VPN name.
+   If the panel has already reserved the name, the wizard stops before plan confirmation. Choose an available name. If the original installation stopped and its journal offers **Continue**, you can resume it there.
 2. Select the address families and preview the existing DNS records. Automatic
    detection checks the VPS over SSH. Enter the addresses manually if the VPS
    has multiple candidates.
@@ -78,6 +79,8 @@ server-wide; client credentials are created when connections are issued.
 ECH is not currently configured.
 
 ## Confirm, Check, Install
+
+At **Confirmation**, check the server name and SSH address. **Parameters** highlights values you supplied, such as a custom public UDP port. Expand **Other parameters** to see the defaults.
 
 Choose whether to allow system package upgrades on the VPS. Either answer is
 valid. Changing the answer requires a new preflight check. Allowing upgrades can
