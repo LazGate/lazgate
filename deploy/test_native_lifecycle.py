@@ -86,6 +86,8 @@ find() {
     python3 -c 'import os, sys; p=sys.argv[1]; print(p) if os.stat(p).st_mode & 0o022 else None' "$1"
   else command find "$@"; fi
 }
+journal_action() { :; }
+journal_done() { :; }
 flock() { :; }
 ss() {
   if [[ ${RACE_ROOT:-0} == 1 ]]; then

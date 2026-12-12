@@ -1,7 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s), form=$('#config');
 const i18n=window.installerI18n, t=i18n.t;
-let lastState, lastChecks=[], lastMessage='';
+let lastState, lastCheckAttempts=[], lastChecks=[], lastMessage='';
 let stage=0, checking=false, checkPassed=false, starting=false, defaultPlaceholder='';
 let session=sessionStorage.getItem('lazgate-installer-session'), config, timer;
 const numericFields=['telemetry_retention_days','availability_retention_days','traffic_retention_days','telemetry_interval_seconds','heartbeat_interval_seconds'];
@@ -75,6 +75,7 @@ async function runChecks(){
   try{
     const checked=await api('check',config);
     reviewedUFW=checked.ufw_review||'';
+    lastCheckAttempts=checked.check_attempts || [];
     checks(checked.checks||[]);
     if(Object.keys(checked.fields||{}).length)throw Error("Correct the highlighted fields");
     checkPassed=lastChecks.length>0&&!lastChecks.some(x=>x.level==='error');
@@ -86,6 +87,50 @@ const names={reserve:"Reserve directories",packages:"System packages",download:"
 const statuses={pending:"Pending",running:"Running",done:"Done",error:"Error"};
 const descriptions={reserve:"Preparing directories and checking permissions.",packages:"Installing required system packages.",download:"Downloading the selected release and verifying its files.",files:"Saving service settings and creating keys.",services:"Configuring and starting services.",health:"Checking service availability and the secure connection."};
 let renderedSteps='', configInitialized=false;
+const disclosureChoices = new Map();
+function journalDisclosure(key, title, expanded=false){
+  const block=document.createElement('details'), summary=document.createElement('summary');
+  block.open=disclosureChoices.get(key) ?? expanded;
+  summary.textContent=title;
+  summary.addEventListener('click',()=>disclosureChoices.set(key,!block.open));
+  block.append(summary);
+  return block;
+}
+function journalText(parent,tag,text){
+  const element=document.createElement(tag);element.textContent=text;parent.append(element);return element;
+}
+function renderAttempts(section,step){
+  for(const [index,attempt] of (step.attempts || []).entries()){
+    const key=step.name+'/'+index;
+    const when=ms=>new Date(ms).toLocaleString(i18n.locale);
+    const attemptBox=journalDisclosure(key,t('Attempt {number}',{number:index+1})+' · '+when(attempt.started_at_ms)+' · '+t(statuses[attempt.status]),['running','error'].includes(attempt.status));
+    attemptBox.className='journal-attempt';
+    if(attempt.finished_at_ms)journalText(attemptBox,'small',[t('End time')+' '+when(attempt.finished_at_ms),t('Duration')+' '+Math.round((attempt.finished_at_ms-attempt.started_at_ms)/1000)+' '+t('sec')].join(' · '));
+    if(attempt.error)journalText(attemptBox,'p',t(attempt.error)).className='step-error';
+    for(const [n,action] of attempt.actions.entries()){
+      const card=document.createElement('article');
+      card.className='journal-action';
+      journalText(card,'small',[attempt.host || 'VPS','root',action.kind].join(' · '));
+      journalText(card,'strong',t(action.name)+' · '+t(statuses[action.status]));
+      if(action.error)journalText(card,'p',t(action.error)).className='step-error';
+      const command=journalDisclosure(key+'/'+n+'/command',t('Full command'));
+      journalText(command,'pre',action.kind==='Bash'?action.command:t(action.command));
+      const result=journalDisclosure(key+'/'+n+'/result',t('Result'));
+      if(action.exit_code!=null)journalText(result,'span',t('Exit code')+' '+action.exit_code);
+      if(action.packages?.length)journalText(result,'p',t('Packages processed')+' · '+action.packages.join(', '));
+      if(action.output)journalText(result,'pre',t(action.output));
+      if(action.private_output)journalText(result,'small',t('Additional output is in diagnostic.private.log on the VPS.'));
+      if(action.error)journalText(result,'p',t(action.error));
+      if(action.exit_code==null && !action.output && !action.error)journalText(result,'span',t(statuses[action.status]));
+      card.append(command,result);
+      const timing=[t('Start time')+' '+when(action.started_at_ms)];
+      if(action.finished_at_ms)timing.push(t('End time')+' '+when(action.finished_at_ms),t('Duration')+' '+Math.round((action.finished_at_ms-action.started_at_ms)/1000)+' '+t('sec'));
+      journalText(card,'small',timing.join(' · '));
+      attemptBox.append(card);
+    }
+    section.append(attemptBox);
+  }
+}
 function progress(s){
   $('#progress-name').textContent=s.config.name;
   $('#progress-domain').textContent=s.config.domain==='auto'?t("Detected automatically"):s.config.domain;
@@ -95,10 +140,18 @@ function progress(s){
   $('#progress-count').textContent=t('{done} of {total} steps completed', {done, total:s.steps.length});
   const seconds=Math.max(0,Math.floor(((s.finished_at_ms||Date.now())-s.started_at_ms)/1000));
   $('#elapsed').textContent=s.started_at_ms?(s.status==='running'?(t('Elapsed')+' '):(t('Duration')+' '))+(seconds>=3600?Math.floor(seconds/3600)+(' '+t('h')+' '):'')+(seconds>=60?Math.floor(seconds%3600/60)+(' '+t('min')+' '):'')+seconds%60+(' '+t('sec')):'';
-  const signature=i18n.locale+JSON.stringify(s.steps);
+  const signature=i18n.locale+JSON.stringify([s.steps,s.check_attempts]);
   if(signature===renderedSteps)return;
   renderedSteps=signature;
   const list=$('#steps');list.replaceChildren();
+  if(s.check_attempts?.length){
+    const row=document.createElement('li'), history=document.createElement('div');
+    history.className='step-content';
+    journalText(row,'span',s.check_attempts.at(-1).status==='done'?'✓':'×').setAttribute('aria-hidden','true');
+    journalText(history,'strong',t('Checks'));
+    renderAttempts(history,{name:'preflight',attempts:s.check_attempts});
+    row.append(history);list.append(row);
+  }
   for(const st of s.steps){
     const li=document.createElement('li');li.className=st.status;
     if(st.status==='running')li.setAttribute('aria-current','step');
@@ -110,6 +163,7 @@ function progress(s){
       const detail=document.createElement('p');detail.textContent=t(st.error||descriptions[st.name]||'');detail.className=st.error?'step-error':'step-description';content.append(detail);
     }
     const status=document.createElement('span');status.className='step-status';status.textContent=t(statuses[st.status]||st.status);
+    renderAttempts(content,st);
     li.append(marker,content,status);list.append(li);
   }
 }
@@ -139,7 +193,7 @@ function firewallPlan(plan, applied=false){
   }
   return list;
 }
-function checks(items){lastChecks=items;const box=$('#checks');box.replaceChildren();for(const c of items){const row=document.createElement('div');row.className='check-row '+c.level;const marker=document.createElement('span');marker.className='check-marker';marker.textContent=c.level==='ok'?'✓':c.level==='error'?'×':'!';marker.setAttribute('aria-hidden','true');const content=document.createElement('div'),title=document.createElement('strong'),detail=document.createElement('p');title.textContent=t(c.name);detail.textContent=t(c.message);content.append(title,detail);if(c.plan)content.append(firewallPlan(c.plan));row.append(marker,content);box.append(row);}}
+function checks(items){lastChecks=items;const box=$('#checks');box.replaceChildren();for(const c of items){const row=document.createElement('div');row.className='check-row '+c.level;const marker=document.createElement('span');marker.className='check-marker';marker.textContent=c.level==='ok'?'✓':c.level==='error'?'×':'!';marker.setAttribute('aria-hidden','true');const content=document.createElement('div'),title=document.createElement('strong'),detail=document.createElement('p');title.textContent=t(c.name);detail.textContent=t(c.message);content.append(title,detail);if(c.plan)content.append(firewallPlan(c.plan));row.append(marker,content);box.append(row);}if(items.length)renderAttempts(box,{name:'preflight',attempts:lastCheckAttempts});}
 function link(id,url){const el=$(id);try{const u=new URL(url);if(u.protocol!=='https:')throw Error();el.href=u.href;}catch{el.removeAttribute('href');}}
 let disconnected=false;
 function renderConnection(){

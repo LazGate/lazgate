@@ -53,7 +53,12 @@ func CheckActivationSockets(ctx context.Context, run RunCommand, requirements []
 				}
 				if req.Reason == "Management SSH" {
 					// sshd can listen on both families even when the management flow is scoped.
-					if strings.Contains(line, `("sshd",`) {
+					// With systemd socket activation, PID 1 can be the sole owner
+					// until the next connection starts sshd. The kernel's socket
+					// cgroup identifies the unit even when sshd is not running.
+					if strings.Contains(line, `("sshd",`) ||
+						strings.Contains(line, `("systemd",pid=1,fd=`) &&
+							slices.Contains(fields, "cgroup:/system.slice/ssh.socket") {
 						matched = true
 						break
 					}

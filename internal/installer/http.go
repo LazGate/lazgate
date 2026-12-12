@@ -263,10 +263,11 @@ type Check struct {
 }
 
 type CheckedConfig struct {
-	UFWReview string            `json:"ufw_review,omitempty"`
-	Config    Config            `json:"config"`
-	Fields    map[string]string `json:"fields"`
-	Checks    []Check           `json:"checks"`
+	CheckAttempts []StepAttempt     `json:"check_attempts,omitempty"`
+	UFWReview     string            `json:"ufw_review,omitempty"`
+	Config        Config            `json:"config"`
+	Fields        map[string]string `json:"fields"`
+	Checks        []Check           `json:"checks"`
 }
 
 func (e *Engine) check(c Config) CheckedConfig {

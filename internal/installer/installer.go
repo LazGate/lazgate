@@ -68,10 +68,32 @@ func DefaultConfig() Config {
 	return c
 }
 
+type InstallerAction struct {
+	PrivateOutput bool     `json:"private_output,omitempty"`
+	Output        string   `json:"output,omitempty"`
+	Name          string   `json:"name"`
+	Kind          string   `json:"kind"`
+	Command       string   `json:"command"`
+	Status        string   `json:"status"`
+	StartedAtMS   int64    `json:"started_at_ms"`
+	FinishedAtMS  int64    `json:"finished_at_ms,omitempty"`
+	ExitCode      *int     `json:"exit_code,omitempty"`
+	Packages      []string `json:"packages,omitempty"`
+	Error         string   `json:"error,omitempty"`
+}
+type StepAttempt struct {
+	Error        string            `json:"error,omitempty"`
+	Host         string            `json:"host,omitempty"`
+	Status       string            `json:"status"`
+	StartedAtMS  int64             `json:"started_at_ms"`
+	FinishedAtMS int64             `json:"finished_at_ms,omitempty"`
+	Actions      []InstallerAction `json:"actions"`
+}
 type Step struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
-	Error  string `json:"error,omitempty"`
+	Attempts []StepAttempt `json:"attempts,omitempty"`
+	Name     string        `json:"name"`
+	Status   string        `json:"status"`
+	Error    string        `json:"error,omitempty"`
 }
 type Result struct {
 	GRPCFamilies []int           `json:"grpc_families,omitempty"`
@@ -81,14 +103,15 @@ type Result struct {
 	Healthy      bool            `json:"healthy"`
 }
 type State struct {
-	Release      string    `json:"release"`
-	StartedAtMS  int64     `json:"started_at_ms,omitempty"`
-	FinishedAtMS int64     `json:"finished_at_ms,omitempty"`
-	ID           util.UUID `json:"id"`
-	Config       Config    `json:"config"`
-	Status       string    `json:"status"`
-	Steps        []Step    `json:"steps"`
-	Result       *Result   `json:"result,omitempty"`
+	CheckAttempts []StepAttempt `json:"check_attempts,omitempty"`
+	Release       string        `json:"release"`
+	StartedAtMS   int64         `json:"started_at_ms,omitempty"`
+	FinishedAtMS  int64         `json:"finished_at_ms,omitempty"`
+	ID            util.UUID     `json:"id"`
+	Config        Config        `json:"config"`
+	Status        string        `json:"status"`
+	Steps         []Step        `json:"steps"`
+	Result        *Result       `json:"result,omitempty"`
 }
 type Access struct {
 	Secret  token.Token `json:"secret"`

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -22,7 +23,7 @@ PHASES = ('reserve', 'packages', 'download', 'files', 'services', 'health')
 ROOT = Path('/opt/lazgate')
 
 
-class ListenerInspectionError(ValueError):
+class InstallationStepError(ValueError):
     pass
 
 
@@ -102,6 +103,42 @@ def private_file(path):
         raise ValueError('Unsafe private file: ' + str(path))
 
 
+# Only known public command output is copied out of the protected diagnostic log.
+# In particular, APT source URLs, service environments and invitations stay private.
+PUBLIC_OUTPUT = re.compile(
+    r'(?:Reading (?:package lists|state information)\.{3}|Building dependency tree\.{3}|'
+    r'[0-9]+ upgraded, [0-9]+ newly installed, [0-9]+ to remove and [0-9]+ not upgraded\.|'
+    r'(?:Unpacking|Setting up) [a-z0-9][a-z0-9+.:~-]* \([0-9A-Za-z.+:~_-]+\)(?: \.\.\.)?|'
+    r'[a-z0-9][a-z0-9+.-]* is already the newest version \([0-9A-Za-z.+:~_-]+\)\.|'
+    r'Python [0-9.]+|Valid configuration|Waiting for LazGate\.\.\.)')
+
+
+def collect_action_output(path, start, end, action):
+    with path.open('rb') as stream:
+        stream.seek(start)
+        output = []
+        while stream.tell() < end:
+            line = stream.readline(end - stream.tell()).decode(errors='replace').strip()
+            if PUBLIC_OUTPUT.fullmatch(line):
+                output.append(line)
+            elif line:
+                action['private_output'] = True
+    if output:
+        action['output'] = '\n'.join(output)
+
+
+def now_ms():
+    return time.time_ns() // 1_000_000
+
+
+def finish_action(action, status, code=None, error=''):
+    action.update(status=status, finished_at_ms=now_ms())
+    if code is not None:
+        action['exit_code'] = code
+    if error:
+        action['error'] = error
+
+
 class Operation:
     def __init__(self, directory, inherited=None, console=None):
         self.release = release()
@@ -131,6 +168,11 @@ class Operation:
         if [s['name'] for s in self.state['steps']] != list(PHASES):
             raise ValueError('Unknown saved step schema')
 
+        previous_checks = self.state.get('check_attempts', [])
+        if previous_checks and previous_checks[-1]['status'] == 'running':
+            self.close_attempt({'attempts': previous_checks, 'status': 'error', 'error': 'Installation was interrupted. Retry the incomplete step.'})
+            self.save()
+
     def close(self):
         os.close(self.fd)
 
@@ -139,7 +181,7 @@ class Operation:
 
     def emit(self):
         # Never include config, invite, or result in the progress protocol.
-        event = dict(protocol=1, status=self.state['status'], steps=self.state['steps'])
+        event = dict(protocol=1, status=self.state['status'], steps=[{k: v for k, v in step.items() if k != 'attempts'} for step in self.state['steps']])
         if self.console:
             for step in event['steps']:
                 if step['status'] in ('running', 'error'):
@@ -152,8 +194,69 @@ class Operation:
             self.state['status'] = 'error'
             step = next((s for s in self.state['steps'] if s['status'] != 'done'), self.state['steps'][-1])
             step.update(status='error', error='Установка прервана. Повторите незавершённый этап.')
-            self.state['finished_at_ms'] = int(time.time()*1000)
+            self.close_attempt(step)
+            self.state['finished_at_ms'] = now_ms()
             self.save()
+
+    def close_attempt(self, step):
+        attempts = step.get('attempts', [])
+        if attempts and attempts[-1]['status'] == 'running':
+            attempt = attempts[-1]
+            attempt.update(status=step['status'], finished_at_ms=now_ms())
+            if step.get('error'):
+                attempt['error'] = step['error']
+            for action in attempt['actions']:
+                if action['status'] == 'running':
+                    finish_action(action, step['status'], error=step.get('error', ''))
+
+    def start_action(self, attempt, title, command, kind):
+        action = dict(name=title, command=command, kind=kind, status='running', started_at_ms=now_ms())
+        attempt['actions'].append(action)
+        self.save()
+        return action
+
+    def native_actions(self, name, env, log, attempt):
+        script = ASSETS / 'native.sh'
+        lines = script.read_text().splitlines()
+        reader, writer = os.pipe()
+        with os.fdopen(reader, encoding='utf-8', errors='replace') as events:
+            try:
+                child = subprocess.Popen(['bash', str(script), name], stdout=log, stderr=log,
+                                         env=dict(env, LAZ_ACTION_FD=str(writer)), pass_fds=(self.fd, writer))
+            finally:
+                os.close(writer)
+            active = None
+            try:
+                for line in events:
+                    line = line.rstrip('\n')
+                    if line.startswith('begin '):
+                        _, number, offset = line.split()
+                        start, offset = int(number), int(offset)
+                        title = re.fullmatch(r"journal_action '([^']+)'", lines[start - 1].strip())[1]
+                        end = lines.index('journal_done', start)
+                        active = self.start_action(attempt, title, '\n'.join(lines[start:end]), 'Bash')
+                    elif line.startswith('done ') and active:
+                        collect_action_output(self.directory / 'diagnostic.private.log', offset, int(line.split()[1]), active)
+                        finish_action(active, 'done', 0)
+                        active = None
+                        self.save()
+                    elif active and line.startswith('pmstatus:'):
+                        # The remaining APT fields can contain repository or package script output.
+                        package = line.split(':', 2)[1]
+                        if re.fullmatch(r'[a-z0-9][a-z0-9+.-]*', package):
+                            packages = active.setdefault('packages', [])
+                            if package not in packages:
+                                packages.append(package)
+                                self.save()
+                code = child.wait()
+                if active and code:
+                    collect_action_output(self.directory / 'diagnostic.private.log', offset, os.fstat(log.fileno()).st_size, active)
+                    active['exit_code'] = code if code >= 0 else None
+                return code
+            except BaseException:
+                child.kill()
+                child.wait()
+                raise
 
     def phase(self, name, config):
         atomic(self.directory / 'initial-settings.json', config)
@@ -167,33 +270,52 @@ class Operation:
         fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
         private_file(log)
         with os.fdopen(fd, 'a') as output:
-            result = subprocess.run(['bash', str(ASSETS / 'native.sh'), name], env=env,
-                                    stdout=output, stderr=output, pass_fds=(self.fd,), timeout=30 if name == 'preflight' else None)
-        if result.returncode:
+            step = next((step for step in self.state['steps'] if step['name'] == name), {})
+            attempts = step.get('attempts', [])
+            if attempts and attempts[-1]['status'] == 'running':
+                code = self.native_actions(name, env, output, attempts[-1])
+            else:
+                code = subprocess.run(['bash', str(ASSETS / 'native.sh'), name], env=env,
+                                      stdout=output, stderr=output, pass_fds=(self.fd,), timeout=30 if name == 'preflight' else None).returncode
+        if code:
             reason = error.read_text()[:4096].strip() if error.exists() else f'Stage {name} failed; inspect diagnostic.private.log on VPS.'
-            raise ValueError(reason)
+            raise InstallationStepError(reason)
 
     def prepare(self, raw):
         c, fields = validate(raw)
         if fields:
             return dict(config=c, fields=fields, checks=[])
-        checks = [dict(name='Settings', level='ok', message='Settings are valid.')]
-        current = 'Public address'
+        attempt = dict(host=os.uname().nodename, started_at_ms=now_ms(), status='running', actions=[])
+        self.state.setdefault('check_attempts', []).append(attempt)
+        checks = []
+
+        def begin(name, kind, command):
+            return self.start_action(attempt, name, command, kind)
+
+        def record(action, message, level='ok', **details):
+            checks.append(dict(name=action['name'], level=level, message=message, **details))
+            action['output'] = message
+            finish_action(action, 'done' if level == 'ok' else 'error', error=message if level == 'error' else '')
+            self.save()
+
+        action = begin('Settings', 'Python', 'Validate installation settings')
+        record(action, 'Settings are valid.')
         try:
             if c['domain'] == 'auto':
+                action = begin('Public address', 'Bash', 'curl --proto =https --proto-redir =https -4fsS --connect-timeout 10 --max-time 20 https://api.ipify.org')
                 r = subprocess.run(['curl', '--proto', '=https', '--proto-redir', '=https', '-4fsS', '--connect-timeout', '10', '--max-time', '20', 'https://api.ipify.org'], capture_output=True, text=True, check=True)
                 c['domain'] = str(ipaddress.IPv4Address(r.stdout.strip())).replace('.', '-') + '.sslip.io'
-                checks.append(dict(name=current, level='ok', message=c['domain']))
-            current = 'Free disk space'
+                record(action, c['domain'])
+            action = begin('Free disk space', 'Python', 'Check available space in the installer directory and /opt')
             for path in (self.directory, Path('/opt')):
                 disk = os.statvfs(path)
                 if disk.f_bavail * disk.f_frsize < 512 * 1024 * 1024:
                     raise ValueError('Нужно не менее 512 МиБ свободного места')
-            checks.append(dict(name=current, level='ok', message='At least 512 MiB is available in the installer directory and /opt.'))
-            current = 'System readiness'
+            record(action, 'At least 512 MiB is available in the installer directory and /opt.')
+            action = begin('System readiness', 'Bash', 'bash native.sh preflight')
             self.phase('preflight', c)
-            checks.append(dict(name=current, level='ok', message='Permissions, directories, service accounts, systemd services and required TCP ports passed validation.'))
-            current = 'UFW'
+            record(action, 'Permissions, directories, service accounts, systemd services and required TCP ports passed validation.')
+            action = begin('UFW', 'Python', 'Inspect UFW status and prepare the firewall plan')
             result = subprocess.run(['/bin/sh', str(ASSETS / 'inspect-ufw.sh')], capture_output=True, text=True, timeout=30)
             messages = {'UFW: active': 'UFW is active.',
                         'UFW: inactive': 'UFW is disabled. This installation requires no UFW rules.',
@@ -219,11 +341,13 @@ class Operation:
                         message = 'UFW activation will require a new SSH connection.'
             else:
                 message = messages[result.stdout.strip()]
-            checks.append(dict(name=current, level='ok', message=message, plan=plan, mode=observed_mode))
+            record(action, message, plan=plan, mode=observed_mode)
         except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
             reason = str(exc) if isinstance(exc, (ValueError, RuntimeError)) else 'Не удалось выполнить проверку VPS или определить IPv4'
-            checks.append(dict(name=current, level='error', message=reason))
-        report = dict(config=c, fields={}, checks=checks)
+            record(action, reason, 'error')
+        attempt.update(status='error' if checks[-1]['level'] == 'error' else 'done', finished_at_ms=now_ms())
+        self.save()
+        report = dict(config=c, fields={}, checks=checks, check_attempts=self.state['check_attempts'])
         decision = next((item for item in checks if item['name']=='UFW' and item['level']=='ok'), None)
         if c.get('enable_ufw') and decision:
             report['ufw_review'] = ufw_review(decision)
@@ -254,14 +378,14 @@ class Operation:
         env = dict(line.split('=', 1) for line in (ROOT / '.env').read_text().splitlines() if '=' in line)
         invite = json.loads((ROOT / 'data/bootstrap-invite.json').read_text())
         if not isinstance(invite, dict) or not all(k in invite for k in ('URL', 'Code', 'ExpiresAt')):
-            raise ValueError('Некорректное приглашение')
+            raise InstallationStepError('Некорректное приглашение')
         result = dict(url=env['LAZ_PUBLIC_BASE_URL'] + env['LAZ_WEB_PREFIX'] + '/login', invite=invite, keyPath=str(ROOT / '.env'), healthy=True)
         if (self.directory/'launcher.json').exists():
             from ufw_activation import BINARY, command
             try:
                 families = json.loads(command(str(BINARY), '-mode','grpc-families'))
             except (subprocess.SubprocessError, OSError, ValueError) as error:
-                raise ListenerInspectionError('Could not inspect public gRPC listeners') from error
+                raise InstallationStepError('Could not inspect public gRPC listeners') from error
             result['grpc_families'] = families
         return result
 
@@ -271,7 +395,10 @@ class Operation:
             result = subprocess.run([sys.executable, str(ASSETS/'ufw_activation.py'), 'start', self.state['id']],
                                     stdout=log, stderr=log)
         if not receipt.exists():
-            raise ValueError('UFW preparation failed. See diagnostic.private.log.')
+            error = self.directory / 'error.txt'
+            if error.exists():
+                raise InstallationStepError(error.read_text()[:4096].strip())
+            raise InstallationStepError(f'UFW preparation failed (exit {result.returncode}). See diagnostic.private.log.')
         while True:
             state = json.loads(receipt.read_text())
             if state['phase'] in ('confirmed', 'already_active', 'rolled_back'):
@@ -283,9 +410,9 @@ class Operation:
                             scope = ' '.join(str(entry[key]) for key in ('input_interface', 'source', 'output_interface', 'destination') if entry.get(key))
                             print(f"UFW {status}: {entry['reason']} · IPv{entry['family']} {entry['direction']} "
                                   f"{entry.get('transport', '')}/{entry.get('port') or '*'} {scope}", file=log)
-                return
+                return {'confirmed': 'UFW enabled and verified', 'already_active': 'UFW is active.', 'rolled_back': 'UFW changes were restored.'}[state['phase']]
             if result.returncode or state['phase'] not in ('preparing', 'waiting', 'restoring') or time.time() > state['deadline'] + 30:
-                raise ValueError('UFW recovery requires inspection. See diagnostic.private.log.')
+                raise InstallationStepError('UFW recovery requires inspection. See diagnostic.private.log.')
             time.sleep(1)
 
     def run(self):
@@ -305,27 +432,50 @@ class Operation:
                     continue
                 step.update(status='running')
                 step.pop('error', None)
+                attempt = dict(host=os.uname().nodename, started_at_ms=now_ms(), status='running', actions=[])
+                step.setdefault('attempts', []).append(attempt)
                 self.save()
                 self.emit()
                 self.phase(step['name'], c)
                 if step['name'] == 'packages' and c.get('enable_ufw'):
-                    self.activate_firewall()
+                    action = self.start_action(attempt, 'Activate UFW and verify connectivity',
+                                               'python3 ufw_activation.py start ' + self.state['id'], 'Python')
+                    outcome = self.activate_firewall()
+                    if outcome:
+                        action['output'] = outcome
+                    finish_action(action, 'done')
+                if step['name'] == 'health':
+                    action = self.start_action(attempt, 'Verify installation result', 'Read owner invitation and verify public gRPC listeners', 'Python')
+                    self.state['result'] = self.result()
+                    finish_action(action, 'done')
                 step['status'] = 'done'
+                self.close_attempt(step)
                 self.save()
                 self.emit()
-            self.state['result'] = self.result()
+            if 'result' not in self.state:
+                self.state['result'] = self.result()
             self.state['status'] = 'done'
         except (ValueError, OSError, KeyError, KeyboardInterrupt) as exc:
+            try:
+                with (self.directory / 'diagnostic.private.log').open('a') as log:
+                    traceback.print_exc(file=log)
+            except OSError:
+                pass  # Preserve the original failure if diagnostic storage is unavailable.
             # Native error.txt contains only curated diagnostics, never subprocess output.
-            reason = 'Установка прервана. Повторите незавершённый этап.'
+            reason = f"Stage {step['name']} failed ({type(exc).__name__}). See diagnostic.private.log."
             error = self.directory / 'error.txt'
-            if isinstance(exc, ListenerInspectionError):
+            if isinstance(exc, InstallationStepError):
                 reason = str(exc)
             elif error.exists():
                 reason = error.read_text()[:4096].strip()
+            elif isinstance(exc, KeyboardInterrupt):
+                reason = 'Установка прервана. Повторите незавершённый этап.'
+            elif isinstance(exc, OSError) and exc.errno:
+                reason = f"Stage {step['name']}: {os.strerror(exc.errno)} (errno {exc.errno})."
             elif step['name'] == 'health':
                 reason = 'Сервис не выдал защищённое приглашение владельца. Проверьте diagnostic.private.log.'
             step.update(status='error', error=reason)
+            self.close_attempt(step)
             self.state['status'] = 'error'
         finally:
             self.state['finished_at_ms'] = int(time.time()*1000)

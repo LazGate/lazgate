@@ -2,6 +2,16 @@
 
 [English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
 
+## 0.1.13
+
+### Added
+
+- The web installer keeps a journal of checks and installation attempts. Action cards show commands, timing, safe output and errors, including the packages processed by APT.
+
+### Fixed
+
+- UFW activation recognizes management SSH when systemd owns the listener through ssh.socket. If firewall planning fails, the wizard shows the reason on the failed step.
+
 ## 0.1.12
 
 ### Added

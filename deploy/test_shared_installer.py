@@ -214,6 +214,53 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(set(json.loads(line)), {'protocol', 'status', 'steps'})
         self.assertEqual(self.op.path.stat().st_mode & 0o777, 0o600)
 
+    def test_ufw_planner_failure_reaches_wizard_step(self):
+        self.confirm()
+        self.op.state['config']['enable_ufw'] = True
+        diagnostic = 'unaccounted IPv6 tcp listener [::]:2222'
+        def failed_activation(*args, **kwargs):
+            (self.directory / 'error.txt').write_text(diagnostic)
+            print('private traceback', file=kwargs['stderr'])
+            return subprocess.CompletedProcess(args, 1)
+        output = io.StringIO()
+        with patch.object(self.op, 'phase'), patch.object(subprocess, 'run', side_effect=failed_activation), patch('sys.stdout', output):
+            self.op.run()
+        step = json.loads(output.getvalue().splitlines()[-1])['steps'][1]
+        self.assertEqual((step['name'], step['status'], step['error']), ('packages', 'error', diagnostic))
+        self.assertNotIn('private traceback', output.getvalue())
+
+    def test_native_action_history_and_private_output(self):
+        self.confirm()
+        assets = self.directory / 'action-fixture'
+        assets.mkdir()
+        (assets / 'defaults.json').write_bytes((r.ASSETS / 'defaults.json').read_bytes())
+        helpers = (r.ASSETS / 'native.sh').read_text().split('fail() {')[0]
+        (assets / 'native.sh').write_text(helpers + """
+if [[ $1 == packages ]]; then
+journal_action 'Install required system packages'
+printf '%s\\n' 'Reading package lists...' "$TEST_PRIVATE"
+printf 'pmstatus:curl:50:private progress\\n' >&"$LAZ_ACTION_FD"
+if [[ ! -e $LAZ_INSTALLER_STATE/retry ]]; then exit 23; fi
+journal_done
+fi
+""")
+        with patch.object(r, 'ASSETS', assets), patch.dict(os.environ, TEST_PRIVATE='hidden-test-value'), patch.object(self.op, 'result', return_value={}), patch('sys.stdout', io.StringIO()):
+            self.op.run()
+            self.assertEqual(self.op.state['status'], 'error')
+            (self.directory / 'retry').touch()
+            self.op.run()
+        attempts = json.loads(self.op.path.read_text())['steps'][1]['attempts']
+        self.assertEqual([a['status'] for a in attempts], ['error', 'done'])
+        for attempt, code in zip(attempts, (23, 0)):
+            action, = attempt['actions']
+            self.assertEqual(action['exit_code'], code)
+            self.assertEqual(action['output'], 'Reading package lists...')
+            self.assertEqual(action['packages'], ['curl'])
+            self.assertTrue(action['private_output'])
+            self.assertGreaterEqual(action['finished_at_ms'], action['started_at_ms'])
+        self.assertNotIn('hidden-test-value', json.dumps(attempts))
+        self.assertIn('hidden-test-value', (self.directory / 'diagnostic.private.log').read_text())
+
     def test_interrupted_step_is_retried(self):
         self.confirm()
         self.op.state['steps'][0]['status'] = 'done'

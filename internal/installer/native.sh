@@ -2,7 +2,17 @@
 set -Eeuo pipefail
 umask 077
 
+# Send only trusted source locations to the operation journal. Shell expansion,
+# credentials and diagnostics stay in the private executor.
+journal_action() {
+  if [[ -n ${LAZ_ACTION_FD:-} ]]; then printf 'begin %s %s\n' "${BASH_LINENO[0]}" "$(wc -c <"$LAZ_INSTALLER_STATE/diagnostic.private.log")" >&"$LAZ_ACTION_FD"; fi
+}
+journal_done() {
+  if [[ -n ${LAZ_ACTION_FD:-} ]]; then printf 'done %s\n' "$(wc -c <"$LAZ_INSTALLER_STATE/diagnostic.private.log")" >&"$LAZ_ACTION_FD"; fi
+}
+
 fail() { echo "Error: $*" >&2; printf '%s\n' "$*" >"${LAZ_INSTALLER_STATE:?}/error.txt"; exit 1; }
+journal_action 'Check the operating system and installer prerequisites'
 [[ $(id -u) == 0 ]] || fail 'Run as root.'
 [[ $(uname -s) == Linux && -d /run/systemd/system ]] || fail 'Linux with running systemd is required.'
 command -v apt-get >/dev/null || fail 'Debian/Ubuntu with apt-get is required.'
@@ -14,6 +24,7 @@ esac
 root=/opt/lazgate
 sites=$root/caddy-sites
 command -v flock >/dev/null || fail 'Install util-linux (flock) first.'
+journal_done
 # Generated companion asset; checked separately by installer-check.
 # shellcheck source=/dev/null
 source "$(dirname "$0")/host-lock.sh"
@@ -62,6 +73,7 @@ version=${LAZ_INSTALLER_RELEASE:?}
 [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]] || fail 'Installer must be bound to a release.'
 trap 'printf "Stage %s failed at line %s (exit %s). Inspect diagnostic.private.log on the VPS.\n" "$phase" "$LINENO" "$?" >"$state/error.txt"' ERR
 if [[ $phase == preflight || $phase == reserve ]]; then
+journal_action 'Check installation directories, services and ports'
   [[ $(systemctl show -p LoadState --value caddy.service) == not-found ]] || fail 'An unrelated caddy.service exists.'
 if [[ -e $root || -L $root ]]; then
   fresh_root=0
@@ -118,6 +130,7 @@ for port in "${ports[@]}"; do
 done
 
   check_hysteria_domain
+journal_done
   [[ $phase != preflight ]] || exit 0
 fi
 # This directory is private to the locked installer operation.
@@ -126,8 +139,10 @@ if [[ -f $state/plan ]]; then source "$state/plan"; fi
 [[ $version == "$LAZ_INSTALLER_RELEASE" ]] || fail 'Saved plan belongs to a different release.'
 if [[ $phase == reserve ]]; then
 if [[ $fresh_root == 1 ]]; then
+journal_action 'Reserve the installation directory'
   python3 "${LAZ_INSTALLER_RUNTIME:?}/reserve.py" "$state" "$root" || fail 'Cannot safely reserve installation root; inspect the reported ownership conflict.'
   lock
+journal_done
 fi
 
   shared_caddy=0
@@ -145,13 +160,22 @@ fetch() { curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect
 
 case "$phase" in
 packages)
-apt-get update
+journal_action 'Update the package index'
+LC_ALL=C apt-get update
+journal_done
 if [[ ${LAZ_INSTALLER_ENABLE_UFW:-0} == 1 ]]; then
+journal_action 'Prepare the UFW package'
   python3 "$LAZ_INSTALLER_RUNTIME/ufw_activation.py" package panel
+journal_done
 fi
-apt-get install -y --no-install-recommends ca-certificates curl jq openssl tar openssh-client
+journal_action 'Install required system packages'
+apt_progress=()
+if [[ -n ${LAZ_ACTION_FD:-} ]]; then apt_progress=(-o "APT::Status-Fd=$LAZ_ACTION_FD"); fi
+LC_ALL=C apt-get install "${apt_progress[@]}" -y --no-install-recommends ca-certificates curl jq openssl tar openssh-client
+journal_done
 ;;
 download)
+journal_action 'Resolve the public domain and select the release'
 if [[ $domain == auto ]]; then
   ip=$(curl -4fsS --connect-timeout 10 --max-time 20 https://api.ipify.org)
   [[ $ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || fail 'Cannot detect IPv4; specify LAZ_DOMAIN.'
@@ -168,6 +192,8 @@ check_hysteria_domain
 [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]] || fail 'Invalid release tag.'
 base=https://github.com/ro-gri/lazgate/releases/download/$version
 artifact=laz-linux-$arch
+journal_done
+journal_action 'Download and verify the panel and updater'
 fetch "$base/$artifact" "$tmp/$artifact"
 fetch "$base/checksums.txt" "$tmp/checksums.txt"
 verify() {
@@ -181,7 +207,9 @@ fetch "$base/lazgate-updater-linux-$arch" "$tmp/lazgate-updater-linux-$arch"
 verify "lazgate-updater-linux-$arch" "$tmp/checksums.txt"
 fetch "$base/release.json" "$tmp/release.json"
 verify release.json "$tmp/checksums.txt"
+journal_done
 if [[ $shared_caddy == 0 ]]; then
+journal_action 'Download and verify Caddy'
 caddy_tag=v2.11.9
 caddy_version=${caddy_tag#v}
 caddy_archive=caddy_${caddy_version}_linux_${arch}.tar.gz
@@ -196,7 +224,9 @@ esac
 tar -xzf "$tmp/$caddy_archive" -C "$tmp" caddy
 chmod 755 "$tmp/caddy"
 "$tmp/caddy" version
+journal_done
 fi
+journal_action 'Verify server version and installation support'
 chmod 755 "$tmp/$artifact"
 [[ $("$tmp/$artifact" --version) == "$version" ]] || fail 'Downloaded server version does not match installer release.'
 [[ $("$tmp/$artifact" --bootstrap-export-supported) == file-v1 ]] || fail 'Selected server release does not support protected bootstrap export. Choose a newer release. No server has been started.'
@@ -205,8 +235,10 @@ chmod 755 "$tmp/$artifact"
 printf 'domain=%q\nversion=%q\nbase=%q\nartifact=%q\n' "$domain" "$version" "$base" "$artifact" >"$state/plan.download"
 printf 'shared_caddy=%q\n' "$shared_caddy" >>"$state/plan.download"
 mv "$state/plan.download" "$state/plan"
+journal_done
 ;;
 files)
+journal_action 'Prepare service accounts and install the server binary'
 python3 --version >/dev/null
 /bin/sh "$(dirname "$0")/caddy-uninstall.sh" prepare "$(dirname "$0")/caddy-uninstall.sh"
 id lazgate >/dev/null 2>&1 || useradd --system --user-group --home-dir "$root" --shell /usr/sbin/nologin lazgate
@@ -216,14 +248,18 @@ fi
 install -d -m 755 "$root" "$root/bin"
 install -d -m 700 -o lazgate -g lazgate "$root/data" "$root/keys"
 install -m 755 "$tmp/$artifact" "$root/bin/laz"
+journal_done
 if [[ $shared_caddy == 0 ]]; then
+journal_action 'Install and configure Caddy'
   install -d -m 700 -o lazgate-caddy -g lazgate-caddy "$root/caddy"
   install -d -m 750 -o root -g lazgate-caddy "$root/caddy-sites"
   install -m 755 "$tmp/caddy" "$root/bin/caddy"
   caddy_config >"$root/Caddyfile"
   chown root:lazgate-caddy "$root/Caddyfile"
   chmod 640 "$root/Caddyfile"
+journal_done
 fi
+journal_action 'Create service credentials and save panel settings'
 if [[ ! -f $state/credentials ]]; then
   secret=$(openssl rand -base64 32 | tr -d '\n')
   prefix=/fa-$(openssl rand -hex 12)
@@ -263,6 +299,8 @@ LAZ_AGENT_GRPC_KEY_FILE=$root/keys/agent-grpc.key
 EOF
 chmod 600 "$root/.env"
 install -m 600 -o lazgate -g lazgate "$state/initial-settings.json" "$root/initial-settings.json"
+journal_done
+journal_action 'Install and validate the Caddy route'
 cat >"$tmp/lazgate.caddy" <<EOF
 $domain {
   encode zstd gzip
@@ -282,6 +320,8 @@ if ! runuser -u lazgate-caddy -- env HOME="$root/caddy" XDG_DATA_HOME="$root/cad
   rm -f "$root/caddy-sites/lazgate.caddy"
   fail 'Caddy validation failed; LazGate route removed, existing routes unchanged.'
 fi
+journal_done
+journal_action 'Install systemd units and updater'
 cat >/etc/systemd/system/lazgate.service <<EOF
 [Unit]
 Description=LazGate server
@@ -337,22 +377,30 @@ chmod 644 /etc/systemd/system/lazgate.service
 LAZGATE_UPDATE_ASSETS="$tmp" bash "$(dirname "$0")/update-service.sh"
 printf 'native-v1\n' >"$root/.lazgate-installation"
 printf '%s\n' "$version" >"$root/version"
+journal_done
 ;;
 services)
 # Restore our route after a previous failed shared-Caddy reload.
+journal_action 'Restore and validate the HTTPS route'
 install -m 640 -o root -g lazgate-caddy "$tmp/lazgate.caddy" "$root/caddy-sites/lazgate.caddy"
 runuser -u lazgate-caddy -- env HOME="$root/caddy" XDG_DATA_HOME="$root/caddy/data" XDG_CONFIG_HOME="$root/caddy/config" "$root/bin/caddy" validate --config "$root/Caddyfile" --adapter caddyfile
+journal_done
+journal_action 'Enable and start the panel and Caddy'
 systemctl daemon-reload
 systemctl enable --now lazgate.service lazgate-caddy.service
+journal_done
 if [[ $shared_caddy == 1 ]]; then
+journal_action 'Reload shared Caddy'
   if ! systemctl reload lazgate-caddy.service; then
     rm -f "$root/caddy-sites/lazgate.caddy"
     systemctl reload lazgate-caddy.service || true
     fail 'Shared Caddy reload failed; LazGate route rolled back. Installation files preserved.'
   fi
+journal_done
 fi
 ;;
 health)
+journal_action 'Verify local panel health'
 echo 'Waiting for LazGate...'
 healthy=0
 for ((i=0; i<60; i++)); do
@@ -360,6 +408,8 @@ for ((i=0; i<60; i++)); do
   sleep 2
 done
 [[ $healthy == 1 ]] || fail 'Health check failed. Run journalctl -u lazgate.'
+journal_done
+journal_action 'Verify public HTTPS'
 tls=0
 echo "Waiting for HTTPS at https://$domain (check inbound TCP 80/443 and DNS)..."
 for ((i=0; i<30; i++)); do
@@ -367,7 +417,10 @@ for ((i=0; i<30; i++)); do
   sleep 2
 done
 [[ $tls == 1 ]] || fail 'HTTPS not ready. Check DNS, TCP 80/443 and journalctl -u lazgate-caddy. Installation files are preserved.'
+journal_done
+journal_action 'Record the installed migration baseline'
 python3 "$(dirname "$0")/migration-baseline.py" lazgate "$tmp/release.json" "$root/bin/laz"
+journal_done
 ;;
 *) fail "Unknown phase";;
 esac

@@ -25,3 +25,8 @@ header{display:flow-root}.preferences{display:flex;justify-content:flex-end;flex
 
 .ufw-toggle{display:flex;align-items:baseline;gap:8px}
 .ufw-toggle input[type=checkbox]{width:auto;min-width:0;flex:none;margin:0}
+
+.journal-attempt{margin-top:8px}.journal-attempt summary{cursor:pointer;overflow-wrap:anywhere}
+.journal-action{display:grid;gap:6px;border-top:1px solid var(--border);padding:10px 0}
+.journal-action pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto}
+.step-content{min-width:0}

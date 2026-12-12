@@ -92,11 +92,15 @@ def active_panel_plan(release, console):
         raise RuntimeError(error.stderr.strip()[:1024] or 'UFW planning failed') from error
 
 
+class UFWPreparationError(RuntimeError):
+    """Diagnostic safe to show in the wizard."""
+
+
 def check_host(connection):
     if txn.pending_installation(life):
-        raise RuntimeError('VPN installation UFW verification or recovery in progress')
+        raise UFWPreparationError('VPN installation UFW verification or recovery in progress')
     if os.path.lexists('/var/lib/lazgate/update-block.json'):
-        raise RuntimeError('A release update is in progress on this VPS')
+        raise UFWPreparationError('A release update is in progress on this VPS')
     if mode() != 'absent':
         txn.inspect_kernel()
         txn.sysctl_settings()
@@ -104,7 +108,7 @@ def check_host(connection):
         result = command(str(BINARY), '-mode', 'ufw-plan', '-connection', connection, stderr=subprocess.PIPE)
     except subprocess.CalledProcessError as error:
         # The planner emits bounded, sanitized descriptions of policy conflicts.
-        raise RuntimeError(error.stderr.strip()[:1024] or 'UFW planning failed') from error
+        raise UFWPreparationError(error.stderr.strip()[:1024] or 'UFW planning failed') from error
     plan = json.loads(result)
     registry = life.registry()['components']
     for change in plan['changes']:
@@ -112,11 +116,11 @@ def check_host(connection):
         if owner:
             row = registry.get(owner['component'], {})
             if row.get('origin') != 'lazgate' or not row.get('installation_id'):
-                raise RuntimeError('Cannot establish firewall ownership for '+owner['component'])
+                raise UFWPreparationError('Cannot establish firewall ownership for '+owner['component'])
             owner['installation'] = row['installation_id']
             life.ufw_installation_owner(owner['component'], owner['installation'])
             if txn.existing_owner(life, change) is not None:
-                raise RuntimeError('Conflicting firewall ownership for '+owner['component'])
+                raise UFWPreparationError('Conflicting firewall ownership for '+owner['component'])
     return plan
 
 
@@ -196,20 +200,20 @@ def start(operation):
         accepted = saved.get('ufw_selection')
         if (saved.get('id') != operation or saved.get('config', {}).get('enable_ufw') is not True
                 or not isinstance(accepted, dict)):
-            raise RuntimeError('No confirmed UFW selection for this installation')
+            raise UFWPreparationError('No confirmed UFW selection for this installation')
         if mode() == 'active':
             atomic(RECEIPT, dict(operation=operation, phase='already_active'))
             return
         if mode() != 'inactive':
-            raise RuntimeError('UFW package is not installed')
+            raise UFWPreparationError('UFW package is not installed')
         if enabled_at_boot():
-            raise RuntimeError('UFW is configured to start at boot but is currently inactive')
+            raise UFWPreparationError('UFW is configured to start at boot but is currently inactive')
         launcher = json.loads((STATE / 'launcher.json').read_text())
         plan = check_host(launcher['connection'])
         if accepted.get('mode') == 'absent' and not (STATE/'ufw-package.json').exists():
-            raise RuntimeError('Missing UFW package installation receipt')
+            raise UFWPreparationError('Missing UFW package installation receipt')
         if accepted.get('mode') not in ('absent','inactive') or accepted.get('plan') != plan:
-            raise RuntimeError('UFW permissions or policies changed after confirmation')
+            raise UFWPreparationError('UFW permissions or policies changed after confirmation')
         state = dict(operation=operation, id=str(uuid.uuid4()), deadline=int(time.time())+TIMEOUT,
                      plan=plan, intent=[], enable_intent=False, ordered_vpn_recovery=True, **launcher)
         package_receipt = STATE / 'ufw-package.json'
@@ -390,7 +394,11 @@ if __name__ == '__main__':
     elif action == 'enable':
         txn.enable_checked(identity, read, persist, life)
     elif action == 'start':
-        start(identity)
+        try:
+            start(identity)
+        except UFWPreparationError as error:
+            (STATE / 'error.txt').write_text(str(error)[:4096])
+            raise
     elif action == 'register':
         register(identity, sys.argv[3], sys.argv[4])
     elif action == 'timeout':
