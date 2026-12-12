@@ -2,6 +2,24 @@
 
 [English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
 
+## 0.1.11
+
+### Added
+
+- The operation journal shows requested configuration and confirmed results for each new installation or settings-change attempt. Completed operation history remains available for 180 days, including after server removal.
+- Installation and update plans can enable UFW on a VPS. The panel verifies connectivity after activation, and the VPS rolls back unconfirmed firewall changes.
+
+### Changed
+
+- To update VPN servers alone, select **Do not update** in the panel version selector.
+- Account recovery replaces the used recovery code and ends existing sessions. Credential and session changes are saved together.
+- Updated the English and Russian guides and screenshots for installation, administration, and the client panel.
+
+### Fixed
+
+- The installation wizard detects reserved DDNS names before plan confirmation.
+- Operation messages and panel labels follow the selected interface language.
+
 ## 0.1.10
 
 ### Added
