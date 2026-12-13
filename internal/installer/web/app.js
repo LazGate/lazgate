@@ -166,7 +166,10 @@ function progress(s){
   if(s.check_attempts?.length){
     const row=document.createElement('li'), history=document.createElement('div');
     history.className='step-content';
-    journalText(row,'span',s.check_attempts.at(-1).status==='done'?'✓':'×').setAttribute('aria-hidden','true');
+    const checkStatus=s.check_attempts.at(-1).status;
+    row.className=checkStatus;
+    const marker=journalText(row,'span',checkStatus==='done'?'✓':checkStatus==='error'?'×':'');
+    marker.className='step-marker';marker.setAttribute('aria-hidden','true');
     journalText(history,'strong',t('Checks'));
     renderAttempts(history,{name:'preflight',attempts:s.check_attempts});
     row.append(history);list.append(row);

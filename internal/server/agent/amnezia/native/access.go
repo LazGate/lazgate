@@ -59,7 +59,7 @@ func (c *Client) ProvisionAccess(ctx context.Context, conn *ssh.Client, state Ac
 		return err
 	}
 
-	if _, err := agentprovisioning.RunPrivilegedSSH(ctx, conn, script); err != nil {
+	if _, err := agentprovisioning.RunPrivilegedSSH(agentprovisioning.WithActionName(ctx, "Prepare the management account and SSH key"), conn, script); err != nil {
 		return err
 	}
 	return nil

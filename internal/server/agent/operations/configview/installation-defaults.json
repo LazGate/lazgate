@@ -1,0 +1,10 @@
+{
+  "region": "",
+  "ssh_host": "",
+  "ssh_port": 22,
+  "bootstrap_user": "root",
+  "bootstrap_password": false,
+  "enable_ufw": false,
+  "outgoing_ipv6": "auto",
+  "ddns": null
+}

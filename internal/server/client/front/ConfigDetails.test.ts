@@ -75,7 +75,7 @@ it.each([
  ['v2box-config', 'v2box', 'xray_json', 'v2box://install-sub?url=https%3A%2F%2Fexample.com'],
   ['hiddify-awg', 'hiddify', 'singbox_json', 'hiddify://import/https://example.com/sub?a=1&b=2'],
   ['hiddify-subscription', 'hiddify', 'hy2_uri', 'hiddify://import/https://example.com/sub?a=1&b=2'],
-])('copies the URL but downloads the body for %s', async (id, client, kind, import_url) => {
+])('copies the subscription URL without offering a static file for %s', async (id, client, kind, import_url) => {
   const subscription_url = 'https://example.com/sub?a=1&b=2';
   const body = ['singbox_json','xray_json'].includes(kind) ? '{"outbounds":[]}' : kind === 'mihomo_yaml' ? 'proxies: []\n' : kind === 'amnezia_conf' ? '[Interface]\n' : 'hy2://test@example.com';
   const writeText = vi.fn().mockResolvedValue(undefined);
@@ -92,12 +92,10 @@ it.each([
     const buttons = [...host.querySelectorAll('.client-config-actions .el-button:not(a)')];
     (buttons[0] as HTMLButtonElement).click();
     expect(writeText).toHaveBeenCalledWith(subscription_url);
-    (buttons[1] as HTMLButtonElement).click();
-    const blob = createURL.mock.calls[0]?.[0] as Blob;
-    expect(blob.size).toBe(new Blob([body]).size);
-    expect(click).toHaveBeenCalledOnce();
-    if (kind === 'mihomo_yaml') expect((click.mock.instances[0] as HTMLAnchorElement).download).toBe('vpn.yaml');
-    if (kind === 'amnezia_conf') expect((click.mock.instances[0] as HTMLAnchorElement).download).toBe('vpn.conf');
+    expect(buttons).toHaveLength(1);
+    expect(host.querySelector('.client-config-actions a')?.getAttribute('href')).toBe(import_url || undefined);
+    expect(createURL).not.toHaveBeenCalled();
+    expect(click).not.toHaveBeenCalled();
     expect(host.querySelector('.el-alert')).toBeNull();
   } finally { app.unmount(); host.remove(); click.mockRestore(); vi.unstubAllGlobals() }
 });

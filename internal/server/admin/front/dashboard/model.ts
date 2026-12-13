@@ -1,7 +1,8 @@
 import type { DowntimeWindow } from '../nodes/model';
 import { translate, uiLanguage } from '@shared/uiText';
 export interface CurrentStatus { online_nodes: number; total_nodes: number; online_connections: number; updated_at_ms: number }
-export interface TrafficBucket { bucket_start_ms: number; bucket_label: string; rx_bytes: number; tx_bytes: number; total_bytes: number }
+import type { TrafficBucket } from '@shared/traffic';
+export { formatBytes, type TrafficBucket } from '@shared/traffic';
 export interface DashboardNode {
   node_id: string; name: string; status: string; service_status: string; online_users: number; online_connections: number;
   traffic_bytes: number; availability_percent: number; offline_duration_ms: number; last_heartbeat_ms: number;
@@ -21,12 +22,6 @@ export interface DashboardData {
 export type Tone = 'neutral' | 'good' | 'warning' | 'danger';
 export function serverTone(online: number, total: number): Tone { return total <= 0 ? 'neutral' : online >= total ? 'good' : online <= 0 ? 'danger' : 'warning' }
 export function availabilityTone(value: number, total: number, offlineMS = 0): Tone { return total <= 0 ? 'neutral' : value >= 100 && offlineMS === 0 ? 'good' : value >= 99 ? 'warning' : 'danger' }
-export function formatBytes(value: number, locale = uiLanguage.value) {
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-  let n = Math.max(0, value), index = 0;
-  while (n >= 1024 && index < units.length - 1) { n /= 1024; index++ }
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: index ? 1 : 0 }).format(n)} ${translate(locale, units[index]!)}`;
-}
 export function formatAvailability(value: number, offlineMS = 0, locale = uiLanguage.value) {
   const rounded = Math.round(value * 10) / 10;
   if (rounded >= 100 && (value < 100 || offlineMS > 0)) return '< 100 %';

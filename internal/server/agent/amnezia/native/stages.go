@@ -9,9 +9,7 @@ import (
 	"strings"
 )
 
-// The original DEB maintainer scripts remain intact. common.postinst removes a
-// prior DKMS registration, then imports the standard tarball if shipped by the
-// package. Packaging the verified build this way avoids a second compilation.
+// Package the verified module for the running kernel; DKMS handles future kernels.
 func ModuleStages(work string) []provisioning.Stage {
 	cd := "install -d -m 700 " + util.ShellQuote(work) + "\ncd " + util.ShellQuote(work) + "\n"
 	selectPlatform := awgSelectPlatformScript()
@@ -50,13 +48,8 @@ test "$(cat architecture)" = "$(uname -m)"
 (cd /usr/src/amneziawg-1.0.0; sha256sum -c "` + work + `/sources.sha256")
 dkms status -m amneziawg -v 1.0.0 | grep -q '^amneziawg'
 `
-	// Build every installed kernel with headers: this covers common.postinst's
-	// current/newest and autoinstall_all_kernels cases without changing hooks.
-	kernels := currentModuleKernels + `printf '%s\n' "$current_kernels" >kernels.next
-mv kernels.next kernels
-`
 	compiler := cd + provisioning.PackageRecovery + "\n" + provisioning.RefreshPackageIndex + `
-for headers in /usr/src/linux-headers-*/include/generated/compile.h; do
+for headers in /lib/modules/"$(uname -r)"/build/include/generated/compile.h; do
  test -f "$headers" || continue
  compiler=$(sed -n 's/.*gcc-\([0-9][0-9]*\).*/gcc-\1/p' "$headers" | head -n 1)
  if test -n "$compiler" && ! command -v "$compiler" >/dev/null; then
@@ -66,14 +59,13 @@ done
 touch compilers-confirmed
 `
 	verifyCompiler := cd + `test -f compilers-confirmed
-for headers in /usr/src/linux-headers-*/include/generated/compile.h; do
+for headers in /lib/modules/"$(uname -r)"/build/include/generated/compile.h; do
  test -f "$headers" || continue
  compiler=$(sed -n 's/.*gcc-\([0-9][0-9]*\).*/gcc-\1/p' "$headers" | head -n 1)
  test -z "$compiler" || command -v "$compiler" >/dev/null
 done
 `
-	build := verifySource + kernels + `
-while read -r kernel; do
+	build := verifySource + currentModuleKernel + `
  dkms build -m amneziawg -v 1.0.0 -k "$kernel"
  dkms status -m amneziawg -v 1.0.0 -k "$kernel" | grep -Eq ': (built|installed)'
  artifact=/var/lib/dkms/amneziawg/1.0.0/$kernel/$(uname -m)/module
@@ -82,10 +74,10 @@ while read -r kernel; do
   test -s "$module"
   modinfo -F vermagic "$module" | grep -F "$kernel "
  done
-done <kernels
 ` + archiveAWGModules + `
 (cd package/usr/share/amneziawg-dkms; sha256sum amneziawg-1.0.0.dkms.tar.gz >archive.sha256)
-` + selectPlatform + `
+`
+	packageModule := selectPlatform + `
 sed -i "s/^Version: .*/Version: $dkms_version+lazgate1/" package/DEBIAN/control
 (cd package; find usr -type f -print0 | sort -z | xargs -0 md5sum) >package/DEBIAN/md5sums
 # Preserve the original lifecycle, with a precondition before it can build.
@@ -96,6 +88,11 @@ cat >package/DEBIAN/postinst <<'GUARD'
 set -eu
 if test "$1" = configure && test -f /var/lib/lazgate-provisioning/amnezia-install-active; then
  /bin/sh /var/lib/lazgate-provisioning/package-recovery/amneziawg-dkms
+ kernel=$(uname -r)
+ dkms ldtarball --force --archive /usr/share/amneziawg-dkms/amneziawg-1.0.0.dkms.tar.gz
+ dkms status -m amneziawg -v 1.0.0 -k "$kernel" | grep -Eq ': (built|installed)' || { echo "Missing imported module for $kernel"; exit 78; }
+ dkms install --force -m amneziawg -v 1.0.0 -k "$kernel"
+ exit 0
 fi
 GUARD
 cat package/DEBIAN/postinst.upstream >>package/DEBIAN/postinst
@@ -104,33 +101,36 @@ chmod 755 package/DEBIAN/postinst
 dpkg-deb --build --root-owner-group package module.deb.next
 mv module.deb.next module.deb
 sha256sum module.deb >module.sha256.next; mv module.sha256.next module.sha256
-cp kernels built-kernels.next
+printf '%s\n' "$kernel" >built-kernels.next
 mv built-kernels.next built-kernels
 `
-	verifyBuild := verifySource + verifyModuleKernels + `test -s built-kernels
+	verifyBuild := verifySource + verifyModuleKernel + `
 test -f module.sha256
 sha256sum -c module.sha256
-while read -r kernel; do
- dkms status -m amneziawg -v 1.0.0 -k "$kernel" | grep -Eq ': (built|installed)'
+dkms status -m amneziawg -v 1.0.0 -k "$kernel" | grep -Eq ': (built|installed)'
  artifact=/var/lib/dkms/amneziawg/1.0.0/$kernel/$(uname -m)/module
  test -n "$(find "$artifact" -name 'amneziawg.ko*' -type f -size +0c -print)"
  for module in "$artifact"/amneziawg.ko*; do
   test -s "$module"
   modinfo -F vermagic "$module" | grep -F "$kernel "
  done
-done <built-kernels
 `
 	// No dpkg unpack until both preparation and compilation have completed.
 	install := cd + selectPlatform + `
 test -f module.sha256
 sha256sum -c module.sha256
 test "$(cat kernel)" = "$(uname -r)" || { echo 'Kernel changed: return to preparation/build'; exit 75; }
-` + kernels + `
-cmp -s kernels built-kernels || { echo 'Kernel inventory changed: return to build'; exit 75; }
+` + verifyModuleKernel + `
 ` + provisioning.PackageRecovery + `
 apt-get -o DPkg::Lock::Timeout=300 --no-remove install --no-install-recommends -y ./tools.deb
 # The recovery adapter validates the archive before a package configure replay.
 install -d -m 700 /var/lib/lazgate-provisioning/package-recovery
+# Replace only the installer-owned all-kernel guard after package recovery.
+guard=/var/lib/lazgate-provisioning/package-recovery/amneziawg-dkms
+if test -f "$guard" && test ! -L "$guard" && test "$(stat -c '%a:%u:%g' "$guard")" = 600:0:0 &&
+   printf '%s  %s\n' 5ec498450ba40ee16109711e86156e6cc80b1c8853af154affe4dc72598e1fd6 "$guard" | sha256sum --status -c -; then
+ rm "$guard"
+fi
 ` + provisioning.InitialFile("/var/lib/lazgate-provisioning/package-recovery/amneziawg-dkms", `set -eu
 cd /usr/share/amneziawg-dkms
 sha256sum -c archive.sha256
@@ -139,11 +139,8 @@ printf '%s  %s\n' 8d47a358b4df0b2187788ce6f88ad63128218de1be22c78b263ef3e5d770c2
 list=$(mktemp)
 trap 'rm -f "$list"' EXIT
 tar -tzf amneziawg-1.0.0.dkms.tar.gz >"$list"
-for include in /lib/modules/*/build/include; do
- test -d "$include" || continue
- kernel=${include%/build/include}; kernel=${kernel##*/}
- grep -Fq "dkms_main_tree/$kernel/" "$list" || { echo "Missing prebuilt module for $kernel; return to build"; exit 78; }
-done
+kernel=$(uname -r)
+grep -Fq "dkms_main_tree/$kernel/" "$list" || { echo "Missing prebuilt module for $kernel; return to build"; exit 78; }
 `, "600", "root", "root") + `
 # Keep the guard active across a crash; release it only after package verification.
 touch /var/lib/lazgate-provisioning/amnezia-install-active
@@ -165,14 +162,12 @@ case "$status" in unpacked|half-configured|half-installed|triggers-awaited|trigg
  ;;
 esac
 ` + provisioning.PackageRecovery
-	verifyInstall := cd + selectPlatform + verifyModuleKernels + `
+	verifyInstall := cd + selectPlatform + verifyModuleKernel + `
 test "$(cat kernel)" = "$(uname -r)"
 test "$(dpkg-query -W -f='${Version}' amneziawg-dkms)" = "$dkms_version+lazgate1"
 dpkg-query -W -f='${Status}' amneziawg-dkms | grep -qx 'install ok installed'
-while read -r kernel; do
- dkms status -m amneziawg -v 1.0.0 -k "$kernel" | grep -q ': installed'
+dkms status -m amneziawg -v 1.0.0 -k "$kernel" | grep -q ': installed' || { echo "AmneziaWG is not installed for $kernel" >&2; exit 1; }
  test -n "$(modinfo -k "$kernel" -F filename amneziawg)"
-done <built-kernels
 awg --version | grep -F v3.1.
 `
 	// Compilation uses a private DKMS tree. Existing installed modules are neither
@@ -184,7 +179,7 @@ awg --version | grep -F v3.1.
 	}
 	sources = cd + "mkdir -p source dkms\n" + isolate(sources)
 	verifySource = isolate(verifySource)
-	build = isolate(build)
+	build = isolate(build) + packageModule
 	verifyBuild = isolate(verifyBuild)
 	stages := []provisioning.Stage{
 		{ID: "compiler", Version: 1, KernelBound: true, Actions: []provisioning.StageAction{{ID: "compiler-packages", Run: compiler, Verify: verifyCompiler, Recover: provisioning.PackageRecovery}}},
@@ -195,27 +190,14 @@ awg --version | grep -F v3.1.
 	for n := range stages {
 		stages[n].InputsProbe = `uname -r
 uname -m
-for include in /lib/modules/*/build/include; do test ! -d "$include" || printf '%s\n' "$include"; done
+test -d "/lib/modules/$(uname -r)/build/include" && echo headers-present || echo headers-missing
 `
 	}
 	return stages
 }
 
-// DKMS 3.0.11 reuses readonly paths when mktarball receives multiple kernels.
-// Export each kernel separately and keep the layout consumed by loadtarball.
-const archiveAWGModules = `archive_dir=$(mktemp -d)
-trap 'rm -rf "$archive_dir"' EXIT
-arch=$(uname -m)
-while read -r kernel; do
- dkms mktarball -m amneziawg -v 1.0.0 -k "$kernel" --archive "$archive_dir/kernel.tar.gz"
- tar -xzf "$archive_dir/kernel.tar.gz" -C "$archive_dir"
- artifact="$archive_dir/dkms_main_tree/$kernel/$arch/module"
- test -n "$(find "$artifact" -name 'amneziawg.ko*' -type f -size +0c -print)"
- rm "$archive_dir/kernel.tar.gz"
-done <kernels
-mkdir -p package/usr/share/amneziawg-dkms
-tar -czf package/usr/share/amneziawg-dkms/amneziawg-1.0.0.dkms.tar.gz \
- -C "$archive_dir" dkms_main_tree dkms_source_tree
+const archiveAWGModules = `mkdir -p package/usr/share/amneziawg-dkms
+ dkms mktarball -m amneziawg -v 1.0.0 -k "$kernel" --archive "$PWD/package/usr/share/amneziawg-dkms/amneziawg-1.0.0.dkms.tar.gz"
 `
 
 func RunModuleStages(ctx context.Context, run provisioning.RunCommand, prefix ...string) error {
@@ -281,18 +263,11 @@ printf '0\n' >/var/lib/lazgate-amnezia-agent/provision/exit-code
 // RecoverLegacyPoll never equates missing exit-code with a running process.
 const legacyProcessProbe = `if systemctl is-active --quiet lazgate-amnezia-agent-install.service || test "$(systemctl show -p ActiveState --value lazgate-amnezia-agent-install.service)" = activating; then echo running; else echo unknown; fi`
 
-// Read the current inventory for every verification, not only the targets saved
-// by the previous build. This probe does not mutate the build's input snapshot.
-const currentModuleKernels = `test -d "/lib/modules/$(uname -r)/build/include"
-current_kernels=$(for headers in /lib/modules/*/build/include; do
- test -d "$headers" || continue
- kernel=${headers%/build/include}; kernel=${kernel##*/}
- printf '%s\n' "$kernel"
-done | sort -u)
+const currentModuleKernel = `kernel=$(uname -r)
+test -d "/lib/modules/$kernel/build/include" || { echo "Missing kernel headers for $kernel" >&2; exit 1; }
 `
 
-const verifyModuleKernels = currentModuleKernels + `test -s built-kernels
-test "$current_kernels" = "$(cat built-kernels)" || { echo 'Kernel inventory changed: rebuild required'; exit 1; }
+const verifyModuleKernel = currentModuleKernel + `test "$kernel" = "$(cat built-kernels)" || { echo "Rebuild required for running kernel $kernel" >&2; exit 75; }
 `
 
 // The destination is inside the operation's private source tree. Only the

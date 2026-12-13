@@ -68,10 +68,8 @@ func TestUnconfirmedUDPBlocksReleaseEvenWhenJournalSucceeds(t *testing.T) {
 	if err := VerifyInstallationPaths(ctx, run, "hysteria", "127.0.0.1", true); err != nil {
 		t.Fatal(err)
 	}
-	for _, a := range recorder.actions {
-		if a.FinishedAtMS != 0 && a.State != "failed" {
-			t.Fatalf("unverified path recorded as %s", a.State)
-		}
+	if recorder.actions[1].State != "failed" || recorder.actions[len(recorder.actions)-1].State != "unobserved" {
+		t.Fatal("release and installation must distinguish missing traffic", recorder.actions)
 	}
 }
 

@@ -46,6 +46,18 @@ it('shares the axis and legend across servers and keeps all outage rows scrollab
     expect(host.querySelectorAll('.downtime-axis')).toHaveLength(1);
     expect(host.querySelectorAll('.state-legend')).toHaveLength(1);
     expect(host.querySelectorAll('.el-table__body .el-table__row')).toHaveLength(6);
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('.state-legend button')];
+    expect(buttons).toHaveLength(4);
+    expect(host.querySelectorAll('.downtime-segment')).toHaveLength(2);
+    for (const button of buttons) { button.click(); await nextTick() }
+    await nextTick();
+    expect(host.querySelectorAll('.downtime-segment')).toHaveLength(0);
+    expect(host.querySelector('.helper[role=status]')).not.toBeNull();
+    expect(host.querySelectorAll('.el-table__body .el-table__row')).toHaveLength(6);
+    buttons[0]!.click();
+    await nextTick();
+    expect(buttons[0]!.getAttribute('aria-pressed')).toBe('true');
+    expect(host.querySelectorAll('.downtime-segment')).toHaveLength(2);
     expect(host.querySelector<HTMLElement>('.downtime-reports')?.style.maxHeight).toBe('240px');
   } finally { app.unmount(); host.remove() }
 });

@@ -3,6 +3,7 @@ import { message } from '@shared/uiText';
 import { messages } from '@shared/messages';
 
 import { uiText } from '@shared/uiText';
+import ChartLegend from '@shared/ChartLegend.vue';
 import { computed } from 'vue';
 import { useI18n } from '@shared/i18n';
 import { ElButton, ElButtonGroup, ElTooltip, ElTableColumn } from 'element-plus';
@@ -17,6 +18,8 @@ const props = withDefaults(defineProps<{ window: DowntimeWindow; rows?: { node_i
 const emit = defineEmits<{ move: [daysBack: number] }>();
 const { t, locale } = useI18n();
 const labels = { online: 'timelineOnline', offline: 'timelineOffline', unknown: 'timelineUnknown', future: 'timelineFuture' };
+const hidden = defineModel<string[]>('hidden', { default: () => [] });
+const legend = computed(() => Object.entries(labels).map(([id,key]) => ({id, label:t(messages[key] ?? key)})));
 const span = computed(() => props.window.to_ms - props.window.from_ms);
 // Choose label precision by tick spacing, not a strict 24-hour cutoff: the
 // dashboard rounds the range start, and a local day can also last 25 hours.
@@ -41,7 +44,7 @@ const reports = computed(() => rows.value.flatMap(row => row.window.intervals.ma
   ...item, node_id: row.node_id, name: row.name,
   duration_ms: Math.max(0, item.end_ms - item.start_ms),
 }))).sort((a, b) => b.start_ms - a.start_ms || a.node_id.localeCompare(b.node_id)));
-function segments(window: DowntimeWindow) { return window.states.map(item => {
+function segments(window: DowntimeWindow) { return window.states.filter(item => !hidden.value.includes(item.state)).map(item => {
   const left = (Math.max(item.start_ms, props.window.from_ms) - props.window.from_ms) / span.value * 100;
   const right = (Math.min(item.end_ms, props.window.to_ms) - props.window.from_ms) / span.value * 100;
   return { ...item, left, width: right - left };
@@ -79,8 +82,11 @@ function describe(item: DowntimeWindow['states'][number]) {
         <span v-for="tick in ticks" :key="tick.position" class="downtime-tick" :style="{ left: `${tick.position}%` }"><span class="downtime-tick-label">{{ tick.label }}</span><small v-if="tick.date" class="downtime-tick-date">{{ tick.date }}</small></span>
       </div>
     </div>
-    <div class="state-legend"><span v-for="(label, state) in labels" :key="state"><i :class="`state-${state}`" aria-hidden="true" />{{ t(messages[label] ?? (label)) }}</span></div>
+    <ChartLegend v-model:hidden="hidden" class="state-legend" :items="legend">
+      <template #marker="{id}"><i :class="`state-${id}`" aria-hidden="true" /></template>
+    </ChartLegend>
     <p v-if="!rows.some(row => row.window.observed)" class="helper">{{ uiText("No data for this period") }}</p>
+    <p v-else-if="legend.every(item => hidden.includes(item.id))" class="helper" role="status">{{ uiText('Select a state in the legend') }}</p>
     <AppTable class="downtime-reports" :data="reports" :max-height="240" :row-style="{ height: '40px' }" :header-row-style="{ height: '40px' }">
       <ElTableColumn v-if="rows.length > 1" :label="t('Server')" min-width="150" show-overflow-tooltip><template #default="{ row }"><RouterLink :to="`/nodes/${encodeURIComponent(row.node_id)}`">{{ row.name }}</RouterLink></template></ElTableColumn>
       <ElTableColumn :label="t('From')" min-width="155"><template #default="{ row }">{{ formatDateTime(row.start_ms, locale) }}</template></ElTableColumn>
@@ -110,7 +116,6 @@ function describe(item: DowntimeWindow['states'][number]) {
 .state-future { background: var(--el-fill-color-light); }
 .downtime-segment:hover, .downtime-segment:focus-visible { filter: brightness(1.25); outline: 1px solid var(--el-text-color-primary); outline-offset: -1px; z-index: 1; }
 .state-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; color: var(--el-text-color-secondary); font-size: 12px; }
-.state-legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .state-legend i { width: 16px; height: 8px; }
 .downtime-axis { position: relative; height: 28px; margin-left: calc(var(--name-width) + var(--row-gap)); border-top: 1px solid var(--el-border-color); }
 .downtime-axis.has-dates { height: 44px; }

@@ -211,3 +211,29 @@ it('opens the selected configuration from the action before refresh', async () =
     expect(document.body.querySelector('[role=dialog]')?.textContent).toContain('Archived VPN');
   } finally {app.unmount();host.remove()}
 });
+
+it('limits journal reinstallation to stopped VPN and cascade operations', async () => {
+  const id = '10000000-0000-4000-8000-000000000001';
+  const router = createRouter({history:createMemoryHistory(),routes:[{path:'/nodes/operations/:operationId',component:OperationsPage}]});
+  await router.push('/nodes/operations/'+id);
+  await router.isReady();
+  const revision = ref(0);
+  const op = {id,node_id:id,node_name:'VPN',kind:'amneziawg.install',state:'done',current_step:'operation.marker.finish',started_at_ms:1,reinstallation:{available:true}};
+  const host = document.createElement('div');
+  const app = createApp(()=>h(OperationsPage));
+  app.use(router);
+  app.use(createAppI18n('ru'));
+  app.provide(adminContext,{json:async()=>({...op}),operationsRevision:revision,can:()=>true} as unknown as AdminSession);
+  app.mount(host);
+  try {
+    for (const kind of ['amneziawg.install','hysteria2.install','masque.install','amneziawg.reinstall','hysteria2.reinstall','masque.reinstall','cascade.update','cascade.reinstall']) {
+      for (const state of ['done','failed','expired','cancelled','restored']) {
+        Object.assign(op,{kind,state});
+        revision.value++;
+        await new Promise(resolve=>setTimeout(resolve,0));
+        const offered = [...host.querySelectorAll('button')].some(b=>b.textContent?.trim()==='Очистить и установить заново');
+        expect(offered,kind+' '+state).toBe(['failed','expired','cancelled'].includes(state));
+      }
+    }
+  } finally {app.unmount()}
+});

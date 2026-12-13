@@ -140,3 +140,38 @@ func TestConfiguredRetentionBoundaries(t *testing.T) {
 		t.Fatal("new policy not applied", count, err)
 	}
 }
+
+func TestAgentSettingsBaselineUsesAcknowledgedPayload(t *testing.T) {
+	s := openTargetSQLite(t)
+	n := mustCreateNode(t, s, model.NodeTypeNativeHy2, "journal-baseline")
+	instance, err := s.CreateNodeInstance(model.NodeInstance{NodeID: n.ID, Host: "192.0.2.63"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := s.CreateAgentInstallation(model.AgentInstallation{NodeInstanceID: instance.ID, AgentType: "hysteria2", CertificateFingerprintSHA256: testHash("journal-baseline")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial, err := s.PrepareAgentSettings(agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := (model.ApplicationSettings{}).WithTelemetryDefaults()
+	for i := 0; i < 2; i++ {
+		cfg.HeartbeatIntervalSeconds = 100 + i
+		if err = s.SaveApplicationSettings(cfg); err != nil {
+			t.Fatal(err)
+		}
+		pending, err := s.PendingAgentSettings()
+		if err != nil || len(pending) != 1 || pending[0].Previous.GetRevision() != initial.Revision || pending[0].Previous.GetTelemetry().GetHeartbeatIntervalSeconds() != initial.Telemetry.HeartbeatIntervalSeconds {
+			t.Fatal("incorrect baseline", pending, err)
+		}
+		if err = s.MarkAgentSettingsApplied(agent.ID, pending[0].Settings); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.MarkAgentSettingsApplied(agent.ID, initial); err != nil {
+			t.Fatal(err)
+		}
+		initial = pending[0].Settings
+	}
+}

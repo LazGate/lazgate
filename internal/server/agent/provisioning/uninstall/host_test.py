@@ -13,6 +13,21 @@ host = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(host)
 
 class HostTests(unittest.TestCase):
+    def test_module_list_alias(self):
+        path = '/etc/modules-load.d/modules.conf'
+        with patch.object(host, 'safe') as check, patch.object(os.path, 'islink', return_value=True), patch.object(os, 'readlink', return_value='../modules'), patch.object(os, 'lstat') as info:
+            info.return_value.st_uid = 0
+            info.return_value.st_mode = 0o100644
+            self.assertEqual(host.module_list_path(path), '/etc/modules')
+            check.assert_called_with('/etc/modules', False)
+            info.return_value.st_mode = 0o100666
+            check.side_effect = lambda name, *args: self.fail_unsafe_link() if name == path else None
+            with self.assertRaises(RuntimeError):
+                host.module_list_path(path)
+
+    def fail_unsafe_link(self):
+        raise RuntimeError('unsafe link')
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(dir=os.path.realpath(tempfile.gettempdir()))
         self.addCleanup(self.temp.cleanup)

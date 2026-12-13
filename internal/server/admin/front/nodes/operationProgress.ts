@@ -4,7 +4,7 @@ import { uiText, serverMessage } from '@shared/uiText';
 import { serviceName } from '@shared/serviceName';
 
 export interface OperationStep { attempt_id?: string | null; type: string; state: string; reason?: string; completed_at_ms: number }
-export interface OperationAction { attempt_id?: string | null; full_output?: boolean; kind?: string; http_status?: number; host?: string; command?: string; output?: string; truncated?: boolean; name?: string; id: string; step: string; executor: string; state: string; started_at_ms: number; finished_at_ms?: number; exit_code?: number }
+export interface OperationAction { history?: OperationAction[]; stageAttempt?: string; attempt_id?: string | null; full_output?: boolean; kind?: string; http_status?: number; host?: string; command?: string; output?: string; truncated?: boolean; name?: string; id: string; step: string; executor: string; state: string; started_at_ms: number; finished_at_ms?: number; exit_code?: number }
 export interface Operation {
  input_settings_url?: string;
  reinstallation?: {available: boolean; reason?: string};
@@ -25,7 +25,7 @@ export function operationTarget(op: Pick<Operation, 'kind' | 'node_name'>) {
   return op.kind === 'release.lazgate' && op.node_name === 'LazGate' ? serviceName.value : op.node_name;
 }
 export const inProgress = (state: string) => ['running', 'waiting', 'restoring'].includes(state);
-export const operationState = (state: string) => uiText(({ cancelled: "Cancelled", running: "In progress", waiting: "Awaiting server confirmation", done: message("Completed", "operation"), applied: "Done", failed: "Error", expired: "Timed out", restoring: "Restoring", restored: "Previous settings restored", restore_failed: "Restore failed" }[state] || state));
+export const operationState = (state: string) => uiText(({ unknown: 'Result unknown', cancelled: "Cancelled", running: "In progress", waiting: "Awaiting server confirmation", done: message("Completed", "operation"), applied: "Done", failed: "Error", expired: "Timed out", restoring: "Restoring", restored: "Previous settings restored", restore_failed: "Restore failed" }[state] || state));
 export const operationKind = (kind: string) => kind.endsWith('.reinstall') ? (kind === 'cascade.reinstall' ? 'Очистка и переустановка каскада' : 'Очистка и переустановка VPN') : uiText(({
   'firewall.transit.reconcile': 'Актуализация маршрутов UFW',
   'release.vps': 'Server component update', 'release.lazgate': 'Panel update',
@@ -70,16 +70,22 @@ const labels: Record<string, string> = {
   install_agent: "Configuring server management", agent: "Configuring server management",
   start_service: "Starting VPN", verify: "Checking VPN", wait_agent: "Checking service connectivity",
   done: "Finishing", launch: "Starting the installer", poll: "AmneziaWG installation",
-  handoff: "Configuring the interface", apply_settings: "Applying AmneziaWG settings",
+  handoff: "Configure and start the Amnezia network interface", apply_settings: "Applying AmneziaWG settings",
   check: "Settings checks", apply: "Applying and checking VPN", publish: "Publishing client configurations",
   rollback: "Restoring and checking VPN", restart: "VPN restart",
 };
 plans['hysteria2.addresses.update']=plans['hysteria2.update']!.filter(step=>step!=='settings.check');
 plans['amneziawg.addresses.update']=plans['amneziawg.update']!.filter(step=>step!=='settings.check');
 const cascadeLabels:Record<string,string>={ufw_rules:'Cascade firewall rules',prepare:"Preparing cascade",credentials:"Creating credentials",wait_credentials:"Waiting for the exit server to confirm credentials",tunnel:"Updating the outgoing tunnel",tunnel_verify:"Checking the outgoing tunnel",routing_verify:"Checking routing",apply:"Applying routes",verify:"Checking cascade connectivity",publish:"Saving cascade",cleanup:"Finalizing the cascade update",rollback:"Restoring cascade"};
-const stageLabels: Record<string,string> = {system:'System upgrade',dependencies:'VPN packages and dependencies',prepare:'Preparing VPN sources',build:'Building VPN',install:'Installing VPN'};
-const releaseLabels: Record<string,string> = {'firewall.transit.reconcile':'Актуализация маршрутов UFW','cascade.reinstall.prepare':'Подготовка переустановки каскада','cascade.reinstall.cleanup_ufw':'Cascade firewall rules','settings.routing_ufw':'Cascade firewall rules','cascade.reinstall.cleanup_routing':'Очистка маршрутов каскада','cascade.reinstall.cleanup_tunnel':'Очистка туннеля каскада','reinstall.cascade_prepare':'Подготовка восстановления каскадов','reinstall.cascade_apply':'Восстановление каскадных связей','reinstall.access':'Сохранение управляющего доступа','reinstall.cleanup':'Очистка для переустановки','reinstall.verify_access':'Проверка нового SSH-соединения','operation.marker.finish':'Finalizing the operation marker on the server','release.admission':'Checking the approved update plan','release.not_started':'Исполнитель не запущен — можно продолжить подготовку','release.launch':'Preparing artifacts and launching executor','release.observe':'Executing and verifying components','release.confirm':'Confirming update result','release.ack':'Completing update'};
-export const stepName = (type: string): string => type.startsWith('reinstall.run.') ? `Установка · ${stepName(type.slice(14))}` : uiText(releaseLabels[type] || (type === 'hysteria.uninstall.cleanup' ? "VPN cleanup" : type === 'vpn.cleanup.adopt' ? "Prepare legacy cleanup" : type.startsWith('provision.') ? stageLabels[type.slice(10)] || type : type.startsWith('cascade.') ? cascadeLabels[type.split('.').at(-1)!]||type : type === 'agent.settings.apply'
+const stageLabels: Record<string,string> = {compiler:'Preparing the compiler',system:'System upgrade',dependencies:'VPN packages and dependencies',prepare:'Preparing VPN sources',build:'Building VPN',install:'Installing VPN'};
+const releaseLabels: Record<string,string> = {
+  'awg.install.ufw_rules':'Configure UFW for incoming AmneziaWG connections and forwarding',
+  'masque.install.ufw_rules':'Configure UFW for incoming MASQUE connections and forwarding',
+  'hysteria.install.ufw_rules':'Configure UFW for incoming Hysteria2 connections',
+  'cascade.ufw_rules':'Configure UFW for cascade forwarding',
+  'settings.routing_ufw':'Configure UFW for cascade forwarding',
+  'release.resume':'Resuming the update','release.ufw':'UFW activation','firewall.transit.reconcile':'Актуализация маршрутов UFW','cascade.reinstall.prepare':'Подготовка переустановки каскада','cascade.reinstall.cleanup_ufw':'Cascade firewall rules','cascade.reinstall.cleanup_routing':'Очистка маршрутов каскада','cascade.reinstall.cleanup_tunnel':'Очистка туннеля каскада','reinstall.cascade_prepare':'Подготовка восстановления каскадов','reinstall.cascade_apply':'Восстановление каскадных связей','reinstall.access':'Сохранение управляющего доступа','reinstall.cleanup':'Очистка для переустановки','reinstall.verify_access':'Проверка нового SSH-соединения','operation.marker.finish':'Finalizing the operation marker on the server','release.admission':'Checking the approved update plan','release.not_started':'Исполнитель не запущен — можно продолжить подготовку','release.launch':'Preparing artifacts and launching executor','release.observe':'Executing and verifying components','release.confirm':'Confirming update result','release.ack':'Completing update'};
+export const stepName = (type: string): string => type.startsWith('reinstall.run.') ? `Установка · ${stepName(type.slice(14))}` : uiText(releaseLabels[type] || (type === 'hysteria.uninstall.cleanup' ? "VPN cleanup" : type === 'vpn.cleanup.adopt' ? "Prepare legacy cleanup" : type.startsWith('provision.') ? stageLabels[type.slice(10).replace(/^cascade-amnezia-/, '')] || type : type.startsWith('cascade.') ? cascadeLabels[type.split('.').at(-1)!]||type : type === 'agent.settings.apply'
   ? "Applying VPN statistics and health check settings"
   : labels[type.split('.').at(-1) || ''] || type));
 export function stepDescription(type: string): string {
@@ -152,32 +158,111 @@ export function operationReason(code: string): string {
   return uiText(({ SSH_HOST_KEY_UNTRUSTED: "The SSH key is unconfirmed or has changed. Check and confirm the server key again.", UNSUPPORTED_OS: "The operating system is not supported.", UNSUPPORTED_KERNEL: "The kernel version is not supported.", MISSING_KERNEL_HEADERS: "Kernel headers were not found.", DKMS_BUILD_FAILED: "Failed to build the kernel module.", REBOOT_TIMEOUT: "The server did not reconnect after rebooting.", INSTALLER_FAILED: "The AmneziaWG installer failed.", INSTALLER_DOWNLOAD_FAILED: "Failed to download the AmneziaWG installer.", INSTALLER_CHECKSUM_FAILED: "The downloaded component checksum does not match.", HOST_CHECK_FAILED: "Server check failed.", SSH_CONNECTION_FAILED: "Failed to connect over SSH.", AWG_INTERFACE_FAILED: "Failed to configure the AmneziaWG interface.", FIREWALL_CONFIGURATION_FAILED: "Failed to configure firewall rules.", AGENT_INSTALL_FAILED: "Failed to install the management service.", AGENT_CONNECTION_FAILED: uiText("The VPN server did not connect to {service}.", { service: serviceName.value }), AWG_PROVISIONING_FAILED: "Failed to complete the AmneziaWG installation step." }[code] || code));
 }
 
-export type ProgressStatus = 'success' | 'active' | 'error' | 'pending' | 'skipped' | 'deferred';
-export interface ProgressStep extends OperationStep { started_at_ms?: number; title?: string; phase?: string; launcher?: boolean; status: ProgressStatus }
+export type ProgressStatus = 'success' | 'active' | 'error' | 'pending' | 'skipped' | 'deferred' | 'unknown';
+export interface ProgressStep extends OperationStep { started_at_ms?: number; title?: string; phase?: string; launcher?: boolean; summaryOnly?: boolean; parentType?: string; status: ProgressStatus }
+function rebootObserved(action:OperationAction) {
+  return action.step==='provision.system' && action.exit_code===75 && action.state==='failed' &&
+    action.output?.includes('Server rebooted; previous action result requires verification');
+}
+
 export function progressSteps(op: Operation): ProgressStep[] {
   const latest = new Map<string, OperationStep>();
   for (const row of op.steps || []) latest.set(row.type, row);
-  const order = [...(op.planned_steps || plans[op.kind] || [])];
+  const protocolKind = op.kind.replace(/\.reinstall$/,'.install');
+  const installation = protocolKind.endsWith('.install') && plans[protocolKind];
+  const reinstall = !!installation && op.kind.endsWith('.reinstall');
+  const known = new Set([...(op.planned_steps ?? []), ...latest.keys(), op.current_step]);
+  let order = [...(installation || op.planned_steps || plans[op.kind] || [])];
+  const input=op.attempts?.find(a=>a.id===op.attempt_id)?.configuration?.requested;
+  if (installation) {
+    if (input && 'ddns' in input && !input.ddns && protocolKind!=='masque.install')
+      order=order.filter(t=>known.has(t) || !/\.(addresses|dns|dns_wait)$/.test(t));
+    if (known.has('install.bootstrap')) order[0] = 'install.bootstrap';
+    if (known.has('install.ufw_activation') || known.has('reinstall.run.install.ufw_activation') || input?.enable_ufw)
+      order.splice(1,0,'install.ufw_activation');
+    if (!known.has('awg.install.launch') && !known.has('awg.install.poll')) {
+      for (const step of ['awg.install.launch','awg.install.poll']) {
+        const index=order.indexOf(step);
+        if (index>=0) order.splice(index,1);
+      }
+    }
+    if (reinstall) {
+      order=['reinstall.access','reinstall.cleanup','reinstall.verify_access',...order.map(t=>'reinstall.run.'+t),'reinstall.cascade_prepare','reinstall.cascade_apply'];
+    }
+    if (!order.some(t=>t.endsWith('.done')) || reinstall) order.push('operation.marker.finish');
+  } else if (op.kind==='cascade.reinstall' && !op.planned_steps?.length) {
+    order=['cascade.reinstall.prepare','cascade.reinstall.cleanup_routing','cascade.reinstall.cleanup_ufw','cascade.reinstall.cleanup_tunnel',
+      'cascade.credentials','cascade.wait_credentials','cascade.tunnel','cascade.tunnel_verify','cascade.ufw_rules','cascade.apply','cascade.routing_verify','cascade.publish','cascade.cleanup'];
+  } else if (op.kind.startsWith('release.') && !op.planned_steps?.length && known.has('release.admission')) {
+    order=['release.admission',...(input?.activate_ufw || known.has('release.ufw') ? ['release.ufw'] : []),'release.launch','release.observe','release.confirm','release.ack'];
+  }
   // Unknown/conditional steps remain visible, including rollback and future protocols.
-  for (const type of [...latest.keys(), op.current_step].filter(Boolean)) if (!order.includes(type)) order.push(type);
-  const durable = op.kind.endsWith('.install') || (op.actions || []).some(a => a.step.startsWith('provision.'));
-  if (durable) {
-    const activation = order.findIndex(type=>type.endsWith('install.ufw_activation'));
-    const activationType=order[activation];
-    if (activation >= 0) order.splice(activation,1);
-    const bootstrap = order.findIndex(type => type.endsWith('.bootstrap'));
-    const index = Math.max(0,bootstrap+1);
-    if (activationType) order.splice(index,0,activationType);
-    order.splice(index+(activation>=0?1:0), 0, ...['system','dependencies','prepare','build','install'].map(id => `provision.${id}`).filter(type=>!order.includes(type)));
+  for (const type of [...known].filter(Boolean)) if (!order.includes(type)) order.push(type);
+  const nested = new Map<string,string>();
+  const parents = new Set<string>();
+  function addStages(parent:string, children:string[], indent:boolean) {
+    const index = order.indexOf(parent);
+    if (index < 0) return;
+    const types = children.map(id => 'provision.'+id);
+    order.splice(index+1,0,...types.filter(type => !order.includes(type)));
+    if (indent) {
+      parents.add(parent);
+      types.forEach(type => nested.set(type,parent));
+    }
+  }
+  const packages = order.find(type => type.endsWith('install.system_packages'));
+  if (packages) {
+    // The package job can schedule UFW activation on its first delivery and
+    // resume afterwards. Its remote system/dependency stages run after both.
+    const activation = order.find(type => type.endsWith('install.ufw_activation'));
+    const anchor = activation && order.indexOf(activation) > order.indexOf(packages) ? activation : packages;
+    addStages(anchor,['system','dependencies'],false);
+  }
+  for (const [parent, children] of [
+    ['awg.install.prepare',['compiler','prepare','build','install']],
+    ['hysteria.install.install_or_detect',['prepare','build','install']],
+    ['masque.install.binary',['prepare','build','install']],
+  ] as const) {
+    const owner = order.find(type => type === parent || type.endsWith('.'+parent));
+    if (!owner) continue;
+    if (parent === 'awg.install.prepare') {
+      const legacySteps = ['awg.install.launch','awg.install.poll'];
+      if (legacySteps.some(step => latest.has(step) || op.current_step === step)) continue;
+
+    }
+    addStages(owner,[...children],true);
+  }
+  const actions = op.actions ?? [];
+  const cascadeStages = ['dependencies','compiler','prepare','build','install']
+    .map(id => 'cascade-amnezia-'+id).filter(id => actions.some(a=>a.step==='provision.'+id));
+  if (cascadeStages.length) {
+    const owner = order.find(type => ['cascade.tunnel','settings.tunnel_apply','resume.cascade','reinstall.cascade_apply'].includes(type));
+    if (owner) addStages(owner,cascadeStages,true);
+  }
+  // An executor can publish evidence before the queue has acknowledged its step.
+  // Keep that evidence visible at its observed time, even in a failed attempt.
+  const observed = new Map<string,number>();
+  for (const a of actions) {
+    if (!a.step || a.kind==='cleanup_stage' || a.step.startsWith('cleanup.')) continue;
+    const type = order.includes('reinstall.run.'+a.step) ? 'reinstall.run.'+a.step : a.step;
+    observed.set(type,Math.min(observed.get(type) ?? Infinity,a.started_at_ms));
+  }
+  for (const [type,time] of [...observed].sort((a,b)=>a[1]-b[1])) {
+    if (order.includes(type)) continue;
+    const index = order.findIndex(t=>(observed.get(t) ?? latest.get(t)?.completed_at_ms ?? 0)>time);
+    order.splice(index<0 ? order.length : index,0,type);
   }
   const active = inProgress(op.state), current = order.indexOf(op.current_step);
   const rows = order.map((type, i): ProgressStep => {
     if (type.startsWith('provision.')) {
       const actions=stageActions(op,type);
-      const last=actions.filter(a=>a.kind==='stage').at(-1)||actions.at(-1);
+      const last=actions.filter(a=>a.kind==='stage').at(-1) ?? actions.filter(a=>a.kind==='internal').at(-1);
       if (!last) {
-        const na=['provision.prepare','provision.build'].includes(type) && ['hysteria2.install','masque.install'].includes(op.kind);
+        const na=['provision.prepare','provision.build'].includes(type) && ['hysteria2.install','masque.install'].includes(protocolKind);
         return {type,state:na?'not_applicable':'planned',completed_at_ms:0,status:na?'skipped':'pending'};
+      }
+      if (active && op.current_step.endsWith('install.system_packages') && rebootObserved(last)) {
+        return {type,state:'verifying',completed_at_ms:0,status:'active'};
       }
       const state=last.state;
       const running=['running','waiting','waiting_reboot','verifying','recovering'].includes(state);
@@ -186,24 +271,56 @@ export function progressSteps(op: Operation): ProgressStep[] {
     }
     const row = latest.get(type);
     if (active && type === op.current_step) return { type, state: op.state, completed_at_ms: 0, status: 'active' };
+    if (row && !active && type===op.current_step && ['failed','expired','restore_failed'].includes(op.state) && ['done','applied','ok'].includes(row.state)) {
+      return {...row,state:op.state,status:'error'};
+    }
     if (row) return { ...row, status: ['applied', 'done', 'ok'].includes(row.state) ? (["Under maintenance: changes are saved and will be applied when the server resumes","The connection check is deferred until the exit server resumes"].includes(serverMessage(row.reason || '')) ? 'deferred' : 'success') : ['failed', 'expired'].includes(row.state) ? 'error' : 'pending' };
     if (!active && type === op.current_step && ['failed', 'expired', 'restore_failed'].includes(op.state)) return { type, state: op.state, completed_at_ms: 0, status: 'error' };
+    if (observed.has(type)) return {type,state:'unknown',completed_at_ms:0,status:'unknown'};
     return { type, state: '', completed_at_ms: 0, status: !active || (current >= 0 && i < current) ? 'skipped' : 'pending' };
   });
+  for (const row of rows) {
+    row.parentType = nested.get(row.type);
+    if (parents.has(row.type)) row.launcher = true;
+  }
   const wrapper=rows.findIndex(row=>row.type.endsWith('install.system_packages'));
-  if(wrapper>=0 && op.actions?.some(a=>['provision.system','provision.dependencies'].includes(a.step))){
-    const currentStage=rows.find(row=>row.type==='provision.dependencies' && row.status!=='pending') ?? rows.find(row=>row.type==='provision.system');
+  if(wrapper>=0 && (installation || op.actions?.some(a=>['provision.system','provision.dependencies'].includes(a.step)))){
+    const system = rows.find(row=>row.type==='provision.system');
+    const dependencies = rows.find(row=>row.type==='provision.dependencies');
+    const currentStage = dependencies?.status!=='pending' || system?.status==='skipped' || system?.status==='success' ? dependencies : system;
     if(currentStage && op.current_step.endsWith('install.system_packages') && (currentStage.status==='pending' || rows[wrapper]!.status==='error')){
       currentStage.status=rows[wrapper]!.status; currentStage.state=op.state;
     }
     rows.splice(wrapper,1);
   }
+  if (installation && input?.allow_package_upgrade===false) {
+    const system=rows.find(row=>row.type==='provision.system');
+    if (system && system.status==='pending') Object.assign(system,{state:'not_applicable',status:'skipped'});
+  }
+  const marker = rows.findIndex(row=>row.type==='operation.marker.finish');
+  const finish = rows.find(row=>row.type.endsWith('.install.done'));
+  if (!reinstall && finish && marker>=0) {
+    const final = rows[marker]!;
+    if (final.status!=='skipped' && finish.status!=='error') Object.assign(finish,final,{type:finish.type});
+    rows.splice(marker,1);
+  }
   const titles: Record<string,string> = {
     resources: 'Очистка ресурсов VPN', shared: 'Очистка общих компонентов',
     account: 'Управляющая учётная запись', confirm: 'Подтверждение результата',
   };
+  // Prebuilt protocols have one installation job. Keep its evidence under the launcher.
+  const binary = rows.find(row=>isBinaryStep(row.type));
+  if (binary) {
+    for (const child of rows.filter(row=>row.parentType===binary.type)) {
+      if (child.type==='provision.install') {
+        if (binary.status==='active' && child.status==='error') binary.reason=child.reason;
+        rows.splice(rows.indexOf(child),1);
+      } else if (child.state==='not_applicable') rows.splice(rows.indexOf(child),1);
+    }
+    binary.launcher=rows.some(row=>row.parentType===binary.type);
+  }
   const runs = (op.actions || []).filter(a => a.kind === 'cleanup_stage');
-  if (!runs.length) return rows;
+  if (!runs.length) return summarizeParents(rows,actions);
   const index = rows.findIndex(row => ['hysteria.uninstall.cleanup','reinstall.cleanup'].includes(row.type));
   if (index >= 0) rows[index] = {...rows[index]!, title: uiText('Starting VPN removal on the server'), launcher: true};
   const stages: ProgressStep[] = [];
@@ -212,16 +329,46 @@ export function progressSteps(op: Operation): ProgressStep[] {
     if (!attempts.length) stages.push({type: 'cleanup.' + phase, title, phase, state: 'planned', completed_at_ms: 0, status: active ? 'pending' : 'skipped'});
     for (const action of attempts) {
       stages.push({
-        type: action.step, phase, title, state: action.state, reason: action.output,
+        type: action.step, phase, title, state: action.state,
+        reason: action.output && [...new Set(action.output.split('; '))].join('; '),
         started_at_ms: action.started_at_ms, completed_at_ms: action.finished_at_ms || 0,
         status: action.state === 'done' ? 'success' : action.state === 'running' && active && action === runs.at(-1) ? 'active' : 'error',
       });
     }
   }
-  rows.splice(index < 0 ? rows.length : index + 1, 0, ...stages);
+  stages.sort((a,b)=>(a.started_at_ms ?? Infinity)-(b.started_at_ms ?? Infinity));
+  const wrapperRow = rows[index];
+  const lastRun = runs.at(-1)!;
+  // Retain a diagnostic card for failures outside the stage protocol.
+  const failedLaunch = wrapperRow && actions.some(a=>a.step===wrapperRow.type &&
+    a.state==='failed' && a.started_at_ms > (lastRun.finished_at_ms ?? Infinity));
+  if (wrapperRow && !failedLaunch && (wrapperRow.status!=='error' || lastRun.state==='failed')) {
+    rows.splice(index,1,...stages);
+  } else {
+    rows.splice(index<0 ? rows.length : index+1,0,...stages);
+  }
+  return summarizeParents(rows,actions);
+}
+
+function summarizeParents(rows:ProgressStep[],actions:OperationAction[]) {
+  for (const parent of rows.filter(row=>row.launcher)) {
+    const children = rows.filter(row=>row.parentType===parent.type && row.state!=='planned' && row.state!=='not_applicable');
+    if (!children.length) continue;
+    const last = children.at(-1)!;
+    const direct = actions.filter(a=>a.step===parent.type);
+    const failed = children.filter(row=>row.status==='error').at(-1);
+    // Keep diagnostics for a new launch that failed before emitting a child.
+    if (parent.status==='error' && (!failed || direct.some(a=>a.state==='failed' && a.started_at_ms>(failed.completed_at_ms || Infinity)))) continue;
+    parent.summaryOnly = true;
+    parent.started_at_ms = direct[0]?.started_at_ms ?? children[0]?.started_at_ms;
+    parent.reason = failed && (parent.status==='error' || (parent.status==='active' && last===failed))
+      ? failed.title || stepName(failed.type) : undefined;
+    if (!parent.completed_at_ms && parent.status!=='active') parent.completed_at_ms = last.completed_at_ms;
+  }
   return rows;
 }
 export function stepGroup(type: string): string {
+  if (type.startsWith('provision.cascade-amnezia-')) return uiText('Outgoing tunnel');
   if (type.endsWith('.rollback')) return uiText("Rolling back changes");
   if (['cascade.credentials','cascade.wait_credentials','cascade.tunnel','cascade.tunnel_verify','settings.tunnel_apply','settings.tunnel_verify'].includes(type)) return uiText("Outgoing tunnel");
   if (['cascade.apply','cascade.routing_verify','settings.routing_apply','settings.routing_verify'].includes(type)) return uiText("Routing");
@@ -236,10 +383,67 @@ export function elapsedTime(start: number, end: number): string {
   return `${hours ? `${hours} ${uiText("h")} ` : ''}${minutes ? `${minutes} ${uiText("min")} ` : ''}${seconds % 60} ${uiText("sec")}`;
 }
 
+function isBinaryStep(type:string) {
+  return type.endsWith('hysteria.install.install_or_detect') || type.endsWith('masque.install.binary');
+}
+
 export function stageActions(op:Operation,type:string):OperationAction[] {
  const actions=op.actions||[];
  const dependencyStart=actions.find(a=>a.step==='provision.dependencies')?.started_at_ms ?? Infinity;
- const hasPackageStages=actions.some(item=>item.step==='provision.system'||item.step==='provision.dependencies');
+ const hasPackageStages=op.kind.endsWith('.install') || op.kind.endsWith('.reinstall') || actions.some(item=>item.step==='provision.system'||item.step==='provision.dependencies');
  const legacy=(a:OperationAction)=>a.step.endsWith('install.system_packages') && hasPackageStages && type===(a.started_at_ms<dependencyStart?'provision.system':'provision.dependencies');
- return actions.filter(a=>a.kind !== 'cleanup_stage' && (a.step===type || legacy(a) || (type==='provision.dependencies'&&a.step==='provision.compiler'))).sort((a,b)=>a.started_at_ms-b.started_at_ms || (a.finished_at_ms||0)-(b.finished_at_ms||0));
+ return actions.filter(a=>a.kind !== 'cleanup_stage' && (a.step===type || (isBinaryStep(type) && a.step==="provision.install") || (op.kind.endsWith('.install') && type.endsWith('.install.done') && a.step==='operation.marker.finish') || type==='reinstall.run.'+a.step || legacy(a))).sort((a,b)=>a.started_at_ms-b.started_at_ms || (a.finished_at_ms||0)-(b.finished_at_ms||0));
+}
+
+// systemd timestamps have second precision. Match only unambiguous single-command
+// attempts. Keep the summary ID for the full-output endpoint.
+function combineStages(actions:OperationAction[]) {
+  const merged=new Map<OperationAction,OperationAction>();
+  const hidden=new Set<OperationAction>();
+  const commands=actions.filter(a=>a.executor==='root (systemd)');
+  const summaries=actions.filter(a=>a.kind==='stage' && !['absent','not_applicable'].includes(a.state));
+  for (const stage of summaries) {
+    const same=(a:OperationAction)=>a.step===stage.step && a.host===stage.host && a.attempt_id===stage.attempt_id;
+    const peers=summaries.filter(same);
+    const runs=commands.filter(same);
+    if (runs.length!==peers.length) continue;
+    const command=runs[peers.indexOf(stage)];
+    if (!command || command.output || command.full_output || !stage.name?.includes(' / '+command.name+' / ') ||
+        command.state!==stage.state || Math.abs(command.started_at_ms-stage.started_at_ms)>=1000) continue;
+    const reboot=rebootObserved(stage);
+    merged.set(stage,{...command,...stage,kind:command.kind,command:command.command,executor:command.executor,
+      name:command.name,stageAttempt:peers.length>1 ? stage.name.match(/attempt (\d+)$/)?.[1] : undefined,state:reboot?'rebooted':stage.state});
+    hidden.add(command);
+  }
+  return actions.filter(a=>!hidden.has(a)).map(a=>merged.get(a)??a);
+}
+
+export function journalActions(op:Operation,row:ProgressStep) {
+  const main:OperationAction[] = [], service:OperationAction[] = [];
+  const groups=new Map<string,{list:OperationAction[],index:number,history:OperationAction[]}>();
+  for (const action of combineStages(stageActions(op,row.type))) {
+    if (action.kind==='stage' && ['absent','not_applicable'].includes(action.state)) continue;
+    if (row.summaryOnly && action.name==='Clean VPS; preserve node registration') continue;
+    const command=action.command ?? '';
+    const diagnostic = /LAZGATE_MARKER_CONT|LAZGATE_OPERATION_MARKER|LAZGATE_ALLOW_UPDATE_CLEANUP|lazgate-amnezia-agent-install[.]service/.test(command)
+      || action.name?.startsWith('Запуск этапа «') || action.name?.startsWith('Восстановление ')
+      || /\bufw-(inspect|confirm)\b/.test(command);
+    const check=diagnostic || (action.kind==='http' && command.startsWith('GET ')) ||
+      (action.name==='SSH command' && /caddy-sites|launch\.lock|command -v python3 .*command -v flock/.test(command)) ||
+      ['Check shared Caddy configuration','Request or check the TLS certificate','Check Python and flock availability'].includes(action.name??'');
+    const list=diagnostic && ['done','running','pending'].includes(action.state) ? service : main;
+    if (check && command && command!=='<redacted>') {
+      const key=JSON.stringify([action.attempt_id,action.step,action.host,action.executor,action.kind,action.name,command]);
+      const prior=groups.get(key);
+      if (!['running','done'].includes(action.state)) groups.delete(key);
+      else if (prior && prior.list===list && prior.list[prior.index]?.state==='done') {
+        const {history:_, ...previous}=prior.list[prior.index]!;
+        prior.history.push(previous);
+        prior.list[prior.index]={...action,history:prior.history};
+        continue;
+      } else groups.set(key,{list,index:list.length,history:[]});
+    }
+    list.push(action);
+  }
+  return {main,service};
 }

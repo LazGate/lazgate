@@ -150,7 +150,7 @@ func (i *Installer) bootstrapHysteriaState(ctx context.Context, command Hysteria
 		if err != nil {
 			return err
 		}
-		_, err = run(ctx, script)
+		_, err = run(agentprovisioning.WithActionName(ctx, "Prepare the management account and SSH key"), script)
 		return err
 	}); err != nil {
 		r.fail(StepTypeConnect, err)

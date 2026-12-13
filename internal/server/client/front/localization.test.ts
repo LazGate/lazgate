@@ -10,7 +10,7 @@ import { APIError } from '@shared/api';
 import { profileDescription, useClientError } from './localization';
 import { clientContext } from './context';
 import type { ClientSession } from './session';
-import type { ClientProfile, ClientSummary } from './model';
+import type { ClientEvent, ClientProfile, ClientSummary } from './model';
 import ClientApp from './ClientApp.vue';
 import ClientDialog from './ClientDialog.vue';
 import AccessForm from './AccessForm.vue';
@@ -41,7 +41,7 @@ function sessionStub() {
   return {
     language, theme, preferences: computed(() => ({ language: language.value, theme: theme.value })), savePreferences: vi.fn(), saveLanguage: vi.fn(), summary: ref<ClientSummary | undefined>(summary()),
     strong: ref(true), challenge: ref({ start: 6, length: 8, expires_at: 9999999999, signature: 's' }),
-    loading: ref(false), events: ref([]), start: vi.fn(), stop: vi.fn(), unlock: vi.fn(), resetChallenge: vi.fn(),
+    loading: ref(false), events: ref<ClientEvent[]>([]), start: vi.fn(), stop: vi.fn(), unlock: vi.fn(), resetChallenge: vi.fn(),
     authorize: vi.fn(), json: vi.fn(), response: vi.fn(), loadSummary: vi.fn(), logout: vi.fn(), rotateRecovery: vi.fn(),
   };
 }
@@ -173,13 +173,19 @@ describe('client localization', () => {
     const { session, language } = mount(ClientApp);
     session.summary.value!.representations = { [session.summary.value!.connections[0]!.connection.id]: [{ id: 'happ-subscription', client: 'happ', name: 'Happ', kind: 'hy2_uri', routing: true, subscription: true, qr: true, download: false }] };
     await language('en');
-    expect(document.querySelector('h1')?.textContent).toBe('User Пользователь');
-    expect(document.title).toBe('User Пользователь');
-    expect(document.body.textContent).toContain('You can create 2 more. Used: 1 of 3.');
+    expect(document.querySelector('h1')?.textContent).toBe('Configurations');
+    expect(document.title).toBe('Configurations · Пользователь');
+    expect(document.querySelector('.user-menu-name')?.textContent).toBe('Пользователь');
     expect(document.body.textContent).toContain('The change has been saved');
     expect(document.body.textContent).toContain('Серверы');
     expect(document.body.textContent).toContain('Подписки');
     expect(document.body.textContent).toContain('All internet traffic through VPN; local networks directly');
+    const previous = location.href;
+    history.replaceState(null,'','#management');
+    window.dispatchEvent(new Event('hashchange'));
+    await nextTick();
+    history.replaceState(null,'',previous);
+    expect(document.body.textContent).toContain('You can create 2 more. Used: 1 of 3.');
     session.summary.value!.policy.connection_limit = -1; await nextTick();
     expect(document.body.textContent).toContain('You can create unlimited connections. Current count: 1.');
     session.summary.value!.policy.connection_limit = 0; await nextTick();
@@ -334,11 +340,18 @@ it('puts All servers first and selects it before alphabetized individual servers
   const connections = [...host.querySelectorAll<HTMLInputElement>('input[type="radio"]')].filter(input => ['all', 'connection', 'second'].includes(input.value));
   expect(connections.map(input => input.value)).toEqual(['all', 'second', 'connection']);
   expect(connections[0]!.checked).toBe(true);
+  const help = host.querySelector<HTMLButtonElement>('.client-server-label button')!;
+  expect(help.classList.contains('field-help')).toBe(true);
+  help.click();
+  await nextTick();
+  expect(document.body.textContent).toContain('Для протокола MASQUE и для приложений «Hysteria: ручная настройка» и AmneziaVPN');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('«Все серверы» — это подписка'));
+  expect(document.body.textContent).toContain('При обновлении подписки на конкретный сервер обновляются только его настройки.');
 });
 
 it('loads representations only on expansion and reuses them within the same selection', async () => {
   const stub = sessionStub();
-  const manual = { id: 'hy2-uri', client: 'hysteria', name: 'Hysteria URI', kind: 'hy2_uri', routing: false, subscription: false, qr: true, download: false };
+  const manual = { id: 'hy2-uri', client: 'hysteria', name: 'Hysteria URI', kind: 'hy2_uri', routing: false, subscription: false, qr: true, download: true };
   const happ = { ...manual, id: 'happ-subscription', client: 'happ', name: 'Happ', routing: true, subscription: true };
   stub.summary.value!.connections.push({ ...stub.summary.value!.connections[0]!, connection: { ...stub.summary.value!.connections[0]!.connection, id: 'second', name: 'Second' } });
   stub.summary.value!.connection_groups![0]!.connection_ids.push('second');
@@ -356,6 +369,7 @@ it('loads representations only on expansion and reuses them within the same sele
   disclosure().click();
   await vi.waitFor(() => expect(stub.response).toHaveBeenCalledTimes(1));
   expect(stub.json).toHaveBeenCalledTimes(1);
+  expect(host.querySelector('.client-config-actions')?.textContent).toContain('.txt');
   disclosure().click(); await nextTick(); disclosure().click(); await nextTick();
   expect(stub.json).toHaveBeenCalledTimes(1); expect(stub.response).toHaveBeenCalledTimes(1);
   await choose('happ-subscription');
@@ -363,6 +377,7 @@ it('loads representations only on expansion and reuses them within the same sele
   expect(host.querySelector('.client-config-details')).toBeNull();
   expect(stub.json).toHaveBeenCalledTimes(1);
   disclosure().click(); await vi.waitFor(() => expect(stub.response).toHaveBeenCalledTimes(2));
+  expect(host.querySelector('.client-config-actions')?.textContent).not.toContain('.txt');
   expect(stub.json.mock.calls[1]?.[1].body).toMatchObject({ representation: 'happ-subscription', profile: 'all', connection_id: 'connection' });
   await choose('second');
   expect(disclosure().getAttribute('aria-expanded')).toBe('false');
@@ -467,4 +482,151 @@ it('opens a group subscription for one server and clears it when switching to th
   await nextTick();
   expect(host.querySelector('.client-config-actions')).toBeNull();
   expect(host.querySelector('.client-qr')).toBeNull();
+});
+
+it('switches from all servers to the first MASQUE server and keeps the shared help', async () => {
+  const stub = sessionStub();
+  const data = stub.summary.value!;
+  const first = data.connections[0]!;
+  for (const id of ['Zebra', 'Alpha']) {
+    data.connections.push({ node: { id, name: id }, connection: { ...first.connection, id, node_id: id, protocol: 'masque' } });
+    data.connection_groups![0]!.connection_ids.push(id);
+  }
+  const { host } = mount(ClientApp, {}, stub);
+  await nextTick();
+  const radio = (value: string) => host.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`);
+  radio('all')!.click();
+  await nextTick();
+  expect(radio('all')!.checked).toBe(true);
+  radio('masque')!.click();
+  await nextTick();
+  expect(radio('all')).toBeNull();
+  expect(radio('Alpha')!.checked).toBe(true);
+  expect(host.querySelector('.client-server-label button')).not.toBeNull();
+  radio('hysteria2')!.click();
+  await nextTick();
+  expect(radio('all')).not.toBeNull();
+});
+
+it('requires full access even for a direct statistics or management fragment', async () => {
+  const stub = sessionStub();
+  stub.strong.value=false;
+  const previous = location.href;
+  try {
+    history.replaceState(null,'','#statistics');
+    const {host}=mount(ClientApp,{},stub);
+    await nextTick();
+    expect(host.querySelector('nav')?.querySelectorAll('a')).toHaveLength(1);
+    expect(host.querySelector('h1')?.textContent).toBe('Конфигурации');
+    history.replaceState(null,'','#management');
+    window.dispatchEvent(new Event('hashchange'));
+    await nextTick();
+    expect(host.querySelector('h1')?.textContent).toBe('Конфигурации');
+    expect(stub.json).not.toHaveBeenCalled();
+  } finally { history.replaceState(null,'',previous) }
+});
+
+it('loads a rolling day only after opening statistics and moves by a whole period', async () => {
+  const stub=sessionStub();
+  const day=86400000, to=Date.now();
+  stub.json.mockImplementation(async (path:string)=>{
+    const end=Number(new URL(path,'https://example.test').searchParams.get('to_ms'))||to;
+    return {from_ms:end-day,to_ms:end,width_ms:3600000,cutoff_ms:to-30*day,detail_cutoff_ms:to-14*day,points:[]};
+  });
+  const previous=location.href;
+  try {
+    const {host}=mount(ClientApp,{},stub);
+    await nextTick();
+    expect(stub.json).not.toHaveBeenCalled();
+    history.replaceState(null,'','#statistics');
+    window.dispatchEvent(new Event('hashchange'));
+    await nextTick();await nextTick();
+    expect(stub.json).toHaveBeenCalledWith('/session/traffic?range=24h',expect.anything(),'strong');
+    const click=async (label:string)=>{
+      host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click();
+      await nextTick();await nextTick();
+    };
+    await click('Предыдущий период');
+    expect(stub.json.mock.calls.at(-1)?.[0]).toBe('/session/traffic?range=24h&to_ms='+(to-day));
+    await click('Следующий период');
+    expect(stub.json.mock.calls.at(-1)?.[0]).toBe('/session/traffic?range=24h');
+    stub.strong.value=false; await nextTick();
+    expect(host.querySelector('h1')?.textContent).toBe('Конфигурации');
+  } finally { history.replaceState(null,'',previous) }
+});
+
+it.each([[true, 'Полный доступ'], [false, 'Задать пароль']] as const)('opens the appropriate access dialog from the basic user menu (password set: %s)', async (enabled, label) => {
+  const stub = sessionStub();
+  stub.strong.value = false;
+  stub.summary.value!.pin_enabled = enabled;
+  const { host } = mount(ClientApp, {}, stub);
+  await nextTick();
+  expect(host.querySelector('main')?.textContent).not.toContain(label);
+  expect(host.querySelector('.client-app-header .preference-controls')).toBeNull();
+  expect(host.querySelectorAll('.user-menu .el-icon svg')).toHaveLength(2);
+  host.querySelector<HTMLButtonElement>('button[aria-label="Действия пользователя"]')!.click();
+  const menuItem = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === label);
+  await vi.waitFor(() => expect(menuItem()).toBeTruthy());
+  expect(document.querySelectorAll('.preference-controls-menu .el-select')).toHaveLength(2);
+  menuItem()!.click();
+  await vi.waitFor(() => expect(document.querySelector('.el-dialog__title')?.textContent).toBe(label));
+});
+
+it('counts actual unread events, ignoring empty session resets and events read while open', async () => {
+  const { host, session } = mount(ClientApp);
+  const badge = () => host.querySelector<HTMLElement>('.el-badge__content');
+  const event = (id: string) => ({ id, message:'Test', created_at_ms:1000 });
+  session.events.value = [];
+  await nextTick();
+  await vi.waitFor(() => expect(badge()).toBeNull());
+  session.events.value = [event('1'), event('2')];
+  await nextTick();
+  expect(badge()?.textContent).toBe('2');
+  const bell = host.querySelector<HTMLButtonElement>('button[aria-label="События"]')!;
+  bell.click();
+  await vi.waitFor(() => expect(badge()).toBeNull());
+  session.events.value = [...session.events.value,event('3')];
+  await nextTick();
+  bell.click();
+  await vi.waitFor(() => expect(bell.getAttribute('aria-expanded')).toBe('false'));
+  session.events.value = [...session.events.value,event('4')];
+  await nextTick();
+  expect(badge()?.textContent).toBe('1');
+  session.events.value = [];
+  await nextTick();
+  await vi.waitFor(() => expect(badge()).toBeNull());
+});
+
+it.each(['statistics', 'management'])('keeps configurations after upgrading access with an old #%s link', async section => {
+  const previous = location.href;
+  try {
+    history.replaceState(null, '', '#' + section);
+    const stub = sessionStub();
+    stub.strong.value = false;
+    const { host } = mount(ClientApp, {}, stub);
+    await nextTick();
+    expect(location.hash).toBe('#configurations');
+    stub.strong.value = true;
+    await nextTick();
+    expect(host.querySelector('h1')?.textContent).toBe('Конфигурации');
+    expect(stub.json).not.toHaveBeenCalled();
+  } finally { history.replaceState(null, '', previous) }
+});
+
+it('preserves a private link when restoring an existing full session', async () => {
+  const previous = location.href;
+  try {
+    history.replaceState(null, '', '#management');
+    const stub = sessionStub();
+    stub.strong.value = false;
+    const summary = stub.summary.value;
+    stub.summary.value = undefined;
+    const { host } = mount(ClientApp, {}, stub);
+    await nextTick();
+    stub.summary.value = summary;
+    stub.strong.value = true;
+    await nextTick();
+    expect(location.hash).toBe('#management');
+    expect(host.querySelector('h1')?.textContent).toBe('Управление');
+  } finally { history.replaceState(null, '', previous) }
 });

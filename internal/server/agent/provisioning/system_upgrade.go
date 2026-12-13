@@ -105,6 +105,7 @@ while test "$round" -lt 3; do
  if test -n "$expected" && ! dpkg --compare-versions "$expected" gt "$(uname -r)"; then expected=$(uname -r); fi
  if test -f /var/run/reboot-required || { test -n "$expected" && test "$expected" != "$(uname -r)"; }; then
   test "$round" -lt 3 || { echo 'Reboot/update cycle limit reached'; exit 1; }
+  ` + verifyAmneziaBeforeReboot + `
   printf '%s\n' "$expected" >reboot-kernel
   printf '%s\n' "$boot" >reboot-boot.next; mv reboot-boot.next reboot-boot
   sync

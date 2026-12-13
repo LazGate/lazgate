@@ -253,7 +253,7 @@ func (r *RemoteMarkers) control(ctx context.Context, op MarkerOperation, m queue
 				// access prerequisites may be prepared before claiming the marker;
 				// protocol resources are created exclusively after the claim.
 				if action == "claim" && (strings.HasSuffix(m.Type, ".bootstrap") || m.Type == ReinstallAccess) {
-					if _, probeErr := run(ctx, "command -v python3 >/dev/null && command -v flock >/dev/null"); probeErr != nil {
+					if _, probeErr := run(provisioning.WithActionName(ctx, "Check Python and flock availability"), "command -v python3 >/dev/null && command -v flock >/dev/null"); probeErr != nil {
 						err = provisioning.PrepareBootstrapAccess(ctx, run)
 					}
 				}
@@ -293,7 +293,13 @@ func (r *RemoteMarkers) control(ctx context.Context, op MarkerOperation, m queue
 						err = startClaim()
 					}
 					if err == nil {
-						output, err = run(provisioning.DetachedControlContext(ctx), script)
+						name := map[string]string{"probe": "Look for an existing operation marker",
+							"claim":   "Claim the operation marker",
+							"finish":  "Finalize the operation marker",
+							"inspect": "Read the initial operation marker",
+							"check":   "Check the operation marker",
+						}[action]
+						output, err = run(provisioning.WithActionName(provisioning.DetachedControlContext(ctx), name), script)
 						err = markerProbeResult(action, output, err)
 					}
 					if err != nil {
@@ -489,14 +495,14 @@ func (r *RemoteMarkers) pinBaselines(ctx context.Context, op *MarkerOperation, m
 			return provisioning.RunSSH(ctx, conn, body)
 		}
 		if strings.HasSuffix(m.Type, ".bootstrap") || m.Type == ReinstallAccess {
-			if _, probeErr := run(ctx, "command -v python3 >/dev/null && command -v flock >/dev/null"); probeErr != nil {
+			if _, probeErr := run(provisioning.WithActionName(ctx, "Check Python and flock availability"), "command -v python3 >/dev/null && command -v flock >/dev/null"); probeErr != nil {
 				err = provisioning.PrepareBootstrapAccess(ctx, run)
 			}
 		}
 		var baseline string
 		if err == nil {
 			script, _ := provisioning.OperationMarkerScript("inspect", op.Kind, op.ID)
-			baseline, err = run(provisioning.DetachedControlContext(ctx), script)
+			baseline, err = run(provisioning.WithActionName(provisioning.DetachedControlContext(ctx), "Read the initial operation marker"), script)
 		}
 		conn.Close()
 		if err != nil {

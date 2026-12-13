@@ -72,7 +72,7 @@ func CertificateJob(ctx context.Context, run RunCommand, id util.UUID, script st
 		return errors.New("certificate operation identity is required")
 	}
 	retry, _ := ctx.Value(certificateRetryKey{}).(util.UUID)
-	out, err := run(withoutHostLock(ctx), CertificateJobScript(id, script, retry))
+	out, err := run(withoutHostLock(WithActionName(ctx, "Request or check the TLS certificate")), CertificateJobScript(id, script, retry))
 	if err != nil {
 		return err
 	}

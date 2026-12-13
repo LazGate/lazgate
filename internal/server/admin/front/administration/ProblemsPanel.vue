@@ -79,7 +79,7 @@ onMounted(()=>{void load();void openLinkedProblem()}); onUnmounted(() => {contro
       </dl>
       <p v-if="selected.resolution">{{ problemResolution(selected.resolution) }}</p>
       <h3>{{ uiText("Cause") }}</h3><pre class="problem-reason">{{ selected.detail === '<redacted>' ? uiText("Details are hidden because they may contain secrets.") : problemDetail(selected) || uiText("No additional data") }}</pre>
-      <p>{{ problemAdvice(selected.kind) }}</p>
+      <p>{{ problemAdvice(selected.kind, selected.subject, selected.detail) }}</p>
       <div class="problem-links">
         <RouterLink v-if="selected.operation_id" :to="`/nodes/operations/${selected.operation_id}`">{{ uiText("Open operation") }}</RouterLink>
         <RouterLink v-if="selected.node_id" :to="`/nodes/${selected.node_id}`">{{ uiText("Open server") }}</RouterLink>

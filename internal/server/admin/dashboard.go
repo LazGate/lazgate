@@ -664,7 +664,7 @@ func offlineDuration(node model.Node, intervals []model.NodeStatusInterval, runt
 }
 
 func currentNodeStatus(runtime model.NodeRuntime, now time.Time) string {
-	if !runtimeFresh(runtime, now) {
+	if !runtime.HeartbeatFresh(now) {
 		return "offline"
 	}
 	if runtime.AgentStatus != "online" {
@@ -676,13 +676,9 @@ func currentNodeStatus(runtime model.NodeRuntime, now time.Time) string {
 	return "online"
 }
 
-func runtimeFresh(runtime model.NodeRuntime, now time.Time) bool {
-	return !runtime.AgentInstallationID.IsZero() && !runtime.LastHeartbeatAt.IsZero() && now.Sub(runtime.LastHeartbeatAt) <= runtime.HeartbeatFreshness()
-}
-
 // CurrentRuntime hides stale agent and VPN states without changing the last signal time.
 func CurrentRuntime(runtime model.NodeRuntime, now time.Time) model.NodeRuntime {
-	if !runtimeFresh(runtime, now) {
+	if !runtime.HeartbeatFresh(now) {
 		runtime.AgentStatus = "offline"
 		runtime.ServiceStatus = "unknown"
 	}

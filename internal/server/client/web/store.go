@@ -1,12 +1,14 @@
 package web
 
 import (
+	"context"
 	"time"
 
 	"laz/internal/common/digest"
 	accesstoken "laz/internal/common/security/token"
 	"laz/internal/common/util"
 	"laz/internal/server/client"
+	"laz/internal/server/common/connections"
 	"laz/internal/server/common/model"
 	"laz/internal/server/common/tokens"
 	"laz/internal/server/common/web"
@@ -16,6 +18,9 @@ import (
 // Store declares the persistence operations required by this consumer.
 type Store interface {
 	subscriptions.ExportStore
+	connections.ActivityStore
+	ClientTraffic(context.Context, util.UUID, int64, int64, int64) ([]model.ClientTrafficPoint, error)
+	GetApplicationSettings() (model.ApplicationSettings, error)
 	ConnectionGroupToken(util.UUID) (accesstoken.Token, error)
 	ConnectionGroups(util.UUID) ([]model.ConnectionGroup, error)
 	ListClientProfiles(string) ([]model.ClientProfile, error)

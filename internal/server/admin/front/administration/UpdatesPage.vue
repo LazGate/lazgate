@@ -9,6 +9,7 @@ import { formatDateTime } from '@shared/datetime';
 import { uiText } from '@shared/uiText';
 import { publicError } from '@shared/error';
 import { useI18n } from '@shared/i18n';
+import ConfigurationView from '../settings/ConfigurationView.vue';
 import PageHeader from '../PageHeader.vue';
 
 interface Target { id: string; name: string }
@@ -261,8 +262,9 @@ onUnmounted(()=>{checkRequest?.abort(); request?.abort(); journalRequest?.abort(
         <p v-else-if="plan.inventory?.ufw_mode === 'inactive'">{{ uiText('UFW is disabled. This update requires no UFW rules.') }}</p>
         <p v-else-if="plan.inventory?.ufw_mode === 'absent'">{{ uiText('UFW is not installed. This update requires no UFW rules.') }}</p>
         <p v-else-if="plan.inventory?.ufw_mode === 'active'">{{ uiText('UFW is active.') }}</p>
-        <ul><li v-for="c in plan.components" :key="c.installed.component">{{ c.installed.component }} · {{ display(c.installed.version) }} → {{ display(c.target.version) }}<small>{{ uiText('Services to stop') }} · {{ c.stops.join(', ') || uiText('None') }}</small></li></ul>
-        <ol><li v-for="(step,j) in plan.order" :key="j">{{ step.label || (step.component+' · '+step.action) }}</li></ol>
+        <ConfigurationView :view="{version:1,kind:review.targets[i].node_id ? 'release.vps' : 'release.lazgate',name:review.names[i],
+          requested:{components:plan.components.map(c=>({component:c.installed.component,from:c.installed.version,target:c.target.version,stops:c.stops})),
+            order:plan.order,activate_ufw:!!plan.ufw_activation}}" compact />
       </section>
       <p v-if="review.skipped.length">{{ uiText('Inspection failed: {names}',{names:review.skipped.join(', ')}) }}</p>
     </template>

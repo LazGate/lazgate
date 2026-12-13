@@ -66,6 +66,18 @@ func project(schema, value any) any {
 	return nil
 }
 
+//go:embed installation-defaults.json
+var installationDefaults []byte
+
+// InstallationDefaults returns an independent snapshot for this installation.
+func InstallationDefaults() map[string]any {
+	var values map[string]any
+	if err := json.Unmarshal(installationDefaults, &values); err != nil {
+		panic(err)
+	}
+	return values
+}
+
 //go:embed amnezia-defaults.json
 var awgDefaults []byte
 

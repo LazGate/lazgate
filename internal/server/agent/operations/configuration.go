@@ -294,7 +294,7 @@ func readInstallInput(v *Configuration, proto string, input json.RawMessage) err
 		r["bootstrap_user"] = in.User
 		r["bootstrap_password"] = in.Password != ""
 	}
-	v.Defaults = map[string]any{"region": "", "enable_ufw": false, "outgoing_ipv6": "auto", "ssh_port": 22, "bootstrap_user": "root", "ddns": nil}
+	v.Defaults = configview.InstallationDefaults()
 	r["settings"] = protocolSettings(proto, in.Settings)
 	if proto == "amneziawg" {
 		v.Defaults["settings"] = configview.AmneziaDefaults()
@@ -370,6 +370,10 @@ func ConfigurationForMessage(kind, name string, m queue.Message) (*Configuration
 			return nil, err
 		}
 		v.Requested = agentConfiguration(p)
+		if p.Previous != nil {
+			p.Settings = p.Previous
+			v.Before = agentConfiguration(p)
+		}
 	case strings.HasSuffix(kind, ".install") || strings.HasSuffix(kind, ".reinstall"):
 		if err = installConfiguration(v, proto, m); err != nil {
 			return nil, err

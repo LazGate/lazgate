@@ -8,6 +8,7 @@ import (
 	"laz/internal/common/util"
 	dashboardsvc "laz/internal/server/admin"
 	"laz/internal/server/agent/common/cascade"
+	"laz/internal/server/common/connections"
 	"laz/internal/server/common/model"
 	httpx "laz/internal/server/common/web"
 )
@@ -50,49 +51,15 @@ func (a *App) userDetailsSection(w http.ResponseWriter, r *http.Request, userID 
 		httpx.JSON(w, http.StatusOK, map[string]any{"traffic_over_time": dashboardsvc.HourlyTrafficInLocation(usage.Hourly, from, now.UnixMilli(), a.timezoneLocation())})
 		return
 	}
-	connections := map[util.UUID]bool{}
 	items, err := a.store.UserConnections(userID)
 	if err != nil {
 		httpx.StoreError(w, err)
 		return
 	}
-	for _, item := range items {
-		connection := item.Connection
-		connections[connection.ID] = true
-	}
-	runtimes := map[util.UUID]model.NodeRuntime{}
-	userRuntimes, err := a.store.UserNodeRuntimes(userID)
+	online, lastSeen, err := connections.Activity(a.store, userID, items, now)
 	if err != nil {
 		httpx.StoreError(w, err)
 		return
-	}
-	for _, runtime := range userRuntimes {
-		runtimes[runtime.NodeInstanceID] = dashboardsvc.CurrentRuntime(runtime, now)
-	}
-	activeInstances := map[util.UUID]bool{}
-	instances, err := a.store.UserNodeInstanceStates(userID)
-	if err != nil {
-		httpx.StoreError(w, err)
-		return
-	}
-	for _, instance := range instances {
-		if instance.Status == model.StatusActive {
-			activeInstances[instance.ID] = true
-		}
-	}
-	online := map[util.UUID]int{}
-	var lastSeen int64
-	for _, item := range a.store.UserOnlineConnections(userID) {
-		if !connections[item.ConnectionID] {
-			continue
-		}
-		if !item.LastSeenAt.IsZero() {
-			lastSeen = max(lastSeen, item.LastSeenAt.UnixMilli())
-		}
-		runtime := runtimes[item.NodeInstanceID]
-		if activeInstances[item.NodeInstanceID] && runtime.AgentStatus == "online" && (runtime.ServiceStatus == "active" || runtime.ServiceStatus == "running") && item.Count > 0 && !item.LastSeenAt.Before(now.Add(-runtime.OnlineFreshness())) {
-			online[item.ConnectionID] += item.Count
-		}
 	}
 	if section == "connections" {
 		rows := make([]userConnectionView, 0, len(items))

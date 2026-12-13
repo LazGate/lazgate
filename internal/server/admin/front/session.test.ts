@@ -52,14 +52,38 @@ describe('admin session lifecycle', () => {
     await vi.advanceTimersByTimeAsync(0);expect(session.unread.value).toBe(4);expect(session.notification.value).toBe('');
     count=1;source.onopen?.();await vi.advanceTimersByTimeAsync(0);expect(session.unread.value).toBe(1);
   });
-  it('does not poll footer status periodically', async () => {
+  it('polls footer status every 30 seconds only while visible and refreshes on return', async () => {
     await session.start();
-    const fetch = vi.mocked(globalThis.fetch);
-    const calls = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/status')).length;
-    const initial = calls();
-    expect(initial).toBe(1);
-    await vi.advanceTimersByTimeAsync(120000);
-    expect(calls()).toBe(initial);
+    const calls = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/status')).length;
+    await vi.advanceTimersByTimeAsync(29999);
+    expect(calls()).toBe(1);
+    await vi.advanceTimersByTimeAsync(30001);
+    expect(calls()).toBe(3);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(calls()).toBe(3);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(calls()).toBe(4);
+    session.stop();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(calls()).toBe(4);
+  });
+  it('refreshes footer counters once for a burst of server and connection changes', async () => {
+    let count = 0;
+    vi.mocked(fetch).mockImplementation(async url => Response.json(String(url).endsWith('/status')
+      ? { online_nodes: ++count, total_nodes: 2, online_connections: count, updated_at_ms: Date.now() }
+      : { principal: { role: 'owner', permissions: [] } }));
+    await session.start();
+    expect(session.status.value?.online_nodes).toBe(1);
+    for (const entity_type of ['node', 'connection']) {
+      const type = entity_type + '.created';
+      TestEventSource.instances[0]!.dispatchEvent(new MessageEvent(type, {data: JSON.stringify({id:type,type,entity_type,message:'Created'})}));
+    }
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(session.status.value).toMatchObject({online_nodes:2,online_connections:2});
+    expect(count).toBe(2);
   });
   it('forwards only invalidation across tabs, without duplicate notifications', async () => {
     let channel: { onmessage?: (event: MessageEvent) => void; postMessage: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> };

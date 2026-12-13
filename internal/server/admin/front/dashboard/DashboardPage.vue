@@ -18,12 +18,14 @@ import { adminContext } from '../context';
 import { protocolLabel } from '../models';
 import { publicError } from '@shared/error';
 import { availabilityTone, formatAvailability, formatBytes, serverTone, type DashboardData } from './model';
-const TrafficChart = defineAsyncComponent(() => import('./TrafficChart.vue'));
+const TrafficChart = defineAsyncComponent(() => import('@shared/TrafficChart.vue'));
 
 const session = inject(adminContext)!;
 const route = useRoute(), router = useRouter();
 const { t, locale } = useI18n();
 const data = ref<DashboardData>(), error = ref(''), loading = ref(false);
+const hiddenStates = ref<string[]>([]);
+const hiddenTraffic = ref<string[]>([]), hiddenServers = ref<string[]>([]);
 const trafficTab = ref('traffic'), serversTab = ref('servers'), usersTab = ref('top');
 const refreshInterval = ref(30000);
 const refreshIntervals = [15000, 30000, 60000, 300000, 0];
@@ -104,8 +106,8 @@ onUnmounted(() => { clearTimeout(timer); clearTimeout(debounce); controller?.abo
     <section class="dashboard-section dashboard-traffic-tabs">
       <span class="bucket-label subline">{{ t(messages[`bucket_${data.range.bucket}`] ?? (`bucket_${data.range.bucket}`)) }}</span>
       <ElTabs v-model="trafficTab" :aria-busy="groupLoading.traffic" :class="{ 'group-loading': initialGroupLoading('traffic') }">
-        <ElTabPane name="traffic" :label="t('Traffic')"><TrafficChart v-if="trafficTab === 'traffic'" :buckets="data.traffic_over_time || []" :bucket="data.range.bucket" :servers="[{node_id:'users',name:uiText('User traffic'),buckets:data.traffic_over_time||[]},{node_id:'transit',name:uiText('Transit traffic'),buckets:data.transit_over_time||[]}]" /></ElTabPane>
-        <ElTabPane name="servers" :label="t('Traffic by server')"><TrafficChart v-if="trafficTab === 'servers'" :buckets="data.node_traffic_series?.[0]?.buckets || []" :bucket="data.range.bucket" :servers="data.node_traffic_series || []" /></ElTabPane>
+        <ElTabPane name="traffic" :label="t('Traffic')"><TrafficChart v-model:hidden="hiddenTraffic" v-if="trafficTab === 'traffic'" :buckets="data.traffic_over_time || []" :bucket="data.range.bucket" :servers="[{node_id:'users',name:uiText('User traffic'),buckets:data.traffic_over_time||[]},{node_id:'transit',name:uiText('Transit traffic'),buckets:data.transit_over_time||[]}]" /></ElTabPane>
+        <ElTabPane name="servers" :label="t('Traffic by server')"><TrafficChart v-model:hidden="hiddenServers" v-if="trafficTab === 'servers'" :buckets="data.node_traffic_series?.[0]?.buckets || []" :bucket="data.range.bucket" :servers="data.node_traffic_series || []" /></ElTabPane>
       </ElTabs>
       <ElSkeleton v-if="initialGroupLoading('traffic')" :rows="4" animated />
     </section>
@@ -119,7 +121,7 @@ onUnmounted(() => { clearTimeout(timer); clearTimeout(debounce); controller?.abo
         <ElTableColumn :label="t('Traffic')" min-width="85" align="right"><template #default="{ row }">{{ bytes(row.traffic_bytes) }}</template></ElTableColumn>
       </AppTable>
     </ElTabPane><ElTabPane name="downtime" :label="t('Downtime history')" lazy>
-      <DowntimeTimeline v-if="data.downtime?.length" :window="data.downtime[0]!.window" :rows="data.downtime" :loading="loading" :navigation="false"><template #heading /></DowntimeTimeline>
+      <DowntimeTimeline v-model:hidden="hiddenStates" v-if="data.downtime?.length" :window="data.downtime[0]!.window" :rows="data.downtime" :loading="loading" :navigation="false"><template #heading /></DowntimeTimeline>
       <ElEmpty v-else :description="t('No data')" :image-size="48" />
     </ElTabPane></ElTabs><ElSkeleton v-if="initialGroupLoading('servers')" :rows="4" animated /></section>
     <section class="dashboard-section"><ElTabs v-model="usersTab" :aria-busy="groupLoading.users" :class="{ 'group-loading': initialGroupLoading('users') }">

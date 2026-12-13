@@ -196,7 +196,7 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 			run := func(ctx context.Context, script string) (string, error) {
 				return agentprovisioning.RunPrivilegedSSH(ctx, conn, script)
 			}
-			out, err := run(ctx, managedweb.ProbeScript)
+			out, err := run(agentprovisioning.WithActionName(ctx, "Check shared Caddy configuration"), managedweb.ProbeScript)
 			if err != nil {
 				return err
 			}
@@ -212,10 +212,10 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 				if err != nil {
 					return err
 				}
-				if _, err := run(ctx, managedweb.PrepareScript); err != nil {
+				if _, err := run(agentprovisioning.WithActionName(ctx, "Prepare shared Caddy"), managedweb.PrepareScript); err != nil {
 					return err
 				}
-				if _, err := run(ctx, route); err != nil {
+				if _, err := run(agentprovisioning.WithActionName(ctx, "Apply Caddy site configuration"), route); err != nil {
 					return err
 				}
 			}

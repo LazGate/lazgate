@@ -116,3 +116,73 @@ func TestUserTrafficUsesAllConnectionsAndOnePeriod(t *testing.T) {
 		t.Fatalf("chart differs from totals: %+v %v", chart, err)
 	}
 }
+
+func TestClientTrafficScopeAndRetention(t *testing.T) {
+	testClientTrafficScopeAndRetention(t, openTargetSQLite(t))
+}
+func testClientTrafficScopeAndRetention(t *testing.T, s *SQLStore) {
+	if err := s.InitializeTelemetry(""); err != nil {
+		t.Fatal(err)
+	}
+	n := mustCreateNode(t, s, model.NodeTypeNativeHy2, "client-node")
+	inst, err := s.CreateNodeInstance(model.NodeInstance{NodeID: n.ID, Host: "192.0.2.9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().UTC().Truncate(time.Hour)
+	var owner util.UUID
+	for i, name := range []string{"client-stats-owner", "client-stats-other"} {
+		u := mustCreateUser(t, s, name)
+		if i == 0 {
+			owner = u.ID
+		}
+		for _, label := range []string{"phone", "tablet"} {
+			b, err := s.CreateConnectionBundle(testHysteriaBundle(u.ID, n.ID, label))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, offset := range []time.Duration{-time.Hour, 0, time.Minute, time.Hour} {
+				from := start.Add(offset).UnixMilli()
+				_, _, err = s.ApplyUsageRecords(util.New(), inst.ID, []model.UsageRecord{{ConnectionID: b.Connection.ID, FromMS: from, ToMS: from + 1000, TXBytes: 3, RXBytes: int64(7 + i)}})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	check := func() {
+		points, err := s.ClientTraffic(t.Context(), owner, start.UnixMilli(), start.Add(time.Hour).UnixMilli(), 3600000)
+		if err != nil || len(points) != 2 {
+			t.Fatalf("traffic: %+v %v", points, err)
+		}
+		for _, p := range points {
+			if p.RX != 14 || p.TX != 6 || p.Bucket != 0 || p.GroupID.IsZero() {
+				t.Fatalf("wrong totals %+v", p)
+			}
+		}
+	}
+	check()
+	drainTraffic(t, s, start.Add(2*time.Hour))
+	check()
+	cleanup := func(days int) {
+		t.Helper()
+		for range 100 {
+			count, err := s.CleanupTelemetryBatch(t.Context(), start.Add(time.Duration(days)*24*time.Hour))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if count == 0 {
+				return
+			}
+		}
+		t.Fatal("cleanup did not finish")
+	}
+	cleanup(16)
+	check()
+	cleanup(16)
+	check()
+	cleanup(32)
+	if rows, err := s.ClientTraffic(t.Context(), owner, start.UnixMilli(), start.Add(time.Hour).UnixMilli(), 3600000); err != nil || len(rows) != 0 {
+		t.Fatal(rows, err)
+	}
+}

@@ -15,6 +15,7 @@ export function orderedRepresentations(items: ClientRepresentation[]) {
 export interface ClientConnection { connection: { id: string; node_id: string; name: string; protocol: string; desired_status: string; applied_status: string; pending: boolean }; node: { id: string; name: string; region?: string } }
 export interface ClientProfile { id: string; group_id?: string; client: string; status: string; slug: string; name: string; description?: string }
 export interface ClientSummary {
+  sessions?: Record<string,number>;
   connection_groups: { id: string; name: string; connection_ids: string[] }[];
   user: { id: string; username: string; display_name: string };
   representation_errors?: Record<string, string>; representations?: Record<string, ClientRepresentation[]>; connections: ClientConnection[]; profiles: ClientProfile[];

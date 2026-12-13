@@ -40,10 +40,11 @@ apt-get update -qq
 apt-get install --no-install-recommends -y ca-certificates curl dkms build-essential linux-headers-generic kmod
 kernel=$(find /usr/src -maxdepth 1 -name 'linux-headers-*-generic' -printf '%f\n' | sort -V | tail -1)
 kernel=${kernel#linux-headers-}
-mkdir -p /tmp/bin
-printf '#!/bin/sh\nif test "$1" = -r; then echo "%s"; else /usr/bin/uname "$@"; fi\n' "$kernel" >/tmp/bin/uname
-chmod 755 /tmp/bin/uname
-export PATH=/tmp/bin:$PATH
+# dpkg maintainer scripts reset PATH, so simulate the booted Ubuntu kernel
+# at the normal uname path inside this disposable container.
+mv /usr/bin/uname /usr/bin/uname.fixture-real
+printf '#!/bin/sh\nif test "$1" = -r; then echo "%s"; else /usr/bin/uname.fixture-real "$@"; fi\n' "$kernel" >/usr/bin/uname
+chmod 755 /usr/bin/uname
 mkdir -p /tmp/stage-fixture
 cd /tmp/stage-fixture
 `

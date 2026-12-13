@@ -65,17 +65,33 @@ export function reviewValues(protocol: keyof typeof schema, input: SettingsModel
   return values;
 }
 export function configurationRows(view: Configuration) {
-  function flatten(value: SettingsModel) {
+  function flatten(value: SettingsModel, other: SettingsModel) {
     const rows = new Map<string, unknown>();
-    function visit(path: string, value: unknown) {
+    function visit(path: string, value: any, peer: any) {
+      if (Array.isArray(value)) {
+        const items = [...value, ...(Array.isArray(peer) ? peer : [])];
+        if (items.every(item => item === null || typeof item !== 'object')) {
+          rows.set(path,value);
+          return;
+        }
+        const identified = (list: any[]) => list.every(item => typeof item?.id === 'string' && item.id) &&
+          new Set(list.map(item => item.id)).size === list.length;
+        const byId = identified(value) && (!Array.isArray(peer) || identified(peer));
+        value.forEach((item,index) => {
+          const key = byId ? encodeURIComponent(item.id).replaceAll('.', '%2E') : index;
+          visit(path+'.'+key,item,byId && Array.isArray(peer) ? peer.find((p:any) => p.id === item.id) : peer?.[index]);
+        });
+        return;
+      }
       if (value !== null && typeof value === 'object' && Object.keys(value).length) {
-        for (const [k,v] of Object.entries(value)) visit(path ? path+'.'+k : k, v);
-      } else if (path) rows.set(path, value);
+        for (const [k,v] of Object.entries(value)) visit(path ? path+'.'+k : k, v, peer?.[k]);
+      } else if (path && !(value && typeof value === 'object' && peer && typeof peer === 'object' && Object.keys(peer).length)) rows.set(path, value);
     }
-    visit('', value);
+    visit('', value, other);
     return rows;
   }
-  const requested = flatten(view.requested), reference = flatten(view.before ?? view.defaults ?? {});
+  const baseline = view.before ?? view.defaults ?? {};
+  const requested = flatten(view.requested, baseline), reference = flatten(baseline,view.requested);
   const keys = view.before ? new Set([...requested.keys(), ...reference.keys()]) : requested.keys();
   return [...keys].map(path => {
     const value = requested.get(path), before = reference.get(path);

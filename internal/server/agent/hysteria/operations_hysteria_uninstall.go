@@ -25,6 +25,7 @@ type HysteriaUninstaller interface {
 
 type HysteriaUninstallHandler struct {
 	Uninstaller HysteriaUninstaller
+	ReleaseDDNS func(context.Context, util.UUID) error
 }
 
 type HysteriaUninstallPayload struct {
@@ -65,6 +66,9 @@ func (h HysteriaUninstallHandler) Handle(ctx context.Context, msg transportstore
 	}
 
 	if err := h.Uninstaller.ExecuteHysteriaUninstallStep(ctx, msg.Type, payload.State); err != nil {
+		if errors.Is(err, provisioning.ErrCleanupIntervention) {
+			return agentoperations.Result{Status: transportstore.StatusFailed, PublicReason: err.Error(), KeepOperationLock: true}, nil
+		}
 		if errors.Is(err, provisioning.ErrScriptArgumentLimit) {
 			return agentoperations.Result{Status: transportstore.StatusFailed, PublicReason: "Команда очистки превышает ограничение ОС на размер аргументов. Требуется исправление исполнителя; автоматический повтор той же команды не поможет."}, nil
 		}
@@ -75,6 +79,9 @@ func (h HysteriaUninstallHandler) Handle(ctx context.Context, msg transportstore
 	}
 	if msg.Type == StepTypeUninstallAdopt {
 		return agentoperations.Result{Status: transportstore.StatusApplied, Events: []model.Event{hysteriaUninstallEvent(payload.OperationID, payload.State, eventPrefix+".done", "Установка принята в механизм очистки. Удаление не выполнялось.")}}, nil
+	}
+	if err := h.releaseReservation(ctx, msg.Type, payload.State.NodeID); err != nil {
+		return agentoperations.Result{}, err
 	}
 	return agentoperations.Result{
 		Status:                transportstore.StatusApplied,
@@ -111,4 +118,19 @@ func hysteriaRemovalMessage(done bool) string {
 		return "Очистка VPN на VPS завершена. Регистрация ноды сохранена."
 	}
 	return "Не удалось очистить VPN на VPS. Регистрация ноды сохранена."
+}
+
+func (h HysteriaUninstallHandler) releaseReservation(ctx context.Context, step string, node util.UUID) error {
+	if step != StepTypeUninstallCleanup || h.ReleaseDDNS == nil {
+		return nil
+	}
+	return h.ReleaseDDNS(ctx, node)
+}
+
+func (h HysteriaUninstallHandler) CompleteWithoutDelivery(ctx context.Context, msg transportstore.Message) error {
+	var payload HysteriaUninstallPayload
+	if err := json.Unmarshal(msg.Payload, &payload); err != nil {
+		return err
+	}
+	return h.releaseReservation(ctx, msg.Type, payload.State.NodeID)
 }

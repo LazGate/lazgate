@@ -31,8 +31,10 @@ func verifyTargetPaths(ctx context.Context, run RunCommand, components []string,
 		return e
 	}
 	defer func() {
+		_, idle := err.(*hostfirewall.UnobservedTraffic)
+		details.TrafficUnobserved = enrollIdle && idle && ctx.Value(actionContextKey{}) != nil && ctx.Value(observationOnlyKey{}) != true
 		journalErr := finish(err)
-		if _, idle := err.(*hostfirewall.UnobservedTraffic); enrollIdle && idle && ctx.Value(actionContextKey{}) != nil && ctx.Value(observationOnlyKey{}) != true {
+		if details.TrafficUnobserved {
 			err = journalErr
 			return
 		}

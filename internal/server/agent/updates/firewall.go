@@ -205,7 +205,7 @@ func confirmHostFirewall(ctx context.Context, node util.UUID, p Plan, run provis
 	if node.IsZero() || verifyPaths == nil || (p.Inventory.UFWMode != firewall.UFWAbsent && review.RecoveryBaseline == "") {
 		return fmt.Errorf("incomplete UFW confirmation plan")
 	}
-	phase, err := control(ctx, "ufw-stage")
+	phase, err := control(provisioning.WithActionName(ctx, "Prepare UFW rules and rollback"), "ufw-stage")
 	if err != nil || phase == "confirmed" {
 		return err
 	}
@@ -269,7 +269,7 @@ func confirmHostFirewall(ctx context.Context, node util.UUID, p Plan, run provis
 		if err := verifyRules(firewall.UFWInactive); err != nil {
 			return rollback(err)
 		}
-		phase, err = control(ctx, "ufw-enable")
+		phase, err = control(provisioning.WithActionName(ctx, "Enable UFW on the server"), "ufw-enable")
 		if err != nil {
 			return rollback(err)
 		}
@@ -305,7 +305,7 @@ func confirmHostFirewall(ctx context.Context, node util.UUID, p Plan, run provis
 	if err := hostfirewall.VerifyExistingProxyTraffic(ctx, run, requirements); err != nil {
 		return rollback(err)
 	}
-	phase, err = control(ctx, "ufw-commit")
+	phase, err = control(provisioning.WithActionName(ctx, "Commit verified UFW rules"), "ufw-commit")
 	if err != nil {
 		return rollback(err)
 	}

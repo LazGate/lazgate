@@ -2,11 +2,12 @@ package hysteriasettings
 
 import (
 	"errors"
-	"laz/internal/common/domainname"
 	"net"
 	"strconv"
 
 	"gopkg.in/yaml.v3"
+
+	"laz/internal/common/domainname"
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
 )
@@ -21,7 +22,31 @@ func CascadeClient(c model.Hysteria2NodeConfig, id util.UUID, m model.Hysteria2C
 	if err != nil {
 		return "", err
 	}
-	client := map[string]any{"server": net.JoinHostPort(host, strconv.Itoa(c.EndpointPort)), "auth": id.String() + ":" + m.Password, "lazy": false, "tls": map[string]any{"sni": host}}
+	settings, err := Settings(c)
+	if err != nil {
+		return "", err
+	}
+	// The embedded client accepts only the client-side subset of server QUIC.
+	// In particular maxIncomingStreams, bandwidth and keepalive are not inherited.
+	q := settings.QUIC
+	client := map[string]any{
+		"server": net.JoinHostPort(host, strconv.Itoa(c.EndpointPort)),
+		"auth":   id.String() + ":" + m.Password,
+		"lazy":   false,
+		"tls":    map[string]any{"sni": host},
+		"quic": map[string]any{
+			"initStreamReceiveWindow": q.InitStreamReceiveWindow,
+			"maxStreamReceiveWindow":  q.MaxStreamReceiveWindow,
+			"initConnReceiveWindow":   q.InitConnReceiveWindow,
+			"maxConnReceiveWindow":    q.MaxConnReceiveWindow,
+			"maxIdleTimeout":          q.MaxIdleTimeout,
+			"disablePathMTUDiscovery": q.DisablePathMTUDiscovery,
+		},
+		"congestion": map[string]any{
+			"type":       settings.Congestion.Type,
+			"bbrProfile": settings.Congestion.BBRProfile,
+		},
+	}
 	if c.ObfsEnabled {
 		typ := c.ObfsType
 		if typ == "" {

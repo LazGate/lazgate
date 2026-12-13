@@ -5,8 +5,9 @@ import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from '@shared/i18n';
 import { ElAlert, ElBadge, ElButton, ElConfigProvider, ElDrawer, ElDropdown, ElDropdownItem, ElDropdownMenu, ElIcon, ElMessage, ElPopover } from 'element-plus';
+import UserMenuLabel from '@shared/UserMenuLabel.vue';
 import PreferenceControls from '@shared/PreferenceControls.vue';
-import { ArrowDown, Bell, Connection, Warning, CircleClose, User } from '@element-plus/icons-vue';
+import { Bell, Connection, Warning, CircleClose } from '@element-plus/icons-vue';
 import { Menu as MenuIcon } from '@lucide/vue';
 import ConfirmDialog from '@shared/ConfirmDialog.vue';
 import { publicError } from '@shared/error';
@@ -64,7 +65,7 @@ onUnmounted(() => { desktopViewport?.removeEventListener('change', closeDesktopM
             <template #reference><ElBadge class="notification-badge" :value="session.unread.value" :hidden="!session.unread.value" :max="99"><ElButton text class="notification-bell" :icon="Bell" :aria-label="uiText('Notifications')" :title="uiText('Notifications')" /></ElBadge></template>
             <NotificationsPanel v-if="activity" @navigate="activity=false" />
           </ElPopover>
-          <ElDropdown trigger="click" @command="navigate"><ElButton class="user-menu" text :aria-label="session.principal.value?.name || t('Administrator')"><ElIcon class="admin-user-icon"><User /></ElIcon><span class="user-menu-name">{{ session.principal.value?.name || t("Administrator") }}</span><ElIcon><ArrowDown /></ElIcon></ElButton><template #dropdown><ElDropdownMenu><PreferenceControls menu :preferences="session.preferences.value" :save="session.savePreferences" /><ElDropdownItem command="licenses">{{ t("Component licenses") }}</ElDropdownItem><ElDropdownItem command="logout" divided>{{ t("Sign out") }}</ElDropdownItem></ElDropdownMenu></template></ElDropdown>
+          <ElDropdown trigger="click" @command="navigate"><ElButton class="user-menu" text :aria-label="session.principal.value?.name || t('Administrator')"><UserMenuLabel :name="session.principal.value?.name || t('Administrator')" /></ElButton><template #dropdown><ElDropdownMenu><PreferenceControls menu :preferences="session.preferences.value" :save="session.savePreferences" /><ElDropdownItem command="licenses">{{ t("Component licenses") }}</ElDropdownItem><ElDropdownItem command="logout" divided>{{ t("Sign out") }}</ElDropdownItem></ElDropdownMenu></template></ElDropdown>
         </div>
       </header>
       <ElDrawer v-model="mobileMenu" :title="name" direction="ltr" size="min(280px, 85vw)" class="admin-navigation-drawer" :modal-class="'admin-navigation-mask'">
@@ -96,8 +97,6 @@ onUnmounted(() => { desktopViewport?.removeEventListener('change', closeDesktopM
 .notification-badge { flex-shrink: 0; }
 .notification-bell { width: 44px; }
 .notification-badge :deep(.el-badge__content.is-fixed) { top: 2px; right: 0; transform: none; }
-.admin-navigation-header .user-menu-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
-.admin-navigation-header .admin-user-icon { margin: 0 8px 0 0; }
 @media (max-width: 760px) {
   .admin-navigation-header { padding: 0 12px; }
   .admin-navigation-header .brand, .admin-navigation-header .desktop-navigation { display: none; }

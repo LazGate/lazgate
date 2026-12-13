@@ -59,7 +59,7 @@ func recheckUFWPolicy(ctx context.Context, run RunCommand) error {
 	if accepted.EnableUFW {
 		script = firewall.InspectUFWFingerprint
 	}
-	out, err := run(ctx, script)
+	out, err := run(WithActionName(ctx, "Compare UFW policy with preflight"), script)
 	if err != nil {
 		return fmt.Errorf("повторное обследование UFW: %w", err)
 	}

@@ -22,7 +22,10 @@ export const problemSubject = (p: Problem) => p.kind === 'availability' ? format
   problem_cleanup: "Problem and notification history cleanup", node_monitor: "Server health monitoring", queue_worker: "Queue processing",
   queue_schedule: "Queue scheduling", queue_completion: "Saving command results",
 } as Record<string, string>)[p.subject] || p.subject) : p.subject;
-export const problemAdvice = (kind: string) => uiText(({
+export const problemAdvice = (kind: string, subject = '', detail = '') =>
+  kind === 'background' && subject === 'availability_monitor' && detail.startsWith('Globalping HTTP 400')
+    ? uiText('Globalping rejected the measurement request. Check the request parameters. The check will retry automatically.')
+    : uiText(({
   cascade_geoip: "The update will be retried automatically. Check the VPN server's access to GitHub and available disk space. Previous rules remain in use until the update is applied successfully.",
   availability: "Open availability details in the HTTPS section of the Administration page.",
   background: "The task will retry automatically. Check the failure details, database availability and free disk space.",

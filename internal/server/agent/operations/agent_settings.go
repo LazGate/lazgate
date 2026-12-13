@@ -20,7 +20,7 @@ const AgentSettingsCommandLifetime = 48 * time.Hour
 type AgentSettingsDeliveryStore interface {
 	PendingAgentSettings() ([]model.PendingAgentSettings, error)
 	MarkAgentSettingsScheduled(util.UUID, uint64) error
-	MarkAgentSettingsApplied(util.UUID, uint64) error
+	MarkAgentSettingsApplied(util.UUID, *cp.AgentSettings) error
 }
 type AgentSettingsJournal interface {
 	EnqueueAgentSettings(context.Context, queue.Message, model.PendingAgentSettings) error
@@ -37,7 +37,7 @@ func (h AgentSettingsHandler) CompleteWithoutDelivery(ctx context.Context, msg q
 	if err := json.Unmarshal(msg.Payload, &p); err != nil {
 		return err
 	}
-	return h.Store.MarkAgentSettingsApplied(p.InstallationID, p.Settings.Revision)
+	return h.Store.MarkAgentSettingsApplied(p.InstallationID, p.Settings)
 }
 
 // Called by the existing operation worker. A deterministic ID closes the cross-DB
@@ -96,7 +96,7 @@ func (h AgentSettingsHandler) Handle(ctx context.Context, msg queue.Message) (Re
 		}
 		return Result{Status: queue.StatusFailed, PublicReason: agentSettingsPublicError(ack.Error)}, nil
 	}
-	if err = h.Store.MarkAgentSettingsApplied(p.InstallationID, ack.AppliedRevision); err != nil {
+	if err = h.Store.MarkAgentSettingsApplied(p.InstallationID, p.Settings); err != nil {
 		return Result{}, err
 	}
 	return Result{ConfigurationEvidence: map[string]any{"applied": agentConfiguration(p)}, Status: queue.StatusApplied}, nil

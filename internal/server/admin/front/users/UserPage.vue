@@ -22,11 +22,13 @@ import { protocolLabel, userLabel, type User } from '../models';
 
 interface Overview { cascades?:{id:string;name:string;exit_id:string}[]; user: User; online: boolean; active_connections: number; last_seen_ms: number; totals: { tx_bytes: number; rx_bytes: number; total_bytes: number } }
 interface UserConnection { id: string; name: string; node_id: string; node_name: string; protocol: string; access: string; pending: boolean; error_id?: string; sessions: number }
-const TrafficChart = defineAsyncComponent(() => import('../dashboard/TrafficChart.vue'));
+const TrafficChart = defineAsyncComponent(() => import('@shared/TrafficChart.vue'));
 const session = inject(adminContext)!;
 const route = useRoute(), router = useRouter();
 const { t, locale } = useI18n();
 const id = computed(() => String(route.params.id));
+const hiddenTraffic = ref<string[]>([]);
+watch(id, () => { hiddenTraffic.value = [] });
 const overview = ref<Overview>(), tab = ref('traffic'), traffic = ref<TrafficBucket[]>([]), connections = ref<UserConnection[]>([]);
 const loading = ref(false), tabLoading = ref(false), busy = ref(false), error = ref(''), portal = ref(false);
 const confirmation = ref<{ title: string; message: string; confirm: string; action: () => Promise<void> }>();
@@ -121,7 +123,7 @@ onUnmounted(() => { controller?.abort(); tabController?.abort(); actions.abort()
       </section>
     </div>
     <ElTabs v-model="tab" :class="{ 'tab-loading': tabLoading }">
-      <ElTabPane name="traffic" :label="t('Traffic')"><TrafficChart v-if="tab === 'traffic'" :buckets="traffic" bucket="hour" /></ElTabPane>
+      <ElTabPane name="traffic" :label="t('Traffic')"><TrafficChart v-model:hidden="hiddenTraffic" v-if="tab === 'traffic'" :buckets="traffic" bucket="hour" /></ElTabPane>
       <ElTabPane name="connections" :label="t('Connections')" lazy>
         <AppTable :data="connections" row-key="id">
           <ElTableColumn prop="name" :label="t('Connection')" min-width="160" />

@@ -192,3 +192,18 @@ func (s *SecureStore) DeleteDDNS(ctx context.Context, id util.UUID) error {
 func (s *SecureStore) SetDefaultDDNS(ctx context.Context, id util.UUID) error {
 	return s.inner.SetDefaultDDNS(ctx, id)
 }
+
+// ReleaseUnregisteredDDNS runs after confirmed VPS cleanup. Registered nodes
+// keep their names. An unfinished provider mutation still owns its reservation.
+func (s *SQLStore) ReleaseUnregisteredDDNS(ctx context.Context, node util.UUID) error {
+	if node.IsZero() {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, s.rebind(`delete from ddns_hosts where node_id=?
+ and not exists(select 1 from nodes where id=ddns_hosts.node_id)
+ and not exists(select 1 from ddns_plans where name=ddns_hosts.name and active=TRUE)`), s.sqlArgs(node)...)
+	return err
+}
+func (s *SecureStore) ReleaseUnregisteredDDNS(ctx context.Context, node util.UUID) error {
+	return s.inner.ReleaseUnregisteredDDNS(ctx, node)
+}

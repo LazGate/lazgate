@@ -78,7 +78,26 @@ export function createAdminSession(prefix: string) {
     void refreshNotifications();
   }
 
+  const hidden = () => document.visibilityState === 'hidden';
+  let statusPoll: ReturnType<typeof setInterval> | undefined;
+  let statusUpdate: ReturnType<typeof setTimeout> | undefined;
+  function pauseStatus() {
+    clearInterval(statusPoll);
+    clearTimeout(statusUpdate);
+    statusUpdate = undefined;
+  }
+  // Coalesce bursts of journal events. If a request predates the event,
+  // fetch once more after it settles instead of losing the change.
+  function statusChanged() {
+    if (statusUpdate !== undefined || stopped || !source || hidden()) return;
+    statusUpdate = setTimeout(() => {
+      statusUpdate = undefined;
+      if (statusRequest) statusChanged();
+      else void loadStatus();
+    }, 1000);
+  }
   function loadStatus() {
+    if (!source || hidden()) return;
     if (statusRequest || stopped) return statusRequest;
     statusRequest = (async () => {
       try {
@@ -95,7 +114,7 @@ export function createAdminSession(prefix: string) {
 
   function schedule(delay?: number) {
     clearTimeout(timer);
-    if (stopped || document.visibilityState === 'hidden') return;
+    if (stopped || hidden()) return;
     const due = Date.parse(localStorage.getItem(`laz_admin_refresh_after:${prefix}`) || '');
     if (delay === undefined && !Number.isFinite(due)) return;
     timer = setTimeout(() => { void refresh() }, delay ?? Math.max(1000, due - Date.now()));
@@ -126,7 +145,7 @@ export function createAdminSession(prefix: string) {
         if (typeof event.id !== 'string' || seenOperations.has(event.id)) return;
         seenOperations.add(event.id);
         if (seenOperations.size > 200) seenOperations.delete(seenOperations.values().next().value!);
-        operationsRevision.value++; revision.value++;
+        operationsRevision.value++; revision.value++; statusChanged();
         operationChannel?.postMessage({ type: 'operations.changed' });
         if (event.payload?.notify && event.message) {
           notify(eventText(event));
@@ -136,12 +155,15 @@ export function createAdminSession(prefix: string) {
       if (typeof event.id !== 'string' || typeof event.message !== 'string' || seenEvents.has(event.id)) return;
       seenEvents.add(event.id);
       if (seenEvents.size > 200) seenEvents.delete(seenEvents.values().next().value!);
-      if (['node', 'user', 'connection', 'hysteria_install', 'awg_install'].includes(event.entity_type)) revision.value++;
+      if (['node', 'user', 'connection', 'hysteria_install', 'awg_install', 'masque_install'].includes(event.entity_type)) {
+        revision.value++;
+        statusChanged();
+      } else if (event.type === 'node.restart.changed' || event.type === 'settings.operation.changed') statusChanged();
     } catch { /* Ignore malformed events; EventSource handles reconnects. */ }
   }
   function connectEvents() {
     clearTimeout(eventsRetry);
-    if (stopped || document.visibilityState === 'hidden') return;
+    if (stopped || hidden()) return;
     source?.close();
     source = new EventSource(`${prefix}/api/v1/events`);
     const current = source;
@@ -163,12 +185,18 @@ export function createAdminSession(prefix: string) {
     };
   }
   async function visible() {
+    pauseStatus();
     clearTimeout(eventsRetry);
     clearTimeout(timer); source?.close(); source = undefined;
-    if (document.visibilityState === 'hidden' || stopped || !ready.value) return;
+    if (hidden() || stopped || !ready.value) return;
     const due = Date.parse(localStorage.getItem(`laz_admin_refresh_after:${prefix}`) || '');
     if (due && due <= Date.now()) await refresh();
-    if (!stopped) { schedule(); connectEvents(); revision.value++; await loadStatus() }
+    if (stopped || hidden()) return;
+    schedule(); connectEvents(); revision.value++;
+    clearInterval(statusPoll);
+    statusPoll = setInterval(() => { void loadStatus() }, 30000);
+    if (statusRequest) statusChanged();
+    await loadStatus();
   }
   function storageChanged(event: StorageEvent) {
     if (event.key === null || event.key === `laz_admin_csrf:${prefix}`) {
@@ -190,7 +218,7 @@ export function createAdminSession(prefix: string) {
     if (typeof BroadcastChannel !== 'undefined' && payload.principal.identity_id) {
       operationChannel = new BroadcastChannel(`laz-operations:${prefix}:${payload.principal.identity_id}`);
       operationChannel.onmessage = event => {
-        if (event.data?.type === 'operations.changed') { operationsRevision.value++; revision.value++ }
+        if (event.data?.type === 'operations.changed') { operationsRevision.value++; revision.value++; statusChanged() }
         if (event.data?.type === 'notifications.changed') notificationsChanged(false);
       };
     }
@@ -202,7 +230,7 @@ export function createAdminSession(prefix: string) {
     window.addEventListener('pageshow', visible);
     await visible();
   }
-  function suspend() { clearTimeout(timer); clearTimeout(eventsRetry); source?.close(); source = undefined }
+  function suspend() { pauseStatus(); clearTimeout(timer); clearTimeout(eventsRetry); source?.close(); source = undefined }
   function stop() {
     stopped = true; suspend(); clearTimeout(toastTimer); statusController.abort();
     operationChannel?.close(); operationChannel = undefined;

@@ -10,5 +10,6 @@ type PendingAgentSettings struct {
 	NodeID         util.UUID
 	NodeName       string
 	NodeType       NodeType
+	Previous       *cp.AgentSettings `json:",omitempty"`
 	Settings       *cp.AgentSettings
 }

@@ -45,10 +45,49 @@ it('keeps the previous failed cleanup run collapsed when a retry appears', async
     operation.value={...operation.value,state:'running',actions:[first,command,{...first,id:'two',step:'cleanup.account.two',state:'running',started_at_ms:2000,finished_at_ms:0}]};
     await nextTick();
     expect(details.open).toBe(false);
-    expect(host.querySelectorAll<HTMLDetailsElement>('li.active > details')[1]!.open).toBe(true);
+    expect(host.querySelectorAll<HTMLDetailsElement>('li.active > details')[0]!.open).toBe(true);
     details.querySelector('summary')!.click();
     await nextTick();
     expect(details.open).toBe(true);
     expect(details.textContent).toContain('PID 314 (sleep)');
   } finally {app.unmount()}
+});
+
+it('collapses the children of server preparation and restores them on expansion', async()=>{
+ const operation=ref<Operation>({id:'op',node_id:'node',node_name:'Fi',kind:'amneziawg.install',state:'failed',current_step:'awg.install.prepare',started_at_ms:1,planned_steps:['awg.install.dns','awg.install.prepare']});
+ const host=document.createElement('div');
+ const app=createApp(()=>h(OperationProgress,{operation:operation.value}));
+ app.mount(host);
+ try {
+   const summary=Array.from(host.querySelectorAll('summary')).find(el=>el.textContent==='Подготовка сервера')!;
+   expect(host.querySelectorAll('li.nested')).toHaveLength(4);
+   summary.click();
+   await nextTick();
+   operation.value={...operation.value};
+   await nextTick();
+   expect(host.querySelectorAll('li.nested')).toHaveLength(0);
+   expect(host.textContent).toContain('Создание DNS-записей');
+   summary.click();
+   await nextTick();
+   expect(host.querySelectorAll('li.nested')).toHaveLength(4);
+ } finally {app.unmount()}
+});
+
+it('shows only the latest shared cleanup failure and omits the outer script transcript', async()=>{
+ const first={id:'a',kind:'cleanup_stage',step:'cleanup.shared.a',name:'shared',state:'failed',executor:'root',started_at_ms:10,finished_at_ms:20,output:'first failure'};
+ const second={...first,id:'b',step:'cleanup.shared.b',started_at_ms:30,finished_at_ms:40,output:'second failure'};
+ const operation:Operation={id:'op',node_id:'n',node_name:'Fi',kind:'vpn.cleanup',state:'failed',started_at_ms:1,current_step:'hysteria.uninstall.cleanup',
+ actions:[{...first,id:'root',kind:'ssh.script',step:'hysteria.uninstall.cleanup',started_at_ms:1,output:'outer transcript'},first,second]};
+ const host=document.createElement('div');
+ const app=createApp(()=>h(OperationProgress,{operation}));
+ app.mount(host);
+ try {
+   const attempts=host.querySelectorAll<HTMLDetailsElement>('li.error > details');
+   expect([...attempts].map(a=>a.open)).toEqual([false,true]);
+   expect(host.textContent).not.toContain('outer transcript');
+   expect(host.querySelectorAll('.operation-steps > li')).toHaveLength(5);
+   attempts[0]!.querySelector('summary')!.click();
+   await nextTick();
+   expect(attempts[0]!.open).toBe(true);
+ } finally {app.unmount()}
 });

@@ -21,6 +21,7 @@ func (a *App) Mount(router chi.Router) {
 		r.With(a.rateLimits.LimitByIP(a.rateLimits.UserLoginPerMinute)).HandleFunc("/auth/refresh", a.refresh)
 		r.With(a.rateLimits.LimitByIP(a.rateLimits.RecoveryPerMinute)).HandleFunc("/recover", a.recover)
 		r.HandleFunc("/logout", a.logout)
+		r.Get("/session/traffic", a.sessionTraffic)
 		r.HandleFunc("/session/configs", a.sessionConfigs)
 		r.HandleFunc("/session/preferences", a.userPreferences)
 		r.With(a.rateLimits.LimitByIP(a.rateLimits.MutationsPerMinute)).HandleFunc("/session/connections", a.sessionConnections)

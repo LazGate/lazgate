@@ -69,7 +69,7 @@ onMounted(load); onUnmounted(() => { controller.abort(); revokeImages(); result.
     <div class="client-config-actions">
       <ElButton v-if="result?.import_url" tag="a" :href="result.import_url" :icon="Link">{{ uiText('Open') }}</ElButton>
       <ElButton :icon="CopyDocument" :disabled="!value" @click="copy">{{ uiText('Copy') }}</ElButton>
-      <ElButton v-if="representation.download && !groupID" :disabled="!result" :icon="Download" @click="download">{{ uiText('Download') }} .{{ extension }}</ElButton>
+      <ElButton v-if="representation.download && !representation.subscription && !groupID" :disabled="!result" :icon="Download" @click="download">{{ uiText('Download') }} .{{ extension }}</ElButton>
       <ElButton v-if="error" @click="load">{{ uiText('Retry') }}</ElButton>
     </div>
     <pre v-if="copyFailed" class="manual-copy" tabindex="0">{{ value }}</pre>

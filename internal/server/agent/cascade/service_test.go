@@ -44,7 +44,7 @@ func TestCascadeLifecycleAllProtocols(t *testing.T) {
 					t.Fatal(e)
 				}
 				if kind == model.NodeTypeNativeHy2 {
-					_, e = st.CreateHysteria2NodeConfig(model.Hysteria2NodeConfig{NodeID: n.ID, EndpointHost: name + ".example.com", EndpointPort: 443})
+					_, e = st.CreateHysteria2NodeConfig(model.Hysteria2NodeConfig{NodeID: n.ID, EndpointHost: name + ".example.com", EndpointPort: 443, SettingsJSON: `{"quic":{"maxIdleTimeout":"42s"}}`})
 				}
 				if kind == model.NodeTypeNativeAmneziaWG {
 					_, e = st.CreateAmneziaWGNodeConfig(model.AmneziaWGNodeConfig{NodeID: n.ID, EndpointHost: name + ".example.com", EndpointPort: 51820, ServerPrivateKey: "private", ServerPublicKey: "public", ServerIPv4: subnet + "1", ClientIPv4CIDR: subnet + "0/24", FirstClientIPv4: subnet + "2", LastClientIPv4: subnet + "254", HeaderProtectionKey: base64.StdEncoding.EncodeToString(make([]byte, 32)), JC: 4, JMin: 40, JMax: 70, S1: 12, S2: 12, S3: 12, S4: 12, H1: "1", H2: "2", H3: "3", H4: "4", PersistentKeepalive: 25})
@@ -137,6 +137,9 @@ func TestCascadeLifecycleAllProtocols(t *testing.T) {
 			createRequest.CascadeID = util.New()
 			createRequest.Name = "Entry to exit"
 			first := run(createRequest)
+			if typ == model.NodeTypeNativeHy2 && !strings.Contains(strings.Join(scripts, "\n"), "maxIdleTimeout: 42s") {
+				t.Fatal("initial cascade did not inherit exit QUIC settings")
+			}
 			state, e := raw.CascadeState(ctx)
 			if e != nil || len(state.Links) != 1 || len(state.Memberships) != 1 {
 				t.Fatal(state, e)
@@ -245,8 +248,33 @@ func TestCascadeLifecycleAllProtocols(t *testing.T) {
 				if e != nil {
 					t.Fatal(e)
 				}
+				// A server-only change must not restart any related tunnel.
+				unrelated := before
+				unrelated.SettingsJSON = `{"quic":{"maxIdleTimeout":"42s","maxIncomingStreams":4096}}`
+				noChange := operations.SettingsUpdate{OperationID: util.New(), NodeID: b.ID, Hysteria: &unrelated, PreviousHysteria: &before}
+				if err := svc.PrepareSettings(ctx, &noChange); err != nil || len(noChange.Related) != 0 {
+					t.Fatalf("unrelated change planned tunnel update: %v", err)
+				}
+				for _, change := range []string{
+					`{"quic":{"initStreamReceiveWindow":4194304,"maxIdleTimeout":"42s"}}`,
+					`{"quic":{"maxStreamReceiveWindow":16777216,"maxIdleTimeout":"42s"}}`,
+					`{"quic":{"initConnReceiveWindow":16777216,"maxIdleTimeout":"42s"}}`,
+					`{"quic":{"maxConnReceiveWindow":33554432,"maxIdleTimeout":"42s"}}`,
+					`{"quic":{"maxIdleTimeout":"60s"}}`,
+					`{"quic":{"maxIdleTimeout":"42s","disablePathMTUDiscovery":true}}`,
+					`{"quic":{"maxIdleTimeout":"42s"},"congestion":{"type":"reno"}}`,
+					`{"quic":{"maxIdleTimeout":"42s"},"congestion":{"bbrProfile":"aggressive"}}`,
+				} {
+					changed := before
+					changed.SettingsJSON = change
+					plan := operations.SettingsUpdate{OperationID: util.New(), NodeID: b.ID, Hysteria: &changed, PreviousHysteria: &before}
+					if err := svc.PrepareSettings(ctx, &plan); err != nil || len(plan.Related) != 1 || !plan.Related[0].UpdateTunnel || plan.Related[0].UpdateRouting {
+						t.Fatalf("incorrect tunnel plan for %s: %v", change, err)
+					}
+				}
 				after := before
 				after.EndpointPort++
+				after.SettingsJSON = `{"quic":{"maxIdleTimeout":"55s"},"congestion":{"bbrProfile":"aggressive"}}`
 				settings.Hysteria, settings.PreviousHysteria = &after, &before
 			} else {
 				before, e := st.GetAmneziaWGNodeConfig(b.ID)
@@ -277,6 +305,12 @@ func TestCascadeLifecycleAllProtocols(t *testing.T) {
 				}
 				if e = svc.RelatedSettings(ctx, settings, step); e != nil {
 					t.Fatal(step, e)
+				}
+			}
+			if exitType == model.NodeTypeNativeHy2 {
+				applied := strings.Join(scripts, "\n")
+				if !strings.Contains(applied, "maxIdleTimeout: 55s") || !strings.Contains(applied, "bbrProfile: aggressive") {
+					t.Fatal("tunnel update used stale exit settings")
 				}
 			}
 			if exitType == model.NodeTypeNativeAmneziaWG && !strings.Contains(strings.Join(scripts, "\n"), "--keep-guard-on-error reapply") {

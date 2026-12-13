@@ -11,7 +11,9 @@ import (
 
 	"laz/internal/agent/hysteria/native"
 	hyconfig "laz/internal/common/protocol/hysteria/config"
+	"laz/internal/common/util"
 	"laz/internal/server/agent/common/cascade"
+	"laz/internal/server/common/model"
 )
 
 // Exercises the actual pinned fork, including its embedded client and ACL parser.
@@ -39,14 +41,20 @@ func TestCascadeHysteriaDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	id := util.New()
+	outgoing, err := CascadeClient(model.Hysteria2NodeConfig{EndpointHost: "127.0.0.1", EndpointPort: 24443,
+		SettingsJSON: `{"quic":{"initStreamReceiveWindow":4194304,"maxStreamReceiveWindow":16777216,"initConnReceiveWindow":16777216,"maxConnReceiveWindow":33554432,"maxIdleTimeout":"45s","disablePathMTUDiscovery":true},"congestion":{"type":"bbr","bbrProfile":"aggressive"}}`}, id, model.Hysteria2ConnectionMaterial{Password: "exit-pass"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	files := map[string]string{
 		"source.yaml":   string(rendered),
-		"exit.yaml":     strings.ReplaceAll(strings.ReplaceAll(base, "24444", "24443"), "client-pass", "exit-pass"),
-		"outgoing.yaml": "server: 127.0.0.1:24443\nauth: exit-pass\nlazy: false\ntls:\n  insecure: true\n",
+		"exit.yaml":     strings.ReplaceAll(strings.ReplaceAll(base, "24444", "24443"), "client-pass", id.String()+":exit-pass"),
+		"outgoing.yaml": outgoing,
 		"client.yaml":   "server: 192.0.2.1:24444\nauth: client-pass\ntls:\n  insecure: true\n",
 	}
 	var script strings.Builder
-	script.WriteString("set -eu\nopenssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/key.pem -out /tmp/cert.pem -subj /CN=localhost -days 1 >/dev/null 2>&1\n")
+	script.WriteString("set -eu\nopenssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/key.pem -out /tmp/cert.pem -subj /CN=localhost -addext subjectAltName=IP:127.0.0.1 -days 1 >/dev/null 2>&1\n")
 	for name, value := range files {
 		script.WriteString("printf '%s' '" + base64.StdEncoding.EncodeToString([]byte(value)) + "' | base64 -d > /tmp/" + name + "\n")
 	}
@@ -66,7 +74,7 @@ openssl s_server -accept 28080 -cert /tmp/cert.pem -key /tmp/key.pem -www >/tmp/
 hysteria server -c /tmp/exit.yaml >/tmp/exit.log 2>&1 &
 exit_pid=$!
 sleep 1
-hysteria server -c /tmp/source.yaml --client-config /tmp/outgoing.yaml >/tmp/source.log 2>&1 &
+SSL_CERT_FILE=/tmp/cert.pem hysteria server -c /tmp/source.yaml --client-config /tmp/outgoing.yaml >/tmp/source.log 2>&1 &
 ready=0
 for i in $(seq 1 15); do
  if ip netns exec hy-client timeout 3 hysteria -c /tmp/client.yaml ping 127.0.0.1:28080 >/tmp/ping.log 2>&1; then ready=1; break; fi

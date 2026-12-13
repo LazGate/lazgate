@@ -12,6 +12,7 @@ import (
 
 	clientsvc "laz/internal/server/client"
 	"laz/internal/server/common/access"
+	"laz/internal/server/common/connections"
 	"laz/internal/server/common/model"
 
 	httpx "laz/internal/server/common/web"
@@ -272,6 +273,12 @@ func (a *App) sessionConfigs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	policy := a.clientSelfService.EffectivePolicy(ctx.User.ID)
+	online, _, err := connections.Activity(a.store, ctx.User.ID, summary.Connections, time.Now())
+	if err != nil {
+		httpx.StoreError(w, err)
+		return
+	}
+	payload["sessions"] = online
 	payload["policy"] = EffectivePolicyItem(policy)
 	payload["nodes"] = a.allowedNodeViews(policy)
 	payload["pin_enabled"] = true

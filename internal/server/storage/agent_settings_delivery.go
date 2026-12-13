@@ -35,7 +35,7 @@ func (s *SQLStore) PendingAgentSettings() ([]model.PendingAgentSettings, error) 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.query(`select d.installation_id,i.node_id,n.type,n.name from agent_settings_delivery d join agent_installations a on a.id=d.installation_id join node_instances i on i.id=a.node_instance_id join nodes n on n.id=i.node_id where d.scheduled_revision < ? and a.status='active' and i.status='active' and n.status='active'`, v.Revision)
+	rows, err := s.query(`select d.installation_id,i.node_id,n.type,n.name,d.applied_revision,d.bootstrap_payload,coalesce(d.applied_payload,'') from agent_settings_delivery d join agent_installations a on a.id=d.installation_id join node_instances i on i.id=a.node_instance_id join nodes n on n.id=i.node_id where d.scheduled_revision < ? and a.status='active' and i.status='active' and n.status='active'`, v.Revision)
 	if err != nil {
 		return nil, err
 	}
@@ -43,12 +43,24 @@ func (s *SQLStore) PendingAgentSettings() ([]model.PendingAgentSettings, error) 
 	var out []model.PendingAgentSettings
 	for rows.Next() {
 		var p model.PendingAgentSettings
-		var typ string
-		if err = rows.Scan(&p.InstallationID, &p.NodeID, &typ, &p.NodeName); err != nil {
+		var typ, bootstrap, applied string
+		var revision uint64
+		if err = rows.Scan(&p.InstallationID, &p.NodeID, &typ, &p.NodeName, &revision, &bootstrap, &applied); err != nil {
 			return nil, err
 		}
 		p.NodeType = model.NodeType(typ)
 		p.Settings = v
+		raw := applied
+		if raw == "" {
+			raw = bootstrap
+		}
+		previous, err := protocol.DecodeAgentSettings([]byte(raw))
+		if err != nil {
+			return nil, err
+		}
+		if revision == 0 || previous.Revision == revision {
+			p.Previous = previous
+		}
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -57,8 +69,15 @@ func (s *SQLStore) MarkAgentSettingsScheduled(id util.UUID, revision uint64) err
 	_, err := s.exec(`update agent_settings_delivery set scheduled_revision=? where installation_id=? and scheduled_revision<?`, revision, id, revision)
 	return err
 }
-func (s *SQLStore) MarkAgentSettingsApplied(id util.UUID, revision uint64) error {
-	_, err := s.exec(`update agent_settings_delivery set applied_revision=? where installation_id=? and applied_revision<?`, revision, id, revision)
+func (s *SQLStore) MarkAgentSettingsApplied(id util.UUID, settings *cp.AgentSettings) error {
+	if err := protocol.ValidateAgentSettings(settings); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	_, err = s.exec(`update agent_settings_delivery set applied_revision=?,applied_payload=? where installation_id=? and applied_revision<=?`, settings.Revision, string(raw), id, settings.Revision)
 	return err
 }
 func (s *SecureStore) PrepareAgentSettings(id util.UUID) (*cp.AgentSettings, error) {
@@ -70,6 +89,6 @@ func (s *SecureStore) PendingAgentSettings() ([]model.PendingAgentSettings, erro
 func (s *SecureStore) MarkAgentSettingsScheduled(id util.UUID, r uint64) error {
 	return s.inner.MarkAgentSettingsScheduled(id, r)
 }
-func (s *SecureStore) MarkAgentSettingsApplied(id util.UUID, r uint64) error {
+func (s *SecureStore) MarkAgentSettingsApplied(id util.UUID, r *cp.AgentSettings) error {
 	return s.inner.MarkAgentSettingsApplied(id, r)
 }

@@ -12,6 +12,7 @@ import { adminContext } from '../context';
 import { publicError } from '@shared/error';
 import { APIError } from '@shared/api';
 import serverDiagnostics from '@shared/locales/serverDiagnostics.json';
+import installDefaults from '../../../agent/operations/configview/installation-defaults.json';
 import ConfigurationView from '../settings/ConfigurationView.vue';
 import {reviewValues} from '../settings/configuration';
 import ConfirmDialog from '@shared/ConfirmDialog.vue';
@@ -78,7 +79,7 @@ const reviewProtocol = awg ? 'amneziawg' : masque ? 'masque' : 'hysteria2';
 const configuration = computed(() => ({
  version:1, kind:reviewProtocol+'.install', name:identity.node_name,
  requested:reviewValues(reviewProtocol,{...installPayload(protocol, identity, draft.value, allowUpgrade.value), region:geo.region.value, enable_ufw:enableUFW.value, ddns:ddnsPayload(address.value)}),
- defaults:reviewValues(reviewProtocol,{...installPayload(protocol,{...identity,ssh_host:'',ssh_port:22,bootstrap_user:'root',bootstrap_password:'',region:''},baseline,undefined),enable_ufw:false,ddns:null})
+ defaults:{...reviewValues(reviewProtocol,installPayload(protocol,identity,baseline,undefined)),...installDefaults}
 }));
 async function loadInstallationInput() {
  if (!installationID) return;

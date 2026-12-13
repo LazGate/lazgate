@@ -51,9 +51,9 @@ func (c *Client) InstallAgent(ctx context.Context, conn *ssh.Client, input agent
 	if err := agentprovisioning.ValidateAgentServerTrustMaterial(input.ServerCAPEM); err != nil {
 		return err
 	}
-	if _, err := c.runSSH(ctx, conn, RenderAgentInstallScript(input)); err != nil {
+	if _, err := c.runSSH(agentprovisioning.WithActionName(ctx, "Install agent files and service"), conn, RenderAgentInstallScript(input)); err != nil {
 		return c.SafeError(err)
 	}
-	_, err := c.runSSH(ctx, conn, agentprovisioning.AgentActivationScript(AgentBinaryName))
+	_, err := c.runSSH(agentprovisioning.WithActionName(ctx, "Activate the agent service"), conn, agentprovisioning.AgentActivationScript(AgentBinaryName))
 	return c.SafeError(err)
 }

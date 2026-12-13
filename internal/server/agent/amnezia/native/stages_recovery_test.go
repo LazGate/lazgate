@@ -2,7 +2,7 @@ package native
 
 import (
 	"crypto/sha256"
-	"errors"
+
 	"fmt"
 	"laz/internal/common/util"
 	"os"
@@ -68,9 +68,9 @@ func (f *moduleFixture) artifact(kernel string) {
 	f.write("dkms/amneziawg/1.0.0/"+kernel+"/x86_64/module/amneziawg.ko", "fixture module")
 }
 
-func TestAWGArchiveContainsEachBuiltKernel(t *testing.T) {
+func TestAWGArchiveContainsRunningKernel(t *testing.T) {
 	f := newModuleFixture(t)
-	f.write("kernels", "6.8.0-147-generic\n6.8.0-155-generic\n")
+
 	f.write("bin/uname", "#!/bin/sh\necho x86_64\n")
 	f.write("bin/dkms", `#!/bin/sh
 set -eu
@@ -86,12 +86,12 @@ printf '%s\n' "$kernel" > "$artifact/amneziawg.ko"
 printf '%s\n' 'module source' > "$dir/dkms_source_tree/dkms.conf"
 tar -czf "$9" -C "$dir" dkms_main_tree dkms_source_tree
 `)
-	if out, err := f.run(archiveAWGModules); err != nil {
+	if out, err := f.run("kernel=6.8.0-155-generic\n" + archiveAWGModules); err != nil {
 		t.Fatalf("packaging failed: %v\n%s", err, out)
 	}
 	archive := filepath.Join(f.work, "package/usr/share/amneziawg-dkms/amneziawg-1.0.0.dkms.tar.gz")
 	for member, want := range map[string]string{
-		"dkms_main_tree/6.8.0-147-generic/x86_64/module/amneziawg.ko": "6.8.0-147-generic\n",
+
 		"dkms_main_tree/6.8.0-155-generic/x86_64/module/amneziawg.ko": "6.8.0-155-generic\n",
 		"dkms_source_tree/dkms.conf":                                  "module source\n",
 	} {
@@ -133,44 +133,17 @@ func TestBuildVerificationRejectsChangedKernelInventory(t *testing.T) {
 	if out, err := f.run(verify); err != nil {
 		t.Fatalf("initial verified build rejected: %v %s", err, out)
 	}
-	// The running kernel stays the same: only another header tree appears.
 	f.headers("6.9")
-	if out, err := f.run(installGuard); err == nil {
-		t.Fatal("installation accepted the old kernel inventory", out)
-	} else {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 75 {
-			t.Fatalf("inventory race must remain retryable: %v %s", err, out)
+	for _, script := range []string{verify, installGuard} {
+		if out, err := f.run(script); err != nil {
+			t.Fatalf("unrelated headers blocked running kernel: %v %s", err, out)
 		}
 	}
-	for n := 0; n < 2; n++ {
-		if out, err := f.run(verify); err == nil {
-			t.Fatalf("accepted previous build on retry %d: %s", n, out)
+	f.write("bin/uname", "#!/bin/sh\ncase \"$1\" in -r) echo 6.9;; -m) echo x86_64;; esac\n")
+	for _, script := range []string{verify, installGuard} {
+		if out, err := f.run(script); err == nil {
+			t.Fatal("accepted build for previous running kernel", out)
 		}
-	}
-	raw, err := os.ReadFile(filepath.Join(f.work, "built-kernels"))
-	if err != nil || string(raw) != "6.8\n" {
-		t.Fatal("verification overwrote the build snapshot", string(raw), err)
-	}
-	// Even a declared new inventory is insufficient without the new artifact.
-	f.write("built-kernels", "6.8\n6.9\n")
-	if out, err := f.run(verify); err == nil {
-		t.Fatal("accepted missing new kernel artifact", out)
-	}
-	f.artifact("6.9")
-	for n := 0; n < 2; n++ {
-		if out, err := f.run(verify); err != nil {
-			t.Fatalf("rebuilt result rejected: %v %s", err, out)
-		}
-	}
-	if out, err := f.run(installGuard); err != nil {
-		t.Fatalf("installation still rejects the rebuilt inventory: %v %s", err, out)
-	}
-	if err := os.RemoveAll(filepath.Join(f.modules, "6.9")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.run(verify); err == nil {
-		t.Fatal("removed kernel was not detected")
 	}
 }
 

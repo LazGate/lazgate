@@ -12,6 +12,7 @@ import { APIError } from '@shared/api';
 import { publicError } from '@shared/error';
 import PageHeader from '../PageHeader.vue';
 import { adminContext } from '../context';
+import ConfigurationView from '../settings/ConfigurationView.vue';
 import PreflightReport,{type CheckReport} from '../settings/PreflightReport.vue';
 import { parseRuleValues } from './ruleValues';
 
@@ -22,6 +23,18 @@ type View={attempt_id?:string;operation?:{id:string;state:string};draft?:{id:str
 const session=inject(adminContext)!,route=useRoute(),router=useRouter(),{t,locale}=useI18n();
 const id=computed(()=>typeof route.params.id==='string'?route.params.id:''),view=ref<View>(),loading=ref(false),busy=ref(false),error=ref('');
 const form=reactive({name:'',node_id:'',exit_node_id:'',policy:{default:'tunnel',rules:[]} as Policy});
+const configuration = computed(() => {
+ const source = view.value;
+ if (!source) return;
+ function parameters(name:string, entry:string, exit:string, policy:Policy) {
+   return {name,policy,node_id:entry,exit_node_id:exit,
+     node_name:source?.sources.find(n=>n.id===entry)?.name ?? source?.node?.name,
+     exit_node_name:source?.targets?.find(n=>n.id===exit)?.name};
+ }
+ const before = source.membership && source.link && source.node
+   ? parameters(source.membership.name,source.node.id,source.link.exit_node_id,source.membership.policy) : undefined;
+ return {version:1,kind:'cascade.update',name:form.name,before,requested:parameters(form.name,form.node_id,form.exit_node_id,form.policy)};
+});
 const stage=ref(0),checkReport=ref<CheckReport>();
 const ruleTexts = reactive(new Map<Rule, string>());
 function ruleText(rule: Rule) { return ruleTexts.get(rule) ?? rule.values.join('\n') }
@@ -98,11 +111,7 @@ watch(()=>[route.params.id,route.query.retry,route.query.continuation],()=>load(
   <div class="cascade-actions"><ElButton @click="router.push(id?`/cascades/${id}`:'/cascades')">{{uiText("Cancel")}}</ElButton><ElButton type="primary" native-type="submit" :loading="busy">{{uiText("Next")}}</ElButton></div>
  </ElForm>
  <section v-if="view&&stage===1">
-  <h2>{{form.name}}</h2>
-  <p>{{uiText("Entry server")}}: {{view.sources.find(n=>n.id===form.node_id)?.name}}</p>
-  <p>{{uiText("Exit server")}}: {{view.targets?.find(n=>n.id===form.exit_node_id)?.name}}</p>
-  <p>{{uiText("Remaining traffic")}}: {{uiText(form.policy.default==='tunnel'?"Through the exit server":"Direct")}}</p>
-  <ul><li v-for="(rule,index) in form.policy.rules" :key="index">{{rule.values.join(', ')}}: {{uiText(rule.action==='tunnel'?"Through the exit server":"Direct")}}</li></ul>
+  <ConfigurationView v-if="configuration" :view="configuration"/>
   <ElAlert v-if="id" type="warning" :closable="false" :title="uiText('Applying changes may briefly interrupt connections on cascade participants.')"/>
   <div class="cascade-actions"><ElButton @click="stage=0">{{uiText("Back")}}</ElButton><ElButton type="primary" :disabled="!writable||!!view.operation" @click="check">{{uiText("Run checks")}}</ElButton></div>
  </section>

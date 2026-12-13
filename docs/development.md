@@ -146,6 +146,12 @@ installer. Never generate translated copies of source files.
 
 ### VPN recovery checks
 
+The AmneziaWG installer builds and packages the module for the running kernel.
+Subsequent kernel packages use the distribution's DKMS hooks and the installed
+module sources. Before a managed system reboot on a host with AmneziaWG, the
+upgrade job checks DKMS status and module vermagic for its expected boot kernel.
+Existing installed modules can stay in place when the panel is updated.
+
 Run installation, recovery and cleanup probes in disposable fixtures.
 Use Docker for service, firewall and network checks. Use an Ubuntu amd64 VM
 with matching headers to load AmneziaWG, reboot into another kernel and verify

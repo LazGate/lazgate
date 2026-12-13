@@ -7,10 +7,11 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	hy2web "laz/internal/common/managedweb"
+	agentprovisioning "laz/internal/server/agent/provisioning"
 )
 
 func (c *Client) ProbeWeb(ctx context.Context, conn *ssh.Client) (bool, error) {
-	out, err := c.runSSH(ctx, conn, hy2web.ProbeScript)
+	out, err := c.runSSH(agentprovisioning.WithActionName(ctx, "Check shared Caddy configuration"), conn, hy2web.ProbeScript)
 	if err != nil {
 		return false, fmt.Errorf("проверка совместной установки Caddy: %w", err)
 	}
@@ -22,7 +23,7 @@ func (c *Client) ProbeWeb(ctx context.Context, conn *ssh.Client) (bool, error) {
 }
 
 func (c *Client) PrepareWeb(ctx context.Context, conn *ssh.Client) error {
-	_, err := c.runSSH(ctx, conn, hy2web.PrepareScript)
+	_, err := c.runSSH(agentprovisioning.WithActionName(ctx, "Prepare shared Caddy"), conn, hy2web.PrepareScript)
 	if err != nil {
 		return fmt.Errorf("подготовка общего Caddy: %w", err)
 	}
@@ -34,6 +35,6 @@ func (c *Client) ApplyWeb(ctx context.Context, conn *ssh.Client, domain string, 
 	if err != nil {
 		return err
 	}
-	_, err = c.runSSH(ctx, conn, script)
+	_, err = c.runSSH(agentprovisioning.WithActionName(ctx, "Apply Caddy site configuration"), conn, script)
 	return err
 }

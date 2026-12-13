@@ -316,6 +316,9 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 		worker.Register(typ, hysteriaInstallHandler)
 	}
 	hysteriaUninstallHandler := agenthysteria.HysteriaUninstallHandler{Uninstaller: nodeInstall}
+	if st != nil {
+		hysteriaUninstallHandler.ReleaseDDNS = st.ReleaseUnregisteredDDNS
+	}
 	worker.Register(agenthysteria.TypeHysteriaUninstallCleanup, hysteriaUninstallHandler)
 	worker.Register(agenthysteria.StepTypeUninstallAdopt, hysteriaUninstallHandler)
 	worker.RegisterReinstallation(workqueue.ReinstallationHandler{Store: st, Cascade: cascadeService, CascadePlans: cascadeService.ReinstallationPlans, Cleanup: func(ctx context.Context, target workqueue.InstallationCleanupTarget) error {

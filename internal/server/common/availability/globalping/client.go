@@ -24,11 +24,14 @@ type Client struct {
 	base   string
 	poll   time.Duration
 }
+
+// /probes nests the location, while measurement results expose it directly.
 type probe struct {
-	Location struct {
-		Country string `json:"country"`
-		City    string `json:"city"`
-	} `json:"location"`
+	Location location `json:"location"`
+}
+type location struct {
+	Country string `json:"country"`
+	City    string `json:"city"`
 	ASN     int    `json:"asn"`
 	Network string `json:"network"`
 }
@@ -60,6 +63,25 @@ func (c *Client) request(ctx context.Context, method, path string, input, output
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		if res.StatusCode == http.StatusBadRequest {
+			var response struct {
+				Error struct {
+					Params map[string]string `json:"params"`
+				} `json:"error"`
+			}
+			if json.NewDecoder(io.LimitReader(res.Body, 16384)).Decode(&response) == nil {
+				var keys []string
+				for key := range response.Error.Params {
+					if parameterName.MatchString(key) {
+						keys = append(keys, key)
+					}
+				}
+				if len(keys) > 0 {
+					sort.Strings(keys)
+					return fmt.Errorf("Globalping HTTP 400 (%s %s): %s", method, path, keys[0])
+				}
+			}
+		}
 		return fmt.Errorf("Globalping HTTP %d", res.StatusCode)
 	}
 	return json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(output)
@@ -85,7 +107,7 @@ func (c *Client) Countries(ctx context.Context) ([]string, error) {
 	}
 	seen := map[string]bool{}
 	for _, p := range probes {
-		if availability.Validate([]string{p.Location.Country}, 30) == nil {
+		if p.Location.ASN > 0 && availability.Validate([]string{p.Location.Country}, 30) == nil {
 			seen[p.Location.Country] = true
 		}
 	}
@@ -100,7 +122,7 @@ func (c *Client) Countries(ctx context.Context) ([]string, error) {
 type measurement struct {
 	Status  string `json:"status"`
 	Results []struct {
-		Probe  probe `json:"probe"`
+		Probe  location `json:"probe"`
 		Result struct {
 			Status        string `json:"status"`
 			FailureSource string `json:"failureSource"`
@@ -116,6 +138,7 @@ type measurement struct {
 	} `json:"results"`
 }
 
+var parameterName = regexp.MustCompile(`^[a-zA-Z0-9_.]{1,80}$`)
 var measurementID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 func (c *Client) Measure(ctx context.Context, target string, countries []string) (map[string]availability.Period, error) {
@@ -156,9 +179,9 @@ func (c *Client) Measure(ctx context.Context, target string, countries []string)
 		locations := []map[string]any{}
 		seen := map[int]bool{}
 		for _, p := range probes {
-			if p.Location.Country == code && !seen[p.ASN] {
-				seen[p.ASN] = true
-				locations = append(locations, map[string]any{"country": code, "asn": p.ASN, "limit": 1})
+			if p.Location.Country == code && p.Location.ASN > 0 && !seen[p.Location.ASN] {
+				seen[p.Location.ASN] = true
+				locations = append(locations, map[string]any{"country": code, "asn": p.Location.ASN, "limit": 1})
 				if len(locations) == 3 {
 					break
 				}
@@ -212,10 +235,10 @@ func (c *Client) Measure(ctx context.Context, target string, countries []string)
 		period := availability.Period{Status: availability.Unknown, Probes: []availability.Probe{}}
 		good, bad, missing := 0, 0, 0
 		for _, r := range result.Results {
-			if r.Probe.Location.Country != code {
+			if r.Probe.Country != code {
 				continue
 			}
-			p := availability.Probe{Country: code, City: r.Probe.Location.City, Network: r.Probe.Network, ASN: r.Probe.ASN, Status: availability.Unknown, Reason: "probe_unavailable"}
+			p := availability.Probe{Country: code, City: r.Probe.City, Network: r.Probe.Network, ASN: r.Probe.ASN, Status: availability.Unknown, Reason: "probe_unavailable"}
 			if r.Result.Status == "finished" {
 				p.HTTPCode = r.Result.StatusCode
 				p.LatencyMS = r.Result.Timings.Total

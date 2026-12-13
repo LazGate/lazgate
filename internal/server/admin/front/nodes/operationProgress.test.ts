@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { progressSteps, stepGroup, type Operation } from './operationProgress';
+import { journalActions, progressSteps, stepGroup, type Operation } from './operationProgress';
 
 const operation = (overrides: Partial<Operation> = {}): Operation => ({
   id: 'op', node_id: 'node', node_name: 'VPN', kind: 'amneziawg.install', state: 'running',
@@ -55,10 +55,9 @@ it('does not display deferred maintenance checks as remotely confirmed', () => {
  expect(rows[0]?.reason).toContain('сохранены');
 });
 
-it('shows five durable stages and explicitly marks prebuilt compilation inapplicable',()=>{
+it('omits redundant build and install children for prebuilt binaries',()=>{
  const rows=progressSteps(operation({kind:'hysteria2.install'})).filter(r=>r.type.startsWith('provision.'));
- expect(rows).toHaveLength(5);
- expect(rows.filter(r=>r.state==='not_applicable').map(r=>r.type)).toEqual(['provision.prepare','provision.build']);
+ expect(rows.map(r=>r.type)).toEqual(['provision.system','provision.dependencies']);
 });
 it('uses remote observations after reload and does not display a stopped unit as running',()=>{
  const op=operation({actions:[{id:'a',kind:'internal',step:'provision.build',executor:'VPS systemd',state:'stopped',started_at_ms:2000,output:'ExecMainStatus=9'}]});
@@ -76,4 +75,70 @@ it('shows a launched system upgrade in the active row and keeps its commands',()
  expect(rows.filter(row=>row.status==='active').map(row=>row.type)).toEqual(['provision.system']);
  expect(rows.some(row=>row.type==='install.system_packages')).toBe(false);
  expect(rows.find(row=>row.type==='provision.dependencies')?.status).toBe('pending');
+});
+
+it('places the failed Amnezia install inside server preparation after DNS',()=>{
+ const steps=['awg.install.bootstrap','install.ufw_activation','install.system_packages','awg.install.addresses','awg.install.dns','awg.install.prepare'];
+ const rows=progressSteps(operation({planned_steps:steps,state:'failed',current_step:'awg.install.prepare',
+   actions:[{id:'failed',kind:'stage',step:'provision.install',executor:'systemd',state:'failed',started_at_ms:30}]}));
+ expect(rows.slice(0,11).map(r=>r.type)).toEqual([...steps.slice(0,2),'provision.system','provision.dependencies',...steps.slice(3),'provision.compiler','provision.prepare','provision.build','provision.install']);
+ expect(rows.find(r=>r.type==='provision.install')).toMatchObject({parentType:'awg.install.prepare',status:'error'});
+ expect(rows.find(r=>r.type==='awg.install.prepare')?.launcher).toBe(true);
+});
+
+it('places observed cascade build stages under the tunnel before verification',()=>{
+ const rows=progressSteps(operation({kind:'cascade.update',planned_steps:['cascade.tunnel','cascade.tunnel_verify','cascade.publish'],current_step:'cascade.publish',
+ actions:[{id:'m',step:'provision.cascade-amnezia-build',kind:'stage',state:'done',executor:'systemd',started_at_ms:5}]}));
+ expect(rows.map(r=>r.type)).toEqual(['cascade.tunnel','provision.cascade-amnezia-build','cascade.tunnel_verify','cascade.publish']);
+ expect(rows[1]?.parentType).toBe('cascade.tunnel');
+});
+
+it('retains executor output when a release observation has no queue result',()=>{
+ const rows=progressSteps(operation({kind:'release.vps',state:'failed',current_step:'release.ack',
+ steps:[{type:'release.launch',state:'applied',completed_at_ms:2},{type:'release.confirm',state:'applied',completed_at_ms:8}],
+ actions:[{id:'a',step:'release.observe',kind:'ssh.exec',state:'done',executor:'root',started_at_ms:3}]}));
+ expect(rows.map(r=>r.type)).toEqual(['release.launch','release.observe','release.confirm','release.ack']);
+});
+
+it.each(['amneziawg','hysteria2','masque'])('keeps the %s installation plan stable through finalization',protocol=>{
+ const prefix=protocol==='amneziawg'?'awg':protocol==='hysteria2'?'hysteria':'masque';
+ const first=prefix+'.install.bootstrap';
+ const op=operation({kind:protocol+'.install',attempt_id:'one',attempts:[{id:'one',number:1,step:first,started_at_ms:1,
+   configuration:{kind:protocol+'.install',name:'test',version:1,requested:{ddns:null,enable_ufw:true,allow_package_upgrade:false}}}],
+   planned_steps:[first],current_step:first});
+ const start=progressSteps(op);
+ const end=progressSteps({...op,planned_steps:[first,'install.ufw_activation','install.system_packages','operation.marker.finish'],current_step:'operation.marker.finish'});
+ expect(start.map(r=>r.type)).toEqual(end.map(r=>r.type));
+ expect(end.filter(r=>r.status==='active')).toHaveLength(1);
+ expect(start.find(r=>r.type==='provision.system')?.status).toBe('skipped');
+ expect(start.some(r=>r.type.endsWith('.dns'))).toBe(protocol==='masque');
+});
+
+it('keeps marker polls in service history without completing the package stage',()=>{
+  const marker={step:'install.system_packages',kind:'ssh.sh',executor:'root',name:'SSH command',command:'LAZGATE_OPERATION_MARKER',state:'done',started_at_ms:1000};
+  const op=operation({current_step:marker.step,actions:[
+    {...marker,id:'one'}, {...marker,id:'two',state:'running',started_at_ms:2000},
+  ]});
+  const row=progressSteps(op).find(r=>r.type==='provision.system')!;
+  expect(row.status).toBe('active');
+  expect(journalActions(op,row)).toMatchObject({main:[],service:[{id:'two',history:[{id:'one'}]}]});
+  op.actions![1]!.state='failed';
+  expect(journalActions(op,row)).toMatchObject({main:[{id:'two'}],service:[{id:'one'}]});
+});
+
+it('keeps separate systemd attempts and requires reboot evidence for exit 75',()=>{
+  const actions=[1,2].flatMap(n=>{
+    const base={step:'provision.system',started_at_ms:n*2000,state:'failed',exit_code:75};
+    return [{...base,id:'cmd'+n,name:'upgrade',executor:'root (systemd)',kind:'ssh',command:'upgrade script'},
+      {...base,id:'out'+n,name:'system / upgrade / attempt '+n,executor:'VPS systemd',kind:'stage',
+        output:n===1?'Server rebooted; previous action result requires verification':'failed',started_at_ms:n*2000+300}];
+  });
+  const afterReboot=operation({current_step:'install.system_packages',actions:actions.slice(0,2)});
+  expect(progressSteps(afterReboot).find(r=>r.type==='provision.system')?.status).toBe('active');
+  const op=operation({actions});
+  const row=progressSteps(op).find(r=>r.type==='provision.system')!;
+  expect(journalActions(op,row).main).toMatchObject([
+    {id:'out1',stageAttempt:'1',state:'rebooted',command:'upgrade script'},
+    {id:'out2',stageAttempt:'2',state:'failed',command:'upgrade script',output:'failed'},
+  ]);
 });

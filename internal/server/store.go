@@ -30,6 +30,7 @@ import (
 // Store composes consumer contracts at the application wiring boundary.
 // Each service and HTTP application receives only its own contract.
 type Store interface {
+	ReleaseUnregisteredDDNS(context.Context, util.UUID) error
 	updates.Store
 	ListAdminIdentityProfiles() []model.AdminIdentityProfile
 	ListAdminIdentityProfilesChecked() ([]model.AdminIdentityProfile, error)

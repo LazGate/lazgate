@@ -2,6 +2,30 @@
 
 [English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
 
+## 0.1.15
+
+### Added
+
+- The client portal now separates Configurations, Management and Statistics. Full access unlocks connection management and traffic charts and tables by connection and protocol. Statistics default to a rolling 24-hour window and support period navigation and automatic refresh.
+- Chart legends let you show and hide individual series.
+
+### Changed
+
+- The client account menu contains appearance, language and sign-in controls. Subscription links and standalone configuration downloads are now clearly distinguished.
+- The operation journal groups repeated checks, combines systemd commands with their output and distinguishes retries and reboots. Configuration views show relevant changes for the selected attempt.
+- Hysteria2 cascades inherit the exit server’s four QUIC receive windows, idle timeout, path MTU discovery setting, congestion algorithm and BBR profile. Creating a cascade or changing one of these exit settings applies them to the corresponding tunnel.
+- AmneziaWG builds for the running kernel. Managed upgrades check the DKMS module for the next kernel before rebooting.
+
+### Fixed
+
+- Fixed Globalping requests with invalid ASNs and parsing of country and network information in measurement results.
+- Fixed stale admin footer counters, false unread badges and unexpected navigation after signing in.
+- Improved cleanup of shared VPN components and release of DDNS reservations after cleanup of an unregistered installation.
+
+### Upgrade notes
+
+- The server applies database migrations for acknowledged agent settings and per-connection traffic history. Detailed reports deleted before this upgrade cannot be reconstructed.
+
 ## 0.1.14
 
 ### Changed

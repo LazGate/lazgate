@@ -358,12 +358,25 @@ func (s *SQLStore) CleanupTelemetryBatch(ctx context.Context, at time.Time) (int
 	}
 	cutoff := at.Add(-time.Duration(settings.AvailabilityRetentionDays) * 24 * time.Hour).UnixMilli()
 	count := 0
+	// Archive exactly the rows removed below, in the same transaction. The
+	// deterministic order and telemetry lock keep the two batches identical.
+	rawCutoff := at.Add(-time.Duration(settings.TelemetryRetentionDays) * 24 * time.Hour).UnixMilli()
+	trafficCutoff := at.Add(-time.Duration(settings.TrafficRetentionDays) * 24 * time.Hour).UnixMilli()
+	const archive = `insert into connection_traffic_archive(connection_id,start_ms,rx_bytes,tx_bytes)
+ select connection_id,from_ms-from_ms%300000,sum(rx_bytes),sum(tx_bytes)
+ from usage_records where (node_instance_id,request_id,connection_id) in (` + usageRetentionCandidates + `) and from_ms>=?
+ group by 1,2
+ on conflict(connection_id,start_ms) do update set rx_bytes=connection_traffic_archive.rx_bytes+excluded.rx_bytes,tx_bytes=connection_traffic_archive.tx_bytes+excluded.tx_bytes`
+	if _, err = tx.ExecContext(ctx, s.rebind(archive), s.sqlArgs(rawCutoff, trafficBatchSize, trafficCutoff)...); err != nil {
+		return 0, err
+	}
 	deletes := []struct {
 		q    string
 		args []any
 	}{
 		{`delete from node_online_connections where node_instance_id in (select node_instance_id from node_online_connections group by node_instance_id having max(received_at_ms)<=? limit ?)`, []any{at.Add(-48 * time.Hour).UnixMilli(), trafficBatchSize}},
-		{`delete from usage_records where (node_instance_id,request_id,connection_id) in (` + usageRetentionCandidates + `)`, []any{at.Add(-time.Duration(settings.TelemetryRetentionDays) * 24 * time.Hour).UnixMilli(), trafficBatchSize}},
+		{`delete from usage_records where (node_instance_id,request_id,connection_id) in (` + usageRetentionCandidates + `)`, []any{rawCutoff, trafficBatchSize}},
+		{`delete from connection_traffic_archive where (connection_id,start_ms) in (select connection_id,start_ms from connection_traffic_archive where start_ms<? order by start_ms limit ?)`, []any{trafficCutoff - 300000, trafficBatchSize}},
 		{`delete from node_status_intervals where id in (select id from node_status_intervals where ended_at_ms is not null and ended_at_ms<? limit ?)`, []any{cutoff, trafficBatchSize}},
 		{`delete from vpn_state_intervals where (node_instance_id,id) in (select node_instance_id,id from vpn_state_intervals where ended_at_ms<? order by ended_at_ms,node_instance_id,id limit ?)`, []any{cutoff, trafficBatchSize}},
 	}

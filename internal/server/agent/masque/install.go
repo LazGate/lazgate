@@ -189,7 +189,7 @@ func (i *Installer) bootstrapState(ctx context.Context, s installState, access p
 	if err = provisioning.PrepareBootstrapAccess(ctx, run); err != nil {
 		return s, err
 	}
-	out, err := run(ctx, managedweb.ProbeScript)
+	out, err := run(provisioning.WithActionName(ctx, "Check shared Caddy configuration"), managedweb.ProbeScript)
 	if err != nil {
 		return s, err
 	}
@@ -208,7 +208,7 @@ func (i *Installer) bootstrapState(ctx context.Context, s installState, access p
 	if err != nil {
 		return s, err
 	}
-	if _, err = run(ctx, script); err != nil {
+	if _, err = run(provisioning.WithActionName(ctx, "Prepare the management account and SSH key"), script); err != nil {
 		return s, err
 	}
 	err = i.withSSH(ctx, s, func(run runner) error { _, err := run(ctx, "true"); return err })
@@ -252,7 +252,7 @@ func (i *Installer) certificateState(ctx context.Context, id util.UUID, domain s
 	s := installState{NodeID: id, InstanceID: instance.ID, InstallationID: installation,
 		Input: InstallRequest{SSHHost: instance.Host, SSHPort: instance.SSHPort, PublicDomain: domain}, SSHKey: instance.SSHKey}
 	err = i.withSSH(ctx, s, func(run runner) error {
-		output, e := run(ctx, managedweb.ProbeScript)
+		output, e := run(provisioning.WithActionName(ctx, "Check shared Caddy configuration"), managedweb.ProbeScript)
 		if e != nil {
 			return e
 		}
@@ -518,10 +518,10 @@ func (i *Installer) execute(ctx context.Context, step string, s *installState) e
 				return err
 			}
 			script := provisioning.RenderAgentInstallScript(provisioning.AgentInstallScriptInput{AgentDownloadBase: s.AgentDownloadBase, AgentConfig: config, CAPEM: s.MTLS.CAPEM, ServerCAPEM: i.serverCertificate, NodeCertPEM: s.MTLS.NodeCertPEM, NodeKeyPEM: s.MTLS.NodeKeyPEM}, native.AgentUser, "lazgate-masque-agent", native.AgentUnit())
-			if _, err = run(ctx, script); err != nil {
+			if _, err = run(provisioning.WithActionName(ctx, "Install agent files and service"), script); err != nil {
 				return err
 			}
-			_, err = run(ctx, provisioning.AgentActivationScript("lazgate-masque-agent"))
+			_, err = run(provisioning.WithActionName(ctx, "Activate the agent service"), provisioning.AgentActivationScript("lazgate-masque-agent"))
 			return err
 		})
 	case "masque.install.start":

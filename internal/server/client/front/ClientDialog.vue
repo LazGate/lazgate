@@ -10,11 +10,11 @@ import { isValidName } from '@shared/names';
 import { clientContext } from './context';
 import { validClientPassword } from './model';
 export type ClientDialogMode = 'setup' | 'login' | 'recover' | 'create' | 'delete';
-const props = defineProps<{ mode: ClientDialogMode }>();
+const props = defineProps<{ mode: ClientDialogMode; connectionID?: string }>();
 const emit = defineEmits<{ close: []; mode: [value: ClientDialogMode]; recovery: [value: string] }>();
 const session = inject(clientContext)!; const { t } = useI18n();
 const { error, errorText } = useClientError(t);
-const model = reactive({ password: '', confirm: '', recovery: '', name: `Connection-${(session.summary.value?.connections.length || 0) + 1}`, nodes: [] as string[], connection: '' });
+const model = reactive({ password: '', confirm: '', recovery: '', name: `Connection-${(session.summary.value?.connections.length || 0) + 1}`, nodes: [] as string[], connection: props.connectionID || '' });
 const form = ref<FormInstance>(), pending = ref(false), partial = ref(false);
 const failedServers = ref<{ id: string; name: string }[]>([]);
 const titles = { setup: "Set password", login: "Full access", recover: "Access recovery", create: "Create connection", delete: "Delete connection" };
@@ -90,7 +90,7 @@ onUnmounted(() => { controller.abort(); model.password = ''; model.confirm = '';
       <template v-else-if="mode === 'create'"><ElFormItem :label="uiText('Connection name')" prop="name"><ElSelect v-model="model.name" class="connection-name-select" filterable allow-create default-first-option :reserve-keyword="false" :disabled="partial">
           <ElOption v-for="group in groups" :key="group.id" :value="group.name" :label="group.name" />
         </ElSelect></ElFormItem><ElFormItem :label="uiText('Servers')" prop="nodes"><ElCheckboxGroup v-model="model.nodes" class="node-option-list"><ElCheckbox v-for="node in available" :key="node.id" :value="node.id">{{ node.name }}</ElCheckbox></ElCheckboxGroup></ElFormItem></template>
-      <template v-else><ElFormItem :label="uiText('Connection')" prop="connection"><ElSelect v-model="model.connection"><ElOption v-for="item in session.summary.value?.connections || []" :key="item.connection.id" :value="item.connection.id" :label="`${item.connection.name} · ${item.node.name}`" /></ElSelect></ElFormItem><p class="helper">{{ uiText("The connection will be deleted. The change may take some time to apply on the server.") }}</p></template>
+      <template v-else><ElFormItem :label="uiText('Connection')" prop="connection"><ElSelect v-model="model.connection" :disabled="!!connectionID"><ElOption v-for="item in session.summary.value?.connections || []" :key="item.connection.id" :value="item.connection.id" :label="`${item.connection.name} · ${item.node.name}`" /></ElSelect></ElFormItem><p class="helper">{{ uiText("The connection will be deleted. The change may take some time to apply on the server.") }}</p></template>
       <div class="modal-actions"><ElButton v-if="mode === 'login'" @click="emit('mode', 'recover')">{{ uiText("Recover access") }}</ElButton><ElButton v-else-if="mode === 'recover'" @click="emit('mode', 'login')">{{ uiText("Back") }}</ElButton><ElButton v-else :disabled="pending" @click="emit('close')">{{ uiText("Cancel") }}</ElButton><ElButton native-type="submit" type="primary" :loading="pending">{{ mode === 'login' ? uiText("Sign in") : mode === 'recover' ? uiText("Reset password") : mode === 'delete' ? uiText("Delete") : mode === 'create' ? uiText("Create") : uiText("Set password") }}</ElButton></div>
     </ElForm>
   </ElDialog>

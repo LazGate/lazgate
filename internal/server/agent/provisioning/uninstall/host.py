@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 ROOT = '/var/lib/lazgate'
 LOCK = '/run/lazgate-host.lock'
-VERSION = '1.3.26'
+VERSION = '1.3.28'
 CADDY_SITES = '/opt/lazgate/caddy-sites'
 CLEANUP_ROOT = '/var/lib/lazgate-cleanup'
 PROVISIONING_ROOT = '/var/lib/lazgate-provisioning'
@@ -172,6 +172,8 @@ def run(*args, allowed=(0,), result=False, purpose=None, script=None):
         chunks.append(line)
         print(line, end='', flush=True)
     code = process.wait()
+    if chunks and not chunks[-1].endswith('\n'):
+        print(flush=True)
     print('LAZGATE_ACTION_EXIT %d %d' % (code, code in allowed), flush=True)
     if code not in allowed:
         raise RuntimeError('command failed (%d): %s' % (code, args[0]))
@@ -387,6 +389,18 @@ def systemd_definitions(exclude=()):
         yield from inspect(base)
 
 
+def module_list_path(path):
+    if path == '/etc/modules-load.d/modules.conf' and os.path.islink(path):
+        safe('/etc/modules-load.d', False)
+        if os.readlink(path) in ('../modules', '/etc/modules') and os.lstat(path).st_uid == 0:
+            safe('/etc/modules', False)
+            info = os.lstat('/etc/modules')
+            if stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022:
+                return '/etc/modules'
+    safe(path)
+    return path
+
+
 def amnezia_consumers():
     paths = inventory_files(['/etc/amnezia/amneziawg/*.conf'])
     if paths:
@@ -414,8 +428,7 @@ def amnezia_consumers():
         if not os.path.isdir(base):
             continue
         for filename in os.listdir(base):
-            path = os.path.join(base, filename)
-            safe(path)
+            path = module_list_path(os.path.join(base, filename))
             if os.path.isfile(path) and re.search(r'\b(awg|awg-quick|amneziawg)\b', pathlib.Path(path).read_text()):
                 return 'remaining network or module integration'
     return ''
@@ -611,6 +624,7 @@ def clean_shared(r, errors):
     if any(c in PROFILES and v['phase'] == 'installing' for c, v in r['components'].items()):
         print('Preserved shared dependencies: an installation is unfinished', flush=True)
         return
+    awg_reason = None
     for component in ('cascade', 'caddy', 'amnezia-module', 'amnezia-tools'):
         item = r['components'].get(component)
         if item is None:
@@ -627,7 +641,16 @@ def clean_shared(r, errors):
                 errors.append(str(error))
             continue
         try:
-            reason = consumers(component)
+            if component in ('amnezia-module', 'amnezia-tools'):
+                if awg_reason is None:
+                    try:
+                        awg_reason = consumers(component)
+                    except Exception:
+                        awg_reason = 'AmneziaWG consumer check failed'
+                        raise
+                reason = awg_reason
+            else:
+                reason = consumers(component)
             if reason:
                 print('Preserved %s: %s' % (component, reason), flush=True)
                 continue
@@ -941,7 +964,6 @@ def clean_account(user, home, management=False, receipt=None):
         # A standalone root invocation has no panel operation. Use ordinary
         # userdel there, which refuses a busy login.
         if management and os.environ.get('LAZGATE_OPERATION_ID'):
-            verify_management_processes(account)
             account_unused(user)
             if not receipt or not present(receipt + '/delivery.json'):
                 raise RuntimeError('configure PublicBaseURL for cleanup receipt delivery before removing management access')

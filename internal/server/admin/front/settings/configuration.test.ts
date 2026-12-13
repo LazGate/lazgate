@@ -9,7 +9,7 @@ describe('configuration review',()=>{
  });
  it('shows a return to default, a nested edit and a removed item',()=>{
   const rows=configurationRows({version:1,kind:'hysteria2.update',name:'test',before:{endpoint_port:8443,mtu:1401,settings:{quic:{timeout:5},list:['a','b']}},requested:{endpoint_port:443,mtu:1401,settings:{quic:{timeout:4},list:['a']}}});
-  expect(rows.filter(r=>r.changed).map(r=>r.path)).toEqual(['endpoint_port','settings.quic.timeout','settings.list.1']);
+  expect(rows.filter(r=>r.changed).map(r=>r.path)).toEqual(['endpoint_port','settings.quic.timeout','settings.list']);
   expect(rows.find(r=>r.path==='mtu')?.changed).toBe(false);
  });
  it('discards unlisted properties and masks URL, password and header values',()=>{
@@ -53,4 +53,26 @@ it('marks replaced masked fields as changed without exposing either value',()=>{
     expect(rows.filter(r=>r.changed).map(r=>r.path)).toEqual(expected);
     expect(JSON.stringify(rows)).not.toContain('-private');
   }
+});
+
+it.each([false,true])('shows release version changes and only requested UFW activation (%s)', async activate => {
+ const {createApp,h}=await import('vue');
+ const {default:ConfigurationView}=await import('./ConfigurationView.vue');
+ const host=document.createElement('div');
+ const app=createApp(()=>h(ConfigurationView,{view:{version:1,kind:'release.lazgate',name:'Panel',
+   requested:{activate_ufw:activate,architecture:'amd64',components:[{component:'lazgate',from:'v1',target:'v2'}]}}}));
+ app.mount(host);
+ try {
+   expect(host.querySelector('.configuration > div')?.textContent).toContain('v1 → v2');
+   expect(host.querySelector('.configuration > div')?.textContent).not.toContain('amd64');
+   expect(host.querySelector('details')?.textContent).toContain('amd64');
+   expect((host.textContent ?? '').includes('UFW')).toBe(activate);
+ } finally {app.unmount()}
+});
+
+it('matches records by id and treats a primitive list as one parameter',()=>{
+ const rows=configurationRows({version:1,name:'',kind:'test.update',
+   before:{servers:[{id:'a',name:'A'},{id:'b',name:'B'}],countries:[]},
+   requested:{servers:[{id:'b',name:'B'}],countries:['DE']}});
+ expect(rows.filter(r=>r.changed).map(r=>r.path).sort()).toEqual(['countries','servers.a.id','servers.a.name']);
 });

@@ -31,9 +31,13 @@ watch([expandedOutput, outputPath, hasMoreOutput, () => props.action.state, () =
 });
 const ssh = computed(() => !props.action.kind || props.action.kind.startsWith('ssh'));
 const status = computed(() => {
+  if (props.action.state==='unobserved' || (props.operationKind?.endsWith('.install') && props.action.kind==='check' &&
+      props.action.state==='failed' && props.action.output?.startsWith('No bidirectional traffic observed during verification:')))
+    return {text:'Traffic not yet confirmed', tone:'warning'};
   switch (props.action.state) {
     case 'done': return { text: 'Succeeded', tone: 'success' };
     case 'failed': return { text: 'Error', tone: 'error' };
+    case 'rebooted': return {text:'Reboot detected, verification required',tone:'warning'};
     case 'interrupted': return { text: 'Interrupted', tone: 'warning' };
     case 'waiting_reboot': return {text:'Waiting for server reboot',tone:'active'};
     case 'waiting': return {text:'Waiting for resource',tone:'active'};
@@ -55,6 +59,7 @@ const address = computed(() => {
   return (host || uiText('Unknown')).replace(/^(\[[^\]]+\]|[^:]+):22$/, '$1');
 });
 const shell = computed(() => {
+  if (props.action.executor==='root (systemd)' && props.action.kind==='ssh') return '/bin/sh';
   switch (props.action.kind) {
     case 'ssh.script':
     case 'ssh.sh': return '/bin/sh';
@@ -75,6 +80,8 @@ const description = computed(() => operationActionTitle(props.action));
 const output = computed(() => {
   const text = fullText.value ?? props.action.output;
   if (props.action.name?.startsWith('UFW permission removed - ') && text) return uiText(text);
+  if (text && /LAZGATE_(ACTION_|UFW_)/.test(text))
+    return text.split('\n').filter(line=>!/^LAZGATE_(ACTION_(BEGIN|EXIT|NAME|SCRIPT)|UFW_(RECORD|APPLIED|REPORT))\b/.test(line)).join('\n').trim();
   return (props.action.kind === 'wait' || props.action.name === 'UFW changes rolled back') && text ? operationReason(text) : text;
 });
 const reason = computed(() => status.value.tone === 'error' ? output.value?.trim().split('\n').at(-1)?.slice(0, 240) : '');
@@ -85,7 +92,7 @@ const reason = computed(() => status.value.tone === 'error' ? output.value?.trim
     <div class="action-heading">
       <span v-if="ssh || action.kind === 'filesystem'" class="executor"><span>{{ address }}</span><span>{{ executor }}</span><code>{{ ssh ? shell : uiText('File system') }}</code></span>
       <span v-else>{{ executor }} → {{ action.kind === 'http' ? 'API' : uiText(action.kind || 'Action') }} {{ action.host }}</span>
-      <span>{{ description }}</span>
+      <span>{{ description }}<template v-if="action.history"> · {{ uiText('Checks: {count}', {count:String(action.history.length+1)}) }}</template></span>
       <strong class="action-status" role="status">{{ uiText(status.text) }}</strong>
     </div>
     <p v-if="reason" class="failure">{{ reason }}</p>
@@ -98,7 +105,7 @@ const reason = computed(() => status.value.tone === 'error' ? output.value?.trim
 
       <span v-if="ssh && action.exit_code === undefined && action.state !== 'running'" class="muted">{{ uiText('No exit status received') }}</span>
     </div>
-    <pre v-if="fullText || (fullText === undefined && action.output)" class="action-output">{{ output }}</pre>
+    <pre v-if="output" class="action-output">{{ output }}</pre>
     <span v-if="action.truncated && fullText === undefined" class="muted">{{ uiText('Output truncated') }}</span>
     <a v-if="hasMoreOutput" :href="session!.prefix + '/api/v1' + outputPath" target="_blank" rel="noopener noreferrer"
        :aria-expanded="expandedOutput" @click.exact.prevent="expandedOutput = !expandedOutput">{{ uiText('Full output') }}</a>
@@ -107,12 +114,16 @@ const reason = computed(() => status.value.tone === 'error' ? output.value?.trim
     <span v-if="expandedOutput && action.state === 'running'" class="muted">{{ uiText('While running, only output received so far is available.') }}</span>
     </details>
     <div class="action-timing muted">
-      <span>{{ uiText('Start time') }}: <time :datetime="new Date(action.started_at_ms).toISOString()">{{ formatDateTime(action.started_at_ms, uiLanguage) }}</time></span>
+      <span>{{ uiText('Start time') }}: <time :datetime="new Date(action.started_at_ms).toISOString()">{{ formatDateTime(action.started_at_ms, uiLanguage, 'seconds') }}</time></span>
       <template v-if="action.finished_at_ms">
-        <span>{{ uiText('End time') }}: <time :datetime="new Date(action.finished_at_ms).toISOString()">{{ formatDateTime(action.finished_at_ms, uiLanguage) }}</time></span>
+        <span>{{ uiText('End time') }}: <time :datetime="new Date(action.finished_at_ms).toISOString()">{{ formatDateTime(action.finished_at_ms, uiLanguage, 'seconds') }}</time></span>
         <span>{{ uiText('Duration') }}: {{ elapsedTime(action.started_at_ms, action.finished_at_ms) }}</span>
       </template>
     </div>
+    <details v-if="action.history">
+      <summary>{{ uiText('Check history') }}</summary>
+      <OperationAction v-for="previous in action.history" :key="previous.id" :action="previous" :current="false" :operation-id="operationId" :operation-kind="operationKind" />
+    </details>
   </article>
 </template>
 

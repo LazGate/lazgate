@@ -48,3 +48,7 @@ func (r NodeRuntime) OnlineFreshness() time.Duration {
 	}
 	return 90 * time.Second
 }
+
+func (runtime NodeRuntime) HeartbeatFresh(now time.Time) bool {
+	return !runtime.AgentInstallationID.IsZero() && !runtime.LastHeartbeatAt.IsZero() && now.Sub(runtime.LastHeartbeatAt) <= runtime.HeartbeatFreshness()
+}

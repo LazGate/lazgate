@@ -6,7 +6,7 @@ import type { AdminSession } from '../session';
 import { createAppI18n } from '@shared/i18n';
 import DashboardPage from './DashboardPage.vue';
 
-vi.mock('./TrafficChart.vue', () => ({ __esModule: true, default: { props: ['buckets'], template: '<div data-testid="traffic-chart">{{ JSON.stringify(buckets) }}</div>' } }));
+vi.mock('@shared/TrafficChart.vue', () => ({ __esModule: true, default: { props: ['buckets'], template: '<div data-testid="traffic-chart">{{ JSON.stringify(buckets) }}</div>' } }));
 vi.mock('element-plus', async original => {
   const actual = await original<typeof import('element-plus')>();
   const { defineComponent, h } = await import('vue');

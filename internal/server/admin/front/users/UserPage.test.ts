@@ -6,7 +6,7 @@ import type { AdminSession } from '../session';
 import { createAppI18n } from '@shared/i18n';
 import UserPage from './UserPage.vue';
 
-vi.mock('../dashboard/TrafficChart.vue', () => ({ __esModule: true, default: { template: '<div data-testid="traffic-chart" />' } }));
+vi.mock('@shared/TrafficChart.vue', () => ({ __esModule: true, default: { template: '<div data-testid="traffic-chart" />' } }));
 
 it('loads the overview and active tab only and presents connections without actions', async () => {
   const user = { id: 'user', username: 'test', display_name: 'Test User', status: 'active', created_at: '2026-11-12T01:00:00Z', updated_at: '2026-11-12T01:00:00Z' };

@@ -33,7 +33,7 @@ func ActivateHost(ctx context.Context, id util.UUID, mode firewall.UFWMode, revi
 	}
 	dir := "/var/lib/lazgate-provisioning/" + id.String() + "/firewall"
 	plan := Plan{ID: id, Inventory: Inventory{UFWMode: mode}, Firewall: review}
-	if err := publishHostStep(ctx, run, dir, plan); err != nil {
+	if err := publishHostStep(provisioning.WithActionName(ctx, "Upload the UFW activation plan and worker"), run, dir, plan); err != nil {
 		return err
 	}
 	control := func(ctx context.Context, action string) (string, error) {
@@ -48,7 +48,7 @@ func ActivateHost(ctx context.Context, id util.UUID, mode firewall.UFWMode, revi
 		return fields[len(fields)-1], nil
 	}
 	if mode == firewall.UFWAbsent {
-		status, err := control(ctx, "ufw-package")
+		status, err := control(provisioning.WithActionName(ctx, "Install the UFW package"), "ufw-package")
 		if err != nil {
 			return err
 		}

@@ -23,6 +23,13 @@ const reinstallConfirmation = ref<{ id: string; kind: string }>();
 const { t, locale } = useI18n();
 const operation = ref<Operation>(), rows = ref<Operation[]>([]), error = ref(''), loaded = ref(false);
 const retrying = ref(false);
+const canReinstall = computed(() => {
+  const op = operation.value;
+  return op?.reinstallation?.available && ['failed', 'expired', 'cancelled'].includes(op.state) && session.can('nodes:write');
+});
+watch(canReinstall, available => {
+  if (!available) reinstallConfirmation.value = undefined;
+});
 const selectedAttempt = ref('');
 const attemptView=computed(()=>operation.value?.attempts?.find(a=>a.id===(selectedAttempt.value||operation.value?.attempt_id)));
 const removal=computed(()=>['vpn.cleanup','hysteria2.uninstall','vpn.cleanup.adopt'].includes(operation.value?.kind ?? ''));
@@ -57,7 +64,7 @@ const visibleOperation = computed(() => {
  const steps = op.steps?.filter(s => s.attempt_id === attempt || first && !s.attempt_id);
  const historical = attempt !== op.attempt_id;
  return {...op, actions: op.actions?.filter(a => a.attempt_id === attempt || first && !a.attempt_id), steps,
-   ...(historical ? {state: attemptView.value?.outcome || (steps?.at(-1)?.state === 'applied' ? 'done' : 'failed'), current_step: steps?.at(-1)?.type || op.attempts?.find(a => a.id === attempt)?.step || op.current_step} : {})};
+   ...(historical ? {state: attemptView.value?.outcome || 'unknown', current_step: steps?.at(-1)?.type || op.attempts?.find(a => a.id === attempt)?.step || op.current_step} : {})};
 });
 const actionSubject = computed(() => {
  const kind = operation.value?.kind || '';
@@ -113,7 +120,7 @@ async function controlInstallation(action: 'continue' | 'cancel-install') {
 }
 async function reinstallOperation() {
  const target = reinstallConfirmation.value;
- if (!target || route.params.operationId !== target.id) return;
+ if (!canReinstall.value || !target || route.params.operationId !== target.id) return;
  const result = await session.json<{operation_id: string}>('/nodes/operations/'+encodeURIComponent(target.id)+'/reinstall', {method:'POST'});
  await router.push('/nodes/operations/'+encodeURIComponent(result.operation_id));
 }
@@ -143,7 +150,7 @@ const editingAddresses = ref(false);
       <ElButton v-if="operation.continuation?.available" :loading="retrying" aria-describedby="operation-continue-note" @click="controlInstallation('continue')">Продолжить {{ actionSubject }} *</ElButton>
       <ElAlert v-if="!operation.cleanup_operation_id && !operation.continuation?.available && ['failed','expired','cancelled'].includes(operation.state) && operation.continuation?.reason" :title="operation.continuation.reason" type="info" :closable="false" />
     </template>
-    <ElButton v-if="operation.reinstallation?.available && session.can('nodes:write')" @click="reinstallConfirmation = { id: operation.id, kind: operation.kind }">Очистить и установить заново</ElButton>
+    <ElButton v-if="canReinstall" @click="reinstallConfirmation = { id: operation.id, kind: operation.kind }">Очистить и установить заново</ElButton>
     <RouterLink v-if="operation.input_settings_url && session.can('nodes:write')" :to="operation.input_settings_url"><ElButton>{{ settingsLabel }}</ElButton></RouterLink>
     <ElButton v-if="operation.kind.includes('.addresses.') && ['settings.check','settings.network','settings.dns'].includes(operation.current_step) && operation.continuation?.available && session.can('nodes:write')" @click="editingAddresses=true">{{ settingsLabel }}</ElButton>
     <AddressChangeDialog v-if="editingAddresses" :node-id="operation.node_id" :continuation="operation.id" @close="editingAddresses=false"/>
@@ -158,7 +165,7 @@ const editingAddresses = ref(false);
     <p id="operation-continue-note" v-if="operation.continuation?.available && session.can('nodes:write') && (!operation.kind.startsWith('release.') || session.can('settings:write'))">* Продолжение начнётся с остановившегося этапа. Изменения настроек завершённых этапов не применятся повторно.</p>
     <details class="operation-attempts" v-if="operation.attempts?.length"><summary>Попытки операции</summary><ElButton v-if="selectedAttempt && operation.actions?.some(a => a.kind === 'cleanup_stage')" @click="selectedAttempt = ''">Все запуски этапов</ElButton><p v-for="attempt in operation.attempts" :key="attempt.id"><ElButton @click="selectedAttempt = attempt.id">{{ uiText('Attempt') }} {{ attempt.number }} · {{ date(attempt.started_at_ms) }}<template v-if="attempt.outcome || attempt.id === operation.attempt_id"> · {{ state(attempt.outcome || operation.state) }}</template></ElButton></p></details>
     <ElDialog v-if="attemptView?.configuration" :key="attemptView.id" v-model="configurationOpen" destroy-on-close class="application-dialog" width="min(900px, 95vw)" :title="uiText('Configuration')">
-      <p>{{ state(attemptView.outcome || operation.state) }}</p>
+      <p>{{ state(attemptView.outcome || (attemptView.id === operation.attempt_id ? operation.state : 'unknown')) }}</p>
       <RouterLink v-if="attemptView.source_operation_id" :to="'/nodes/operations/'+attemptView.source_operation_id">{{ uiText('Original operation') }}</RouterLink>
       <ConfigurationView v-if="attemptView.configuration.cleanup" result heading="Cleanup plan" :view="{...attemptView.configuration,before:undefined,defaults:undefined,requested:attemptView.configuration.cleanup}"/>
       <ConfigurationView v-if="removal && attemptView.configuration.before" heading="Configuration before cleanup" :view="{...attemptView.configuration,before:undefined,requested:attemptView.configuration.before}"/>

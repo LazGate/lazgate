@@ -32,8 +32,11 @@ const sshTrust = ref<InstanceType<typeof SSHTrustDialog>>();
 const route = useRoute(), router = useRouter();
 const { t, locale } = useI18n();
 const id = computed(() => String(route.params.id));
+const hiddenStates = ref<string[]>([]);
+const hiddenTraffic = ref<string[]>([]);
+watch(id, () => { hiddenTraffic.value = []; hiddenStates.value = [] });
 const activeTab = ref('traffic');
-const TrafficChart = defineAsyncComponent(() => import('../dashboard/TrafficChart.vue'));
+const TrafficChart = defineAsyncComponent(() => import('@shared/TrafficChart.vue'));
 const details = ref<NodeDetails>(), loading = ref(false), busy = ref(false), error = ref('');
 const subtitle = computed(() => {
   const node = details.value?.node;
@@ -219,7 +222,7 @@ onUnmounted(() => { controller?.abort(); actionController.abort(); diagnosticReq
     <span class="node-tabs-period helper">{{ activeTab === 'online' ? t("Now") : activeTab === 'downtime' && downtimeDaysBack > 0 && details.downtime ? formatDateTime(details.downtime.from_ms, locale, true) : t("today") }}</span>
     <ElTabs v-model="activeTab" class="node-detail-tabs" :class="{ 'is-loading': loading }">
     <ElTabPane name="traffic" :label="t('Traffic')" lazy>
-      <TrafficChart v-if="activeTab === 'traffic'" :buckets="details.traffic_over_time || []" bucket="hour" />
+      <TrafficChart v-model:hidden="hiddenTraffic" v-if="activeTab === 'traffic'" :buckets="details.traffic_over_time || []" bucket="hour" />
     </ElTabPane>
     <ElTabPane name="usage" :label="t('Active users')" lazy>
     <AppTable :data="details.usage_users || []" row-key="user_id">
@@ -239,7 +242,7 @@ onUnmounted(() => { controller?.abort(); actionController.abort(); diagnosticReq
     </AppTable>
     </ElTabPane>
     <ElTabPane v-if="native" name="downtime" :label="t('Downtime history')" lazy>
-      <DowntimeTimeline v-if="details.downtime" :window="details.downtime" :name="details.node.name" :days-back="downtimeDaysBack" :loading="loading" @move="moveDowntime" />
+      <DowntimeTimeline v-model:hidden="hiddenStates" v-if="details.downtime" :window="details.downtime" :name="details.node.name" :days-back="downtimeDaysBack" :loading="loading" @move="moveDowntime" />
     </ElTabPane>
     </ElTabs>
     <ElSkeleton v-if="loading" :rows="4" animated />

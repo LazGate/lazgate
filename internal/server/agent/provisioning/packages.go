@@ -129,7 +129,7 @@ func PreparePackages(ctx context.Context, run RunCommand, dependencies []Depende
 					return fmt.Errorf("verify Python runtime: %s: %w", out, err)
 				}
 			}
-			if out, err := run(withActionName(ctx, "Verify dependency"), "command -v "+util.ShellQuote(cmd)); err != nil {
+			if out, err := run(withActionName(ctx, "Verify dependency - "+cmd), "command -v "+util.ShellQuote(cmd)); err != nil {
 				return fmt.Errorf("verify %s: %s: %w", cmd, out, err)
 			}
 		}
@@ -155,7 +155,7 @@ func PrepareBootstrapAccess(ctx context.Context, run RunCommand) error {
 	// The bootstrap boundary precedes persistent SSH access and may lack flock.
 	// It remains synchronous, journalled and restricted to access prerequisites.
 	if HasStages(ctx) {
-		if _, err := run(ctx, "set -eu\n"+PackageRecovery); err != nil {
+		if _, err := run(WithActionName(ctx, "Check and recover package manager state"), "set -eu\n"+PackageRecovery); err != nil {
 			return err
 		}
 		ctx = context.WithValue(ctx, stageContextKey{}, (*stageContext)(nil))

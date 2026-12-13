@@ -40,6 +40,8 @@ func WithReceiptDelivery(ctx context.Context, build func(util.UUID, util.UUID, S
 	return context.WithValue(ctx, receiptDeliveryKey{}, build(marker.ID, installation, key))
 }
 
+var ErrCleanupIntervention = errors.New("cleanup requires intervention")
+
 // RunUninstall uses a root systemd executor, never the removable VPN agent.
 // A durable receipt precedes the result frame. The root executor deletes that
 // receipt only after the control plane has persisted the observed result.
@@ -164,9 +166,16 @@ func RunUninstall(ctx context.Context, conn *ssh.Client, component uninstall.Com
 		return err
 	}
 	defer func() { runErr = errors.Join(runErr, finishStage(runErr)) }()
-	var purpose, scriptDisplay string
+	var purpose, scriptDisplay, stageFailure string
 	for scanner.Scan() {
 		line := scanner.Text()
+		// Older saved procedures glued the exit frame to unterminated stdout.
+		if len(actions) > 0 {
+			if prefix, frame, ok := splitCleanupExit(line); ok {
+				_, _ = actions[len(actions)-1].output.Write([]byte(prefix))
+				line = frame
+			}
+		}
 		if output.Len()+len(line)+1 > maxSSHOutput {
 			_ = conn.Close()
 			return errors.New("cleanup output exceeded capture limit; root receipt retained")
@@ -208,6 +217,7 @@ func RunUninstall(ctx context.Context, conn *ssh.Client, component uninstall.Com
 			if err := json.Unmarshal([]byte(reason), &message); err != nil {
 				return err
 			}
+			stageFailure = executionDiagnostics(ctx, message)
 			if err := finishStage(errors.New(message)); err != nil {
 				return err
 			}
@@ -334,6 +344,9 @@ func RunUninstall(ctx context.Context, conn *ssh.Client, component uninstall.Com
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if err != nil && exit != nil && (strings.Contains(stageFailure, "symlink at managed path:") || strings.Contains(stageFailure, "symlink ancestor:") || strings.Contains(stageFailure, "unknown provenance:")) {
+		return fmt.Errorf("%w: %s", ErrCleanupIntervention, stageFailure)
 	}
 	if err != nil {
 		return fmt.Errorf("cleanup failed: %w: %s", classifyCommandFailure(err, details.ErrorOutput), executionDiagnostics(ctx, details.ErrorOutput))
@@ -491,4 +504,21 @@ func legacyCleanupCommandPurpose(command string) string {
 	// Do not copy arbitrary shell operands or inline scripts into a card title.
 	program, _, _ := strings.Cut(command, " ")
 	return "Запустить " + program + " из сохранённой процедуры"
+}
+
+// Only recognize a complete trailing exit frame from a saved procedure.
+func splitCleanupExit(line string) (string, string, bool) {
+	const marker = "LAZGATE_ACTION_EXIT "
+	i := strings.LastIndex(line, marker)
+	if i <= 0 {
+		return "", "", false
+	}
+	code, allowed, ok := strings.Cut(line[i+len(marker):], " ")
+	if !ok || (allowed != "0" && allowed != "1") {
+		return "", "", false
+	}
+	if _, err := strconv.Atoi(code); err != nil {
+		return "", "", false
+	}
+	return line[:i], line[i:], true
 }

@@ -6,12 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
 
 func TestUpgradeJobLifecycle(t *testing.T) {
-	for _, scenario := range []string{"complete", "apt failure", "reboot resume", "wrong kernel", "cycle limit", "reboot request failure"} {
+	for _, scenario := range []string{"complete", "apt failure", "reboot resume", "wrong kernel", "cycle limit", "reboot request failure", "module missing"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := t.TempDir()
 			bin := filepath.Join(dir, "bin")
@@ -36,6 +37,12 @@ func TestUpgradeJobLifecycle(t *testing.T) {
 				"apt-get": `printf '%s\n' "$*" >>"$FIXTURE/apt-calls"
 if test -f "$FIXTURE/fail-apt"; then echo 'repository unavailable' >&2; exit 100; fi
 exit 0`,
+			}
+			commands["dpkg-query"] = "exit 1"
+			if scenario == "module missing" {
+				commands["dpkg-query"] = "echo installed"
+				commands["dkms"] = "echo 'amneziawg/1.0.0, 6.9.0, x86_64: built'"
+				write("target", "6.9.0")
 			}
 			for name, body := range commands {
 				if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0700); err != nil {
@@ -65,6 +72,18 @@ exit 0`,
 				write("round", "2")
 			}
 			err := run()
+			if scenario == "module missing" {
+				log, _ := os.ReadFile(filepath.Join(dir, "output.log"))
+				if err == nil || !strings.Contains(string(log), "DKMS module not installed for 6.9.0") {
+					t.Fatalf("missing diagnostic: %v %s", err, log)
+				}
+				for _, file := range []string{"systemctl-calls", "reboot-boot", "reboot-kernel"} {
+					if _, e := os.Stat(filepath.Join(dir, file)); !os.IsNotExist(e) {
+						t.Fatalf("unexpected %s after failed verification", file)
+					}
+				}
+				return
+			}
 			if scenario == "apt failure" || scenario == "cycle limit" || scenario == "reboot request failure" {
 				if err == nil {
 					t.Fatal("failure ignored")
@@ -125,5 +144,37 @@ func TestUpgradeLauncherSyntax(t *testing.T) {
 	cmd.Stdin = strings.NewReader(UpgradeScript(util.New()))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+func TestAmneziaRebootCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, abi string
+		installed, ok     bool
+	}{
+		{"before installation", "", "", false, true},
+		{"installed", "amneziawg/1.0.0, new, x86_64: installed", "new SMP", true, true},
+		{"built only", "amneziawg/1.0.0, new, x86_64: built", "new SMP", true, false},
+		{"missing", "", "", true, false},
+		{"ABI mismatch", "amneziawg/1.0.0, new, x86_64: installed", "old SMP", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			body := strings.ReplaceAll(verifyAmneziaBeforeReboot, "/sys/module/amneziawg", dir+"/loaded")
+			if err := os.WriteFile(filepath.Join(dir, "dpkg-query"), []byte("#!/bin/sh\ntest \"$INSTALLED\" = true && echo installed\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			script := `set -eu
+expected=new
+dkms(){ test "$*" = 'status -m amneziawg -k new' || return 1; echo "$STATUS"; }
+modinfo(){ test "$*" = '-k new -F vermagic amneziawg' || return 1; echo "$ABI"; }
+` + body
+			cmd := exec.Command("sh", "-c", script)
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "STATUS="+tc.status, "ABI="+tc.abi, "INSTALLED="+strconv.FormatBool(tc.installed))
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != tc.ok || (!tc.ok && !strings.Contains(string(out), "new")) {
+				t.Fatalf("err=%v output=%s", err, out)
+			}
+		})
 	}
 }

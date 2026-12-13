@@ -149,7 +149,7 @@ func (s *Server) resumeAgentSettings(ctx context.Context, id util.UUID, n model.
 	if ack.GetStatus() != "applied" || ack.GetAppliedRevision() != settings.Revision {
 		return errors.New("server settings were not acknowledged")
 	}
-	if err = s.store.MarkAgentSettingsApplied(installation, settings.Revision); err != nil {
+	if err = s.store.MarkAgentSettingsApplied(installation, settings); err != nil {
 		return err
 	}
 	return s.store.MarkAgentSettingsScheduled(installation, settings.Revision)

@@ -51,10 +51,23 @@ func WithExecutionSecrets(ctx context.Context, payload []byte) context.Context {
 // individual network fragments. Overflow is never published as partial text.
 var opaqueCredential = regexp.MustCompile(`[A-Za-z0-9+/_=-]{40,}`)
 
+const operationUUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+
+var journalIdentifier = regexp.MustCompile("^(/var/lib/lazgate-provisioning/" + operationUUID + "(/stages/(system|dependencies|compiler|prepare|build|install))?|lazgate-(stage-" + operationUUID + "-(cascade-amnezia-)?(system|dependencies|compiler|prepare|build|install)|(upgrade|certificate|cleanup|cleanup-receipt)-" + operationUUID + "))$")
+
+func maskOpaque(value string) string {
+	return opaqueCredential.ReplaceAllStringFunc(value, func(token string) string {
+		if journalIdentifier.MatchString(token) {
+			return token
+		}
+		return diagnostics.Redacted
+	})
+}
+
 func executionText(ctx context.Context, value string) string {
 	secrets, _ := ctx.Value(diagnosticSecretsKey{}).([]string)
 	value = diagnostics.Text(value, secrets...)
-	return opaqueCredential.ReplaceAllString(value, diagnostics.Redacted)
+	return maskOpaque(value)
 }
 
 var diagnosticPrivateBlock = regexp.MustCompile(`(?s)-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|$)`)
@@ -78,7 +91,7 @@ func maskedExecutionLines(ctx context.Context, value string) string {
 	}
 	lines := strings.Split(value, "\n")
 	for i, line := range lines {
-		lines[i] = opaqueCredential.ReplaceAllString(diagnostics.FullOutput(line, secrets...), diagnostics.Redacted)
+		lines[i] = maskOpaque(diagnostics.FullOutput(line, secrets...))
 	}
 	return strings.Join(lines, "\n")
 }

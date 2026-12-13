@@ -111,7 +111,7 @@ func Representations(protocol model.Protocol, masqueSettings string) ([]Represen
 			{ID: "sing-box-config", Client: "sing-box", Name: "sing-box", Kind: model.ConfigSingBoxJSON, Routing: true, Subscription: true, QR: true, Download: true, ImportScheme: "sing-box", Notice: "For sing-box 1.12.0. Copy the subscription link and add it as a remote profile in the application."},
 			{ID: "v2box-config", Client: "v2box", Name: "V2Box", Kind: model.ConfigXrayJSON, Routing: true, Subscription: true, QR: true, Download: true, ImportScheme: "v2box", Notice: "On macOS and iOS, use V2Box 10.2.0 or later. Open the subscription in the application to add the connection and selected routing profile."},
 			clashMiRepresentation(), karingRepresentation(),
-			{ID: "hy2-uri", Client: "hysteria", Name: "Hysteria URI", Kind: model.ConfigHy2URI, QR: true},
+			{ID: "hy2-uri", Client: "hysteria", Name: "Hysteria URI", Kind: model.ConfigHy2URI, QR: true, Download: true},
 		}, nil
 	case model.ProtocolAmneziaWG:
 		return []Representation{

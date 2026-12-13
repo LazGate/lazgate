@@ -113,11 +113,26 @@ func TestDDNSHostReservation(t *testing.T) {
 	if err != nil || !got.Ready {
 		t.Fatal(got, err)
 	}
+	owner := h.NodeID
 	h.NodeID = util.New()
 	if _, err = hs.ReserveDDNSHost(ctx, h); !errors.Is(err, ddns.ErrOccupied) {
 		t.Fatal(err)
 	}
 	if err = wrapped.DeleteDDNS(ctx, e.ID); err == nil {
 		t.Fatal("deleted a provider used by an installation")
+	}
+	for _, id := range []util.UUID{owner, owner} {
+		if err := wrapped.ReleaseUnregisteredDDNS(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := hs.ReserveDDNSHost(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	if err := wrapped.ReleaseUnregisteredDDNS(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := wrapped.GetDDNSHost(ctx, h.Name); err != nil || got == nil || got.NodeID != h.NodeID {
+		t.Fatal("new owner lost", got, err)
 	}
 }

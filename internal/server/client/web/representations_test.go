@@ -129,6 +129,13 @@ func testPortalSubscriptionBodyDownloadAndQR(t *testing.T, awg bool) {
 			router.ServeHTTP(w, r)
 			return w
 		}
+		traffic := request("GET", "/client/v1/session/traffic?range=24h&user_id="+util.New().String(), "", false)
+		if (strong && traffic.Code != 200) || (!strong && traffic.Code != 401 && traffic.Code != 403) {
+			t.Fatalf("traffic access strong=%v: %d", strong, traffic.Code)
+		}
+		if strong && request("GET", "/client/v1/session/traffic?range=invalid", "", false).Code != 400 {
+			t.Fatal("invalid traffic period accepted")
+		}
 		groupRepresentation := "happ-subscription"
 		protocol := "hysteria2"
 		if awg {

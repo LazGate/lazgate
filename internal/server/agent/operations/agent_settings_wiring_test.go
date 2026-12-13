@@ -26,8 +26,8 @@ func (s *settingsACKStore) PendingAgentSettings() ([]model.PendingAgentSettings,
 	return nil, nil
 }
 func (s *settingsACKStore) MarkAgentSettingsScheduled(util.UUID, uint64) error { return nil }
-func (s *settingsACKStore) MarkAgentSettingsApplied(_ util.UUID, v uint64) error {
-	s.applied = v
+func (s *settingsACKStore) MarkAgentSettingsApplied(_ util.UUID, v *cp.AgentSettings) error {
+	s.applied = v.Revision
 	return nil
 }
 func testSettingsWiring[R any, M any](t *testing.T, server *common.AgentServer[R, M], typ model.NodeType, read func(*R) *cp.ApplyAgentSettings) {

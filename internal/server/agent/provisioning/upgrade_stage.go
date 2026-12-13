@@ -32,6 +32,7 @@ while test "$round" -lt 3; do
  if test -n "$expected" && ! dpkg --compare-versions "$expected" gt "$(uname -r)"; then expected=$(uname -r); fi
  if test -f /var/run/reboot-required || { test -n "$expected" && test "$expected" != "$(uname -r)"; }; then
   test "$round" -lt 3 || { echo 'Reboot cycle limit reached'; exit 78; }
+  ` + verifyAmneziaBeforeReboot + `
   printf '%s\n' "$expected" >reboot-kernel.next; mv reboot-kernel.next reboot-kernel
   printf '%s\n' "$boot" >reboot-boot.next; mv reboot-boot.next reboot-boot
   sync
@@ -47,3 +48,20 @@ done
 echo 'System upgrade did not converge; intervention required'; exit 78
 `}}}
 }
+
+// The target kernel cannot be loaded before reboot. Check its installed DKMS
+// record and the ABI of the module that modprobe would select for that kernel.
+const verifyAmneziaBeforeReboot = `if test -d /sys/module/amneziawg || dpkg-query -W -f='${db:Status-Status}' amneziawg-dkms 2>/dev/null | grep -qx installed; then
+ target_kernel=$expected
+ test -n "$target_kernel" || { echo "AmneziaWG: cannot determine the next kernel; reboot cancelled" >&2; exit 78; }
+ status=$(dkms status -m amneziawg -k "$target_kernel") || { echo "AmneziaWG: cannot check DKMS for $target_kernel; reboot cancelled" >&2; exit 78; }
+ if ! printf '%s\n' "$status" | grep -Eq ': installed$'; then
+  echo "AmneziaWG: DKMS module not installed for $target_kernel (status: ${status:-missing}); reboot cancelled" >&2
+  exit 78
+ fi
+ abi=$(modinfo -k "$target_kernel" -F vermagic amneziawg) || { echo "AmneziaWG: cannot read module for $target_kernel; reboot cancelled" >&2; exit 78; }
+ if test "${abi%% *}" != "$target_kernel"; then
+  echo "AmneziaWG: module ABI '$abi' does not match $target_kernel; reboot cancelled" >&2
+  exit 78
+ fi
+fi`

@@ -69,6 +69,10 @@ func ObservationContext(ctx context.Context) context.Context {
 	return context.WithValue(ctx, observationOnlyKey{}, true)
 }
 
+func WithActionName(ctx context.Context, name string) context.Context {
+	return withActionName(ctx, name)
+}
+
 // Names are static descriptions supplied by the installer, never shell text.
 func withActionName(ctx context.Context, name string) context.Context {
 	return context.WithValue(ctx, actionNameKey{}, name)
@@ -104,6 +108,7 @@ func WithActionRecorder(ctx context.Context, recorder ActionRecorder, messageID 
 }
 
 type sshActionDetails struct {
+	TrafficUnobserved           bool
 	Kind, Host, Command, Output string
 	ErrorOutput                 string
 	Truncated                   bool
@@ -175,7 +180,7 @@ func beginSSHAction(ctx context.Context, executor string, details ...*sshActionD
 			action.Command = diagnostics.FullOutput(details[0].Command)
 		} else {
 			secrets, _ := ctx.Value(diagnosticSecretsKey{}).([]string)
-			action.Command = opaqueCredential.ReplaceAllString(diagnostics.FullOutput(details[0].Command, secrets...), diagnostics.Redacted)
+			action.Command = maskOpaque(diagnostics.FullOutput(details[0].Command, secrets...))
 		}
 	}
 	if err := journal.recorder.RecordAction(ctx, journal.messageID, action); err != nil {
@@ -216,6 +221,8 @@ func beginSSHAction(ctx context.Context, executor string, details ...*sshActionD
 		action.State = "failed"
 		var exit *ssh.ExitError
 		switch {
+		case len(details) > 0 && details[0].TrafficUnobserved:
+			action.State = "unobserved"
 		case runErr == nil:
 			code := 0
 			action.ExitCode, action.State = &code, "done"

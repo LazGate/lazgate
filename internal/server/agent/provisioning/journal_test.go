@@ -191,3 +191,20 @@ func TestSSHJournalLiveLines(t *testing.T) {
 		t.Fatal("incorrect live or terminal output")
 	}
 }
+
+func TestCleanupOutputBoundaryAndServiceNames(t *testing.T) {
+	prefix, frame, ok := splitCleanupExit("installedLAZGATE_ACTION_EXIT 0 1")
+	if !ok || prefix != "installed" || frame != "LAZGATE_ACTION_EXIT 0 1" {
+		t.Fatal(prefix, frame)
+	}
+	if _, _, ok := splitCleanupExit("message LAZGATE_ACTION_EXIT 0 1 extra"); ok {
+		t.Fatal("accepted malformed frame")
+	}
+	unit := "lazgate-stage-" + util.New().String() + "-install.service"
+	if executionText(context.Background(), unit) != unit {
+		t.Fatal("service name masked")
+	}
+	if strings.Contains(executionText(context.Background(), unit+strings.Repeat("x", 50)), "xxxxxxxx") {
+		t.Fatal("opaque token exposed")
+	}
+}

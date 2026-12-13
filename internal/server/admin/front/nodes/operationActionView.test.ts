@@ -107,3 +107,44 @@ it('shows which host and file a local replacement affected', () => {
     expect(view.host.querySelector('.action-heading')?.textContent).toContain('Заменяем исполняемый файл /opt/lazgate/bin/laz');
   } finally { view.close() }
 });
+
+it('distinguishes unobserved installation traffic from a failed update',()=>{
+ const check={...base,kind:'check',state:'failed',output:'No bidirectional traffic observed during verification: IPv4 UDP/443'};
+ const install=mount(check,true,'amneziawg.install');
+ const update=mount(check,true,'release.vps');
+ try {
+   expect(install.host.querySelector('.action-status')?.textContent).toBe('Трафик ещё не подтверждён');
+   expect(update.host.querySelector('.action-status')?.textContent).toBe('Ошибка');
+ } finally {install.close();update.close()}
+});
+
+it('shows the route and hides only protocol frames in UFW output',()=>{
+ const view=mount({...base,state:'done',name:'SSH command',step:'awg.install.ufw_rules',
+   command:"/bin/sh procedure ufw-open 'abc-def' 4 1 <redacted> 'route/awg0/ens3/10.8.3.0/24' 'active'",
+   output:'LAZGATE_ACTION_BEGIN ufw\nRule added\nLAZGATE_ACTION_EXIT 0 1'});
+ try {
+   expect(view.host.querySelector('.action-heading')?.textContent).toContain('10.8.3.0/24 · awg0 → ens3');
+   expect(view.host.querySelector('details:last-of-type .action-output')?.textContent).toBe('Rule added');
+ } finally {view.close()}
+});
+
+it('keeps unnamed SSH actions distinct from their stage without exposing script contents',()=>{
+  const view=mount({...base,step:'hysteria.install.write_config',name:'SSH command',command:'private script'});
+  try {
+    const title=view.host.querySelector('.action-heading')!.textContent;
+    expect(title).toContain('Команда SSH');
+    expect(title).not.toContain('private script');
+    expect(title).not.toContain('Hysteria2');
+  } finally { view.close() }
+});
+
+it('renders a collapsed history with individual check results and second precision',()=>{
+  const view=mount({...base,state:'done',name:'Check the operation marker',history:[{...base,id:'old',state:'done',output:'previous response'}]});
+  try {
+    expect(view.host.textContent).toContain('Проверок: 2');
+    const history=Array.from(view.host.querySelectorAll('details')).find(el=>el.querySelector('summary')?.textContent==='История проверок');
+    expect(history?.open).toBe(false);
+    expect(history?.textContent).toContain('previous response');
+    expect(view.host.querySelector('time')?.textContent).toMatch(/:\d\d:\d\d/);
+  } finally { view.close() }
+});
