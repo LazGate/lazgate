@@ -13,7 +13,7 @@ import (
 
 // ProcedureVersion is the version of the installation/removal contract, not
 // the upstream VPN release. Changing any embedded procedure requires a bump.
-const ProcedureVersion Version = "1.3.28"
+const ProcedureVersion Version = "1.3.29"
 
 //go:embed host.py
 var embeddedHostSource string
@@ -163,9 +163,13 @@ func AdoptScript(component Component, installation util.UUID) (string, error) {
 	return PrepareScript(component) + "/bin/sh " + util.ShellQuote(path) + " adopt " + util.ShellQuote(installation.String()) + "\n", nil
 }
 
+// Detach and shared cleanup also run when no standalone cascade is installed.
+// Carry the procedure on stdin without registering a component just to remove it.
+func cascadeAction(action string) string {
+	return "set -eu\npython3 - cascade " + action + " <<'LAZGATE_CASCADE_ACTION'\n" + hostSource + "\nLAZGATE_CASCADE_ACTION\n"
+}
 func CollectSharedScript() string {
-	path, _ := ProcedureVersion.Path(Cascade)
-	return "/bin/sh " + util.ShellQuote(path) + " collect-shared\n"
+	return cascadeAction("collect-shared")
 }
 
 func DetachScript(component Component) (string, error) {
@@ -178,6 +182,5 @@ func detachProcedure(component Component, action string) (string, error) {
 	if component != Amnezia && component != Masque {
 		return "", fmt.Errorf("invalid Linux cascade participant")
 	}
-	path, _ := ProcedureVersion.Path(Cascade)
-	return "/bin/sh " + util.ShellQuote(path) + " " + action + " " + util.ShellQuote(string(component)) + "\n", nil
+	return cascadeAction(action + " " + util.ShellQuote(string(component))), nil
 }

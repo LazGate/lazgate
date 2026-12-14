@@ -17,6 +17,7 @@ import (
 	domain "laz/internal/server/agent/common/cascade"
 	"laz/internal/server/agent/operations"
 	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/agent/provisioning/uninstall"
 	"laz/internal/server/common/connections"
 	"laz/internal/server/common/model"
 	store "laz/internal/server/storage"
@@ -67,7 +68,10 @@ func TestCascadeLifecycleAllProtocols(t *testing.T) {
 			hosta, hostb := util.New(), util.New()
 			failVerify := false
 			restored := false
+			var neighbor model.Node
 			var scripts []string
+			registerCascade := uninstall.PrepareScript(uninstall.Cascade)
+			registered := false
 			svc := &Service{Store: st, Connections: connections.New(st, enrollment.Adapters(st, func() (string, error) { return "test-password", nil }))}
 			svc.ReserveNodes = func(context.Context, util.UUID, []util.UUID) error { return nil }
 			svc.Execute = func(_ context.Context, id util.UUID, script string) (string, error) {
@@ -75,6 +79,24 @@ func TestCascadeLifecycleAllProtocols(t *testing.T) {
 					t.Fatalf("SSH to unavailable participant %s: %v", id, e)
 				}
 				scripts = append(scripts, script)
+				if strings.Contains(script, "cat /etc/machine-id") && strings.Contains(script, "lazgate-uninstaller.") {
+					t.Fatal("host discovery must not register installation intent")
+				}
+				if strings.Contains(script, registerCascade) {
+					if (id != a.ID && id != neighbor.ID) || typ == model.NodeTypeNativeHy2 {
+						t.Fatal("standalone cascade registered on the wrong host")
+					}
+					registered = true
+				}
+				if strings.Contains(script, " cascade-settings-arm ") {
+					owner := uninstall.Cascade
+					if typ == model.NodeTypeNativeHy2 {
+						owner = uninstall.Hysteria
+					}
+					if !strings.Contains(script, uninstall.PrepareScript(owner)) {
+						t.Fatal("incorrect settings recovery owner")
+					}
+				}
 				if strings.HasSuffix(script, firewall.InspectUFWPolicy) {
 					return "UFW: absent\n", nil
 				}
@@ -137,6 +159,9 @@ func TestCascadeLifecycleAllProtocols(t *testing.T) {
 			createRequest.CascadeID = util.New()
 			createRequest.Name = "Entry to exit"
 			first := run(createRequest)
+			if registered != (typ != model.NodeTypeNativeHy2) {
+				t.Fatal("standalone cascade registration does not match the transport")
+			}
 			if typ == model.NodeTypeNativeHy2 && !strings.Contains(strings.Join(scripts, "\n"), "maxIdleTimeout: 42s") {
 				t.Fatal("initial cascade did not inherit exit QUIC settings")
 			}
@@ -337,7 +362,7 @@ func TestCascadeLifecycleAllProtocols(t *testing.T) {
 			if state.Memberships[0].ID != createRequest.CascadeID || state.Memberships[0].Name != "Renamed cascade" || len(state.Memberships[0].Policy.Rules) != 1 {
 				t.Fatal("rollback lost cascade metadata", state)
 			}
-			var neighbor model.Node
+
 			if typ != model.NodeTypeNativeHy2 {
 				other := model.NodeTypeNativeMasque
 				if typ == other {

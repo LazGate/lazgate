@@ -144,8 +144,15 @@ func (s *Service) PrepareSettings(ctx context.Context, p *operations.SettingsUpd
 	return nil
 }
 
-func cascadeSettingsCommand(job operations.CascadeUpdate, action string) string {
-	path, _ := uninstall.ProcedureVersion.Path(uninstall.Cascade)
+func recoveryComponent(hysteria bool) uninstall.Component {
+	if hysteria {
+		return uninstall.Hysteria
+	}
+	return uninstall.Cascade
+}
+
+func cascadeSettingsCommand(job operations.CascadeUpdate, action string, hysteria bool) string {
+	path, _ := uninstall.ProcedureVersion.Path(recoveryComponent(hysteria))
 	return "/bin/sh " + util.ShellQuote(path) + " cascade-settings-" + action + " " + job.OperationID.String()
 }
 
@@ -200,10 +207,14 @@ func (s *Service) RelatedSettingsRecovery(ctx context.Context, p operations.Sett
 }
 
 func (s *Service) runCascadeSettingsRecovery(ctx context.Context, job operations.CascadeUpdate, hysteria bool, action string) (string, error) {
-	command := cascadeSettingsCommand(job, action)
+	command := cascadeSettingsCommand(job, action, hysteria)
 	if action == "arm" {
 		restore := base64.StdEncoding.EncodeToString([]byte(restoreScript(job, hysteria)))
-		command = uninstall.PrepareScript(uninstall.Cascade) + "printf '%s' " + util.ShellQuote(restore) + " | base64 -d | " + command
+		prepare := uninstall.PrepareScript(recoveryComponent(hysteria))
+		if !hysteria {
+			prepare = "test -x /usr/local/bin/lazgate-cascade-utils\n" + prepare
+		}
+		command = prepare + "printf '%s' " + util.ShellQuote(restore) + " | base64 -d | " + command
 	}
 	raw, err := s.run(ctx, job.NodeID, "set -eu\n"+provisioning.SettingsGroupPrefix(ctx)+command+"\n")
 	if err != nil {
@@ -277,7 +288,7 @@ func (s *Service) RelatedSettings(ctx context.Context, p operations.SettingsUpda
 					err = s.Verify(ctx, job)
 				}
 				if err == nil && job.UpdateRouting {
-					err = s.VerifyRouting(ctx, job)
+					err = s.verifyRouting(ctx, job, false)
 				}
 			}
 		case operations.SettingsCascadeCleanup:

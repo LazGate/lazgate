@@ -42,12 +42,17 @@ func writeRestartDropIn(service, content string) string {
 	return checkRestartDropIn(service, content) + writeFile(restartDropInPath(service), content)
 }
 
-const cascadeLock = "install -d -m 700 /etc/lazgate-cascade\nexec 9>/etc/lazgate-cascade/.lock\nflock -x 9\n"
+const cascadeLock = "install -d -m 700 /etc/lazgate-cascade\n" + acquireCascadeLock
+const acquireCascadeLock = "exec 9>/etc/lazgate-cascade/.lock\nflock -x 9\n"
+
+// Taking a snapshot or checking an unused host must not claim a new
+// /etc/lazgate-cascade directory before the installer records ownership.
+const existingCascadeLock = "if test -d /etc/lazgate-cascade; then\n" + acquireCascadeLock + "fi\n"
 
 func backupScript(p operations.CascadeUpdate, hy bool) string {
 	b := "set -eu\numask 077\nbackup=" + util.ShellQuote(backupDir(p)) + "\ninstall -d -m 700 \"$backup\"\nif test -f \"$backup/ready\"; then exit 0; fi\n"
 	if !hy {
-		b += cascadeLock
+		b += existingCascadeLock
 	}
 	for i, path := range managedFiles {
 		if !ownsFile(p, hy, path) {
@@ -155,7 +160,7 @@ func restoreScript(p operations.CascadeUpdate, hy bool) string {
 		return b + "touch \"$backup/restored\"\n"
 	}
 	if !hy {
-		b += cascadeLock
+		b += existingCascadeLock
 	}
 	if !hy && p.UpdateRouting {
 		for i, path := range managedFiles {

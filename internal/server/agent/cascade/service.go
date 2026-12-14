@@ -65,7 +65,7 @@ func Countries() map[string]bool {
 	return m
 }
 func (s *Service) discover(ctx context.Context, id util.UUID) error {
-	out, err := s.run(ctx, id, uninstall.PrepareScript(uninstall.Cascade)+`set -eu
+	out, err := s.run(ctx, id, `set -eu
 umask 077
 install -d -m 700 /var/lib/lazgate-host
 exec 9>/var/lib/lazgate-host/identity.lock
@@ -408,7 +408,7 @@ func (s *Service) Rollback(ctx context.Context, p operations.CascadeUpdate) erro
 			return err
 		}
 		if p.UpdateRouting {
-			if err = s.VerifyRouting(ctx, check); err != nil {
+			if err = s.verifyRouting(ctx, check, false); err != nil {
 				return err
 			}
 		}

@@ -160,7 +160,7 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 			return err
 		}
 	}
-	script := "set -eu\numask 077\n" + cascadeLock + installBinaryScript(s.DownloadBase) + transportPreflight(masque, " --lock-fd 9") + awgTransportCheck + "masque_restart=0\n" + writeFile("/etc/systemd/system/lazgate-cascade-routing.service", routingUnit)
+	script := "set -eu\numask 077\n" + installBinaryScript(s.DownloadBase) + cascadeLock + transportPreflight(masque, " --lock-fd 9") + awgTransportCheck + "masque_restart=0\n" + writeFile("/etc/systemd/system/lazgate-cascade-routing.service", routingUnit)
 	script += writeFile("/etc/systemd/system/lazgate-cascade-utils.service", geoIPUnit)
 	script += writeRestartDropIn("lazgate-cascade-routing", domain.RoutingRestartDependency)
 	for _, spec := range domain.Participants {
@@ -337,7 +337,7 @@ func (s *Service) ApplyTunnel(ctx context.Context, p operations.CascadeUpdate) e
 				return err
 			}
 		}
-		script := "set -eu\numask 077\n" + cascadeLock + installBinaryScript(s.DownloadBase) +
+		script := "set -eu\numask 077\n" + installBinaryScript(s.DownloadBase) + cascadeLock +
 			"/usr/local/bin/lazgate-cascade-utils --lock-fd 9 guard\n" + writeTunnelConfig(conf) + syncTunnelScript + awgTransportCheck
 		if !p.UpdateRouting {
 			// A settings edit or rotation may change the WAN path without
@@ -449,6 +449,12 @@ echo "lz-awg-out MTU verified: $actual_mtu"
 `
 
 func (s *Service) VerifyRouting(ctx context.Context, p operations.CascadeUpdate) error {
+	return s.verifyRouting(ctx, p, !p.Detach)
+}
+
+// Rollback verifies the previous installation, which may have an older
+// procedure version. It must not publish the failed installation as complete.
+func (s *Service) verifyRouting(ctx context.Context, p operations.CascadeUpdate, finish bool) error {
 	v, err := decode(p)
 	if err != nil {
 		return err
@@ -476,7 +482,7 @@ func (s *Service) VerifyRouting(ctx context.Context, p operations.CascadeUpdate)
 			script += "if iptables -w 10 -t mangle -C PREROUTING -j LZC_IN 2>/dev/null; then exit 1; fi\n"
 		}
 	}
-	if !v.Hysteria && (!p.Detach || !p.RemoveLink) {
+	if !v.Hysteria && finish {
 		script += uninstall.FinishScript(uninstall.Cascade)
 		script += "if test -f /var/lib/lazgate/release-baselines/cascade.json; then \n" + provisioning.MigrationBaselineScript("cascade", "/var/lib/lazgate/release-baselines/cascade.json", "/usr/local/bin/lazgate-cascade-utils") + "fi\n"
 	}

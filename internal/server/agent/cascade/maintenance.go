@@ -151,7 +151,7 @@ systemctl is-active --quiet hysteria-server
 `)
 		return err
 	}
-	_, err := s.run(ctx, node.ID, "set -eu\n"+cascadeLock+`if test -f /etc/lazgate-cascade/conf.json || test -f /etc/amnezia/amneziawg/lz-awg-out.conf || test -L /etc/lazgate-cascade/awg0.conf || test -L /etc/lazgate-cascade/masque0.conf; then
+	_, err := s.run(ctx, node.ID, "set -eu\n"+existingCascadeLock+`if test -f /etc/lazgate-cascade/conf.json || test -f /etc/amnezia/amneziawg/lz-awg-out.conf || test -L /etc/lazgate-cascade/awg0.conf || test -L /etc/lazgate-cascade/masque0.conf; then
 rm -f /etc/systemd/system/awg-quick@awg0.service.d/60-lazgate-cascade.conf /etc/systemd/system/laz-masque.service.d/60-lazgate-cascade.conf
 systemctl daemon-reload
 `+linuxTeardown+`systemctl disable --now awg-quick@lz-awg-out.service 2>/dev/null || true

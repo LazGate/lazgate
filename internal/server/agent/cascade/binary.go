@@ -1,18 +1,23 @@
 package cascade
 
 import (
-	"laz/internal/common/util"
 	"strings"
+
+	"laz/internal/common/util"
+	"laz/internal/server/agent/provisioning/uninstall"
 )
 
 func installBinaryScript(base string) string {
+	// Registration belongs only to the Linux routing host. Stage and verify
+	// downloads first, then register before installing any persistent files.
+	prepare := uninstall.PrepareScript(uninstall.Cascade)
 	if strings.TrimSpace(base) == "" {
-		return "test -x /usr/local/bin/lazgate-cascade-utils\n"
+		return "test -x /usr/local/bin/lazgate-cascade-utils\n" + prepare
 	}
 	return `(
 test ! -L /usr/local/bin/lazgate-cascade-utils
 # Existing binaries belong to whole-host release updates, not routing edits.
-if test -x /usr/local/bin/lazgate-cascade-utils; then exit 0; fi
+if ! test -x /usr/local/bin/lazgate-cascade-utils; then
 case "$(uname -m)" in
  x86_64) cascade_arch=amd64 ;;
  aarch64|arm64) cascade_arch=arm64 ;;
@@ -28,6 +33,9 @@ awk -v asset="$cascade_asset" '$2 == asset {print; count++} END {if(count != 1) 
 (cd "$cascade_tmp" && sha256sum -c verify.txt)
 curl --connect-timeout 15 --max-time 60 -fsSL "$cascade_base/release.json" -o "$cascade_tmp/release.json"
 (cd "$cascade_tmp" && grep ' release.json$' checksums.txt | sha256sum -c -)
+fi
+` + prepare + `
+if test -x /usr/local/bin/lazgate-cascade-utils; then exit 0; fi
 install -d -m 700 /var/lib/lazgate/release-baselines
 test ! -L /var/lib/lazgate/release-baselines/cascade.json
 install -m 600 "$cascade_tmp/release.json" /var/lib/lazgate/release-baselines/cascade.json

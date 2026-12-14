@@ -45,10 +45,12 @@ systemctl daemon-reload
 systemctl start hysteria-server
 `
 	restore := base64.StdEncoding.EncodeToString([]byte(restoreScript(job, true)))
-	body := setup + backupScript(job, true) + uninstall.PrepareScript(uninstall.Cascade) +
-		"printf '%s' " + util.ShellQuote(restore) + " | base64 -d | " + cascadeSettingsCommand(job, "arm") + "\n" +
+	body := setup + backupScript(job, true) + uninstall.PrepareScript(recoveryComponent(true)) +
+		"printf '%s' " + util.ShellQuote(restore) + " | base64 -d | " + cascadeSettingsCommand(job, "arm", true) + "\n" +
 		"unit=lazgate-settings-cascade-" + job.OperationID.String() + "\n" +
-		`systemctl is-enabled --quiet "$unit.timer"
+		`test ! -e /var/lib/lazgate/uninstallers/cascade
+systemctl cat "$unit.service" | grep -q '/uninstallers/hysteria/'
+systemctl is-enabled --quiet "$unit.timer"
 systemctl is-active --quiet "$unit.timer"
 printf '%s\n' 'draft VPN routing' >/etc/hysteria/config.yaml
 printf '%s\n' 'draft tunnel peer' >/etc/hysteria/lazgate-cascade-client.yaml
@@ -64,7 +66,7 @@ done
 grep -Fx 'previous VPN routing' /etc/hysteria/config.yaml
 grep -Fx 'previous tunnel peer' /etc/hysteria/lazgate-cascade-client.yaml
 systemctl is-active --quiet hysteria-server
-` + cascadeSettingsCommand(job, "check") + " | grep -Fx 'LAZGATE_SETTINGS rolled-back'\n"
+` + cascadeSettingsCommand(job, "check", true) + " | grep -Fx 'LAZGATE_SETTINGS rolled-back'\n"
 	cmd := exec.CommandContext(ctx, "docker", "exec", "-i", id, "/bin/bash", "-s")
 	cmd.Stdin = strings.NewReader(body)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -242,7 +244,7 @@ flock -x 7
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--network", "none", "--cap-add", "NET_ADMIN",
 		"--entrypoint", "sh", "-i", "-v", binary+":/cascade-build:ro", image, "-s")
-	cmd.Stdin = strings.NewReader(setup + backupScript(job, false) + failApply + restore + verify + retry + restore + verify)
+	cmd.Stdin = strings.NewReader(setup + backupScript(job, false) + "test ! -d /etc/lazgate-cascade\n" + cascadeLock + failApply + restore + verify + retry + restore + verify)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("first cascade rollback: %v\n%s", err, out)
 	}
@@ -540,5 +542,52 @@ if systemctl is-active --quiet awg-quick@awg0; then exit 92; fi
 	cmd.Stdin = strings.NewReader(body)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("cascade restart dependencies: %v\n%s", err, out)
+	}
+}
+
+func TestCascadeRegistrationDocker(t *testing.T) {
+	image := os.Getenv("LAZGATE_CASCADE_DOCKER_IMAGE")
+	if image == "" {
+		t.Skip("set LAZGATE_CASCADE_DOCKER_IMAGE")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	const setup = `set -eu
+umask 077
+# Start without the fixture image’s preinstalled utility.
+rm -f /usr/local/bin/lazgate-cascade-utils
+mkdir /tmp/assets
+asset=lazgate-cascade-utils-linux-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+printf '#!/bin/sh\nexit 0\n' >"/tmp/assets/$asset"
+printf '{}\n' >/tmp/assets/release.json
+(cd /tmp/assets; sha256sum "$asset" release.json >checksums.txt)
+curl() { while test "$1" != -o; do src=$1;shift;done; cp "/tmp/assets/${src##*/}" "$2"; }
+`
+	install := installBinaryScript("https://example.test")
+	const check = `python3 - <<'PY'
+import json,pathlib,hashlib
+root=pathlib.Path('/var/lib/lazgate')
+r=json.loads((root/'components.json').read_text())['components']['cascade']
+assert (r['origin'],r['phase'])==('lazgate','installed')
+assert len(r['versions'])==1
+for version,digest in r['versions'].items():
+ assert hashlib.sha256((root/'uninstallers/cascade'/(version+'.sh')).read_bytes()).hexdigest()==digest
+PY
+`
+	body := setup + "(\n" + install + cascadeLock + uninstall.FinishScript(uninstall.Cascade) + ")\n" + check + install + check
+	for _, fail := range []bool{false, true} {
+		script := body
+		if fail {
+			script = setup + "(echo corrupt > /tmp/assets/release.json)\n" + install
+		}
+		cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--network", "none", "--entrypoint", "sh", "-i", image, "-s")
+		if fail {
+			// Invoke a separate shell so that the failure test does not suppress errexit.
+			script = "cat >/tmp/install <<'INSTALL'\n" + script + "\nINSTALL\nset -eu\nif sh /tmp/install; then exit 1;fi\ntest ! -e /var/lib/lazgate/uninstallers/cascade\ntest ! -e /var/lib/lazgate/components.json\ntest ! -e /usr/local/bin/lazgate-cascade-utils\n"
+		}
+		cmd.Stdin = strings.NewReader(script)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("download failure=%v: %v %s", fail, err, out)
+		}
 	}
 }

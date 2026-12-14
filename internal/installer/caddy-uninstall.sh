@@ -252,7 +252,7 @@ from datetime import datetime, timedelta, timezone
 
 ROOT = '/var/lib/lazgate'
 LOCK = '/run/lazgate-host.lock'
-VERSION = '1.3.28'
+VERSION = '1.3.29'
 CADDY_SITES = '/opt/lazgate/caddy-sites'
 CLEANUP_ROOT = '/var/lib/lazgate-cleanup'
 PROVISIONING_ROOT = '/var/lib/lazgate-provisioning'
@@ -1644,11 +1644,11 @@ def settings_state_path(component):
     return ROOT + '/ufw-settings/' + component + '.json'
 
 
-def settings_recovery_units(component, state):
+def settings_recovery_units(component, state, procedure_component=None):
     operation = state['operation']
     unit = 'lazgate-settings-' + component + '-' + operation
     directory = ROOT + '/ufw-settings/' + unit
-    procedure = procedure_path(component, state['version'])
+    procedure = procedure_path(procedure_component or component, state['version'])
     safe(procedure, False)
     if component == 'cascade':
         command = ' cascade-settings-rollback ' + operation
@@ -2001,7 +2001,7 @@ def settings_transaction(component, action, installation, operation):
     return phase
 
 
-def cascade_settings_recovery(operation, action):
+def cascade_settings_recovery(operation, action, procedure_component):
     if str(uuid.UUID(operation)) != operation:
         raise RuntimeError('invalid cascade recovery operation')
     backup = '/var/lib/lazgate-cascade/operations/' + operation
@@ -2038,7 +2038,7 @@ def cascade_settings_recovery(operation, action):
                 raise RuntimeError('cascade recovery script changed within one attempt')
     if state is None:
         return 'absent'
-    unit, directory, units = settings_recovery_units('cascade', state)
+    unit, directory, units = settings_recovery_units('cascade', state, procedure_component)
     phase = state['phase']
     group = state.get('group')
     if phase in ('committed', 'rolled-back') and not (phase == 'committed' and action == 'abort' and not group):
@@ -3517,10 +3517,10 @@ def main():
         with locked():
             state = settings_transaction(component, action.removeprefix('settings-'), sys.argv[3], sys.argv[4])
             print('LAZGATE_SETTINGS ' + state, flush=True)
-    elif component == 'cascade' and action in ('cascade-settings-arm', 'cascade-settings-check', 'cascade-settings-vote', 'cascade-settings-commit',
+    elif component in ('cascade', 'hysteria') and action in ('cascade-settings-arm', 'cascade-settings-check', 'cascade-settings-vote', 'cascade-settings-commit',
                                               'cascade-settings-rollback', 'cascade-settings-abort'):
         with locked():
-            state = cascade_settings_recovery(sys.argv[3], action.removeprefix('cascade-settings-'))
+            state = cascade_settings_recovery(sys.argv[3], action.removeprefix('cascade-settings-'), component)
             print('LAZGATE_SETTINGS ' + state, flush=True)
     elif action == 'ufw-open':
         with locked():

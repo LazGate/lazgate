@@ -2,6 +2,17 @@
 
 [English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
 
+## 0.1.17
+
+### Fixed
+
+- Checking a cascade endpoint could register an unused helper and block updates with `incomplete installed component: cascade`. LazGate now registers the helper only when installing or using it. Hysteria2 uses its own rollback procedure.
+
+### Before upgrading
+
+- If the error already appears, verify that the helper is absent before removing its stale registration and uninstaller. This release does not remove existing entries automatically.
+- If upgrading from 0.1.15 or earlier, follow the DNS and subscription instructions in the 0.1.16 release notes first.
+
 ## 0.1.16
 
 ### Before upgrading
