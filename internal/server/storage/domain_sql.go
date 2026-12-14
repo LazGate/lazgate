@@ -293,7 +293,8 @@ func (s *SQLStore) CreateNodeWithInstanceAndAgentInstallation(node model.Node, i
 
 func (s *SQLStore) CreateConnectionBundle(bundle model.ConnectionBundle) (model.ConnectionBundle, error) {
 	v := bundle.Connection
-	if _, err := s.GetUser(v.UserID); err != nil {
+	owner, err := s.GetUser(v.UserID)
+	if err != nil {
 		return model.ConnectionBundle{}, err
 	}
 	node, err := s.GetNode(v.NodeID)
@@ -355,6 +356,11 @@ func (s *SQLStore) CreateConnectionBundle(bundle model.ConnectionBundle) (model.
 	}
 	if _, err = tx.Exec(s.rebind(`insert into connection_group_members(connection_id,group_id) values(?,?)`), s.sqlArgs(v.ID, bundle.GroupID)...); err != nil {
 		return model.ConnectionBundle{}, err
+	}
+	if !owner.System && s.tokenBox != nil {
+		if err = s.issueBundleCodes(tx, bundle.GroupID, v.ID); err != nil {
+			return model.ConnectionBundle{}, err
+		}
 	}
 	bundle.Connection = v
 	if bundle.MasqueMaterial != nil {
@@ -782,36 +788,6 @@ func (s *SQLStore) TouchUserPortalToken(id util.UUID) error {
 }
 
 const userPortalTokenSelect = `select id, user_id, token_encrypted, token_hash, status, expires_at, last_used_at, created_at, updated_at from user_portal_tokens`
-
-func (s *SQLStore) CreateConnectionSubscriptionToken(v model.ConnectionSubscriptionToken) (model.ConnectionSubscriptionToken, error) {
-	c, e := s.GetConnection(v.ConnectionID)
-	if e != nil {
-		return model.ConnectionSubscriptionToken{}, e
-	}
-	u, e := s.GetUser(c.UserID)
-	if e != nil {
-		return model.ConnectionSubscriptionToken{}, e
-	}
-	if u.System {
-		return model.ConnectionSubscriptionToken{}, errors.New("system connections do not have subscriptions")
-	}
-	encrypted, err := s.encryptToken(v.Token)
-	if err != nil {
-		return model.ConnectionSubscriptionToken{}, err
-	}
-	t := now()
-	if v.ID.IsZero() {
-		v.ID = NewID("cst")
-	}
-	if v.Status == "" {
-		v.Status = model.StatusActive
-	}
-	v.CreatedAt, v.UpdatedAt = t, t
-	r := connectionSubscriptionTokenRecord(v)
-	r.TokenEncrypted = encrypted
-	_, err = s.exec(`insert into connection_subscription_tokens(id, connection_id, token_encrypted, token_hash, status, expires_at, last_used_at, created_at, updated_at) values(?, ?, ?, ?, ?, ?, ?, ?, ?)`, r.ID, r.ConnectionID, r.TokenEncrypted, r.TokenHash, r.Status, tsOrNil(r.ExpiresAt), tsOrNil(r.LastUsedAt), ts(t), ts(t))
-	return v, err
-}
 
 func (s *SQLStore) ListConnectionSubscriptionTokens() ([]model.ConnectionSubscriptionToken, error) {
 	rows, err := s.query(connectionSubscriptionTokenSelect + ` order by created_at`)

@@ -37,7 +37,7 @@ case "$command" in
   doctor) docker version --format '{{.Server.Os}}/{{.Server.Arch}}'; docker compose version;;
   up|demo)
     "${compose[@]}" up -d --build --wait --wait-timeout 240
-    printf 'Admin: http://localhost:%s/admin\n' "${LAZ_DEV_HTTP_PORT:-18088}"
+    printf 'Admin: http://admin.localhost:%s/admin\n' "${LAZ_DEV_HTTP_PORT:-18088}"
     printf 'First login: bash deploy/dev/dev.sh --project %s credentials\n' "$project"
     if [[ "$command" == demo ]]; then bash "$root/deploy/dev/seed-telemetry.sh" --project "$project" "$@"; fi;;
   seed) exec bash "$root/deploy/dev/seed-telemetry.sh" --project "$project" "$@";;

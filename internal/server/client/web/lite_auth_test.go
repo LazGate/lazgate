@@ -112,7 +112,7 @@ func TestLiteChallengeFreshRandomStarts(t *testing.T) {
 
 func TestLiteCookieAndCSRF(t *testing.T) {
 	app := New(Config{Secret: "test-secret"})
-	req := httptest.NewRequest(http.MethodPost, "/client/v1/qr", nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/qr", nil)
 	rr := httptest.NewRecorder()
 	csrf := app.issueLiteCookie(rr, req, liteTestToken())
 	if csrf == "" {
@@ -122,18 +122,18 @@ func TestLiteCookieAndCSRF(t *testing.T) {
 	if len(cookies) != 1 {
 		t.Fatalf("expected one cookie, got %d", len(cookies))
 	}
-	if cookies[0].Name != liteCookieName || cookies[0].Path != "/client/" || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteLaxMode {
+	if cookies[0].Name != liteCookieName || cookies[0].Path != "/" || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteLaxMode {
 		t.Fatalf("unexpected lite cookie: %+v", cookies[0])
 	}
 
-	missingCSRFReq := httptest.NewRequest(http.MethodPost, "/client/v1/qr", nil)
+	missingCSRFReq := httptest.NewRequest(http.MethodPost, "/api/v1/qr", nil)
 	missingCSRFReq.AddCookie(cookies[0])
 	missingCSRFRR := httptest.NewRecorder()
 	if _, ok := app.authenticateLite(missingCSRFRR, missingCSRFReq); ok || missingCSRFRR.Code != http.StatusForbidden {
 		t.Fatalf("expected csrf rejection, ok=%v code=%d", ok, missingCSRFRR.Code)
 	}
 
-	validReq := httptest.NewRequest(http.MethodPost, "/client/v1/qr", nil)
+	validReq := httptest.NewRequest(http.MethodPost, "/api/v1/qr", nil)
 	validReq.AddCookie(cookies[0])
 	validReq.Header.Set("X-CSRF-Token", csrf)
 	validRR := httptest.NewRecorder()

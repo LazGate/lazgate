@@ -53,14 +53,14 @@ EOF
 }
 check_hysteria_domain() {
   [[ $shared_caddy == 1 ]] || return 0
-  local hysteria_domain fragment
+  local hysteria_domain fragment candidate
   for fragment in "$sites/hysteria.caddy" "$sites/masque.caddy"; do
   [[ -f $fragment ]] || continue
-  # ApplyScript owns this exact first-line format; refuse unknown route formats.
-  hysteria_domain=$(sed -n '1s|^http://\([a-zA-Z0-9.-][a-zA-Z0-9.-]*\) {$|\1|p' "$fragment")
-  [[ -n $hysteria_domain ]] || fail 'Unknown Hysteria fragment format; cannot safely check panel domain.'
-  [[ $(printf '%s' "$domain" | tr '[:upper:]' '[:lower:]') != \
-     $(printf '%s' "$hysteria_domain" | tr '[:upper:]' '[:lower:]') ]] || fail 'LazGate panel domain conflicts with the Hysteria domain; choose a different DNS name.'
+  hysteria_domain=$(sed -n 's|^http://\([a-zA-Z0-9.-][a-zA-Z0-9.-]*\) {$|\1|p' "$fragment")
+  [[ -n $hysteria_domain && $hysteria_domain != *$'\n'* ]] || fail 'Unknown VPN fragment format; cannot safely check panel domain.'
+  for candidate in "$domain" "admin.$domain" "client.$domain"; do
+    [[ $(printf '%s' "$candidate" | tr '[:upper:]' '[:lower:]') != "$(printf '%s' "$hysteria_domain" | tr '[:upper:]' '[:lower:]')" ]] || fail "VPN domain conflicts with $candidate."
+  done
   done
 }
 
@@ -185,12 +185,15 @@ if [[ $domain == auto ]]; then
   for octet in "${octets[@]}"; do ((10#$octet <= 255)) || fail 'Invalid public IPv4.'; done
   domain=${ip//./-}.sslip.io
 fi
-[[ ${#domain} -le 253 && $domain == *.* && $domain != *. ]] || fail 'Use a fully qualified DNS name.'
+[[ ${#domain} -le 246 && $domain == *.* && $domain != *. ]] || fail 'Use a fully qualified DNS name.'
 IFS=. read -r -a labels <<<"$domain"
 for label in "${labels[@]}"; do
   [[ $label =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] || fail 'Invalid DNS name.'
 done
 check_hysteria_domain
+for candidate in "$domain" "admin.$domain" "client.$domain"; do
+  getent ahosts "$candidate" >/dev/null || fail "No address for $candidate. Configure DNS for the main domain and both subdomains."
+done
 [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]] || fail 'Invalid release tag.'
 base=https://github.com/ro-gri/lazgate/releases/download/$version
 artifact=laz-linux-$arch
@@ -304,7 +307,7 @@ install -m 600 -o lazgate -g lazgate "$state/initial-settings.json" "$root/initi
 journal_done
 journal_action 'Install and validate the Caddy route'
 cat >"$tmp/lazgate.caddy" <<EOF
-$domain {
+$domain, admin.$domain, client.$domain {
   encode zstd gzip
   header X-Robots-Tag "noindex, nofollow, noarchive"
   reverse_proxy 127.0.0.1:8088 {
@@ -415,7 +418,9 @@ journal_action 'Verify public HTTPS'
 tls=0
 echo "Waiting for HTTPS at https://$domain (check inbound TCP 80/443 and DNS)..."
 for ((i=0; i<30; i++)); do
-  if curl -fsS --max-time 5 "https://$domain/healthz" >/dev/null 2>&1; then tls=1; break; fi
+  if curl -fsS --max-time 5 "https://$domain/healthz" >/dev/null 2>&1 &&
+    curl -fsS --max-time 5 "https://client.$domain/" >/dev/null 2>&1 &&
+    [[ $(curl -sS --max-time 5 -o /dev/null -w '%{redirect_url}' "https://admin.$domain/" 2>/dev/null) == "https://$domain/" ]]; then tls=1; break; fi
   sleep 2
 done
 [[ $tls == 1 ]] || fail 'HTTPS not ready. Check DNS, TCP 80/443 and journalctl -u lazgate-caddy. Installation files are preserved.'

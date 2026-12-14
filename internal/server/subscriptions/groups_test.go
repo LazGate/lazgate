@@ -83,7 +83,11 @@ func TestGroupExports(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					subscription := "https://example.test/export-group/" + token.String() + "?protocol=" + url.QueryEscape(protocol)
+					path, err := out.SubscriptionPath(token.String()[:13], protocol, profile)
+					if err != nil {
+						t.Fatal(err)
+					}
+					subscription := "https://example.test" + path
 					if err = out.BindSubscriptionURL(subscription); err != nil {
 						t.Fatal(err)
 					}
@@ -93,7 +97,8 @@ func TestGroupExports(t *testing.T) {
 					}
 					for _, set := range c.Route.RuleSet {
 						u, err := url.Parse(set.URL)
-						if err != nil || !strings.Contains(u.Path, "/export-group/") || u.Query().Get("protocol") != protocol {
+						link, ok := ParseLink(u.Path)
+						if err != nil || !ok || !link.Rules || link.Protocol != protocol || link.Profile != profile {
 							t.Fatal("group rule URL lost scope", set.URL)
 						}
 					}

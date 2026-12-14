@@ -15,6 +15,7 @@ export default defineConfig({
   build: {
     outDir: '../web/vue/dist',
     emptyOutDir: true,
+    manifest: 'manifest.json',
     cssCodeSplit: false,
     license: { fileName: 'THIRD_PARTY_LICENSES.md' },
     rolldownOptions: {
@@ -34,6 +35,7 @@ export default defineConfig({
     },
   },
   server: {
+    host: 'admin.localhost',
     fs: { allow: [fileURLToPath(new URL('../../..', import.meta.url))] },
     proxy: {
       '/admin/api': 'http://127.0.0.1:18088',

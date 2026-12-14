@@ -1,4 +1,6 @@
 {
+  "Open your personal link to sign in.": "Для входа откройте свою персональную ссылку.",
+  "Install nftables and verify UFW hooks before changing firewall rules.": "Перед изменением правил установщик установит пакет nftables и проверит совместимость цепочек UFW.",
   "Globalping rejected the measurement request. Check the request parameters. The check will retry automatically.": "Globalping отклонил запрос на проверку доступности. Проверьте параметры запроса. Проверка повторится автоматически.",
   "Online": "Онлайн",
   "Statistics": "Статистика",

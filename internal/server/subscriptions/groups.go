@@ -6,6 +6,8 @@ import (
 	"strings"
 )
 
+const combinedProtocol = "hysteria2+amneziawg"
+
 type GroupStore interface {
 	GetConnectionGroup(util.UUID) (model.ConnectionGroup, error)
 	GroupConnectionIDs(util.UUID, util.UUID) ([]util.UUID, error)
@@ -24,7 +26,7 @@ func (s *Exporter) groupMembers(userID, groupID util.UUID, protocol string) (mod
 	if g.UserID != userID {
 		return g, nil, CompatibilityError("connection group is unavailable")
 	}
-	if protocol != "hysteria2" && protocol != "amneziawg" && protocol != "hysteria2+amneziawg" {
+	if protocol != "hysteria2" && protocol != "amneziawg" && protocol != combinedProtocol {
 		return g, nil, CompatibilityError("unsupported protocol combination")
 	}
 	user, err := s.store.GetUser(userID)
@@ -48,7 +50,7 @@ func (s *Exporter) groupMembers(userID, groupID util.UUID, protocol string) (mod
 		if c.UserID != userID || c.DesiredStatus != model.ConnectionStatusActive {
 			return g, nil, CompatibilityError("connection is unavailable")
 		}
-		if string(c.Protocol) != protocol && !(protocol == "hysteria2+amneziawg" && (c.Protocol == model.ProtocolHysteria2 || c.Protocol == model.ProtocolAmneziaWG)) {
+		if string(c.Protocol) != protocol && !(protocol == combinedProtocol && (c.Protocol == model.ProtocolHysteria2 || c.Protocol == model.ProtocolAmneziaWG)) {
 			continue
 		}
 		node, loaded := nodes[c.NodeID]

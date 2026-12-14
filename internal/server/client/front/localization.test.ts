@@ -250,7 +250,7 @@ describe('client localization', () => {
     const session = sessionStub();
     const config = { id: 'profile-id', connection_id: 'connection', name: 'Phone', kind: 'apple_relay', client: 'apple-relay', config: '<plist>identity</plist>' };
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
-      expect(this.getAttribute('href')).toBe('/client/v1/session/representations/connection/apple-relay/download');
+      expect(this.getAttribute('href')).toBe('/api/v1/session/representations/connection/apple-relay/download');
     });
     session.json.mockResolvedValue({ body: config.config, content_type: 'text/plain' });
     const { language } = mount(ConfigDetails, { representation: { id: config.kind === 'apple_relay' ? 'apple-relay' : 'amnezia-native-conf', kind: config.kind, download: true, qr: false }, connectionID: 'connection' }, session);
@@ -461,7 +461,7 @@ it.each([
 it('opens a group subscription for one server and clears it when switching to that server', async () => {
   const stub = sessionStub();
   const choice = { id: 'happ-subscription', client: 'happ', name: 'Happ', kind: 'hy2_uri', routing: true, subscription: true, qr: true, download: false, import_scheme: 'happ' };
-  const subscription_url = 'https://example.test/export-group/fixture?protocol=hysteria2';
+  const subscription_url = 'https://client.example.test/s/1a1fixtureTest01/all';
   stub.summary.value!.representations = { connection: [{ ...choice, group: choice }] };
   stub.json.mockResolvedValue({ body: '', subscription_url, import_url: 'happ://add/' + subscription_url });
   stub.response.mockImplementation(async () => new Response(JSON.stringify({ items: ['data:image/png;base64,AAAA'] }), { headers: { 'Content-Type': 'application/json' } }));

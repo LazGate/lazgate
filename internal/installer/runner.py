@@ -55,7 +55,7 @@ def validate(raw):
             errors[k] = 'Expected string'
     if errors:
         return c, errors
-    if c['domain'] != 'auto' and (len(c['domain']) > 253 or '.' not in c['domain'] or any(
+    if c['domain'] != 'auto' and (len(c['domain']) > 246 or '.' not in c['domain'] or any(
             not re.fullmatch(r'[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?', x) for x in c['domain'].split('.'))):
         errors['domain'] = 'Укажите полное DNS-имя или auto'
     if not c['name'].strip() or len(c['name']) > 80 or any(x in c['name'] for x in '\r\n\0'):
@@ -379,7 +379,7 @@ class Operation:
         invite = json.loads((ROOT / 'data/bootstrap-invite.json').read_text())
         if not isinstance(invite, dict) or not all(k in invite for k in ('URL', 'Code', 'ExpiresAt')):
             raise InstallationStepError('Некорректное приглашение')
-        result = dict(url=env['LAZ_PUBLIC_BASE_URL'] + env['LAZ_WEB_PREFIX'] + '/login', invite=invite, keyPath=str(ROOT / '.env'), healthy=True)
+        result = dict(url=env['LAZ_PUBLIC_BASE_URL'].replace('https://','https://admin.',1) + env['LAZ_WEB_PREFIX'] + '/login', invite=invite, keyPath=str(ROOT / '.env'), healthy=True)
         if (self.directory/'launcher.json').exists():
             from ufw_activation import BINARY, command
             try:
@@ -497,7 +497,7 @@ class Operation:
             return line.strip() or default
         if self.state['status'] == 'draft':
             c = defaults()
-            c['domain'] = ask('Домен (auto — автоматический адрес)', c['domain'])
+            c['domain'] = ask('Основной домен (настройте DNS для него, admin и client, либо укажите auto)', c['domain'])
             c['name'] = ask('Название сервиса (можно изменить в GUI)', c['name'])
             c['timezone'] = ask('Часовой пояс IANA для статистики; после установки изменить нельзя', c['timezone'])
             checked = self.prepare(c)

@@ -22,7 +22,7 @@ func TestRepresentationRejectsMalformedConnectionBeforeStorage(t *testing.T) {
 	app := New(Config{})
 	for _, raw := range []string{`{"connection_id":"invalid"}`, `{"connection_id":42}`, `{"connection_id":"00000000-0000-0000-0000-000000000000"}`} {
 		w := httptest.NewRecorder()
-		app.representation(w, httptest.NewRequest(http.MethodPost, "/client/v1/representation", strings.NewReader(raw)))
+		app.representation(w, httptest.NewRequest(http.MethodPost, "/api/v1/representation", strings.NewReader(raw)))
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("got %d", w.Code)
 		}
@@ -30,7 +30,7 @@ func TestRepresentationRejectsMalformedConnectionBeforeStorage(t *testing.T) {
 }
 func TestRepresentationRequiresAuthentication(t *testing.T) {
 	app := New(Config{Secret: "test"})
-	for _, path := range []string{"/client/v1/representation", "/client/v1/session/representation"} {
+	for _, path := range []string{"/api/v1/representation", "/api/v1/session/representation"} {
 		w := httptest.NewRecorder()
 		app.representation(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`)))
 		if w.Code != http.StatusUnauthorized && w.Code != http.StatusForbidden {
@@ -87,7 +87,6 @@ func testPortalSubscriptionBodyDownloadAndQR(t *testing.T, awg bool) {
 
 	}
 	portal := accesstoken.Token{1}
-	subscription := accesstoken.Token{2}
 	access := accesstoken.Token{3}
 	if _, err = st.CreateUserPortalToken(model.UserPortalToken{UserID: user.ID, Token: portal, TokenHash: portal.Hash()}); err != nil {
 		t.Fatal(err)
@@ -99,15 +98,13 @@ func testPortalSubscriptionBodyDownloadAndQR(t *testing.T, awg bool) {
 	if _, err = st.CreateAuthSession(model.AuthSession{IdentityID: identity.ID, TokenHash: access.Hash(), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	app := New(Config{Store: st, Secret: "test-secret", ConnectAssets: http.NotFoundHandler(), AbsoluteURL: func(_ *http.Request, path string) string { return "https://portal.example" + path }, GetOrCreateSubscriptionToken: func(id util.UUID, _ time.Time) (accesstoken.Token, model.ConnectionSubscriptionToken, error) {
-		return subscription, model.ConnectionSubscriptionToken{ConnectionID: id}, nil
-	}})
+	app := New(Config{Store: st, Secret: "test-secret", ConnectAssets: http.NotFoundHandler(), AbsoluteURL: func(_ *http.Request, path string) string { return "https://portal.example" + path }})
 	router := chi.NewRouter()
 	app.Mount(router)
 	for _, strong := range []bool{false, true} {
 		cookieResponse := httptest.NewRecorder()
-		cookieRequest := httptest.NewRequest("GET", "https://portal.example/client/", nil)
-		prefix := "/client/v1"
+		cookieRequest := httptest.NewRequest("GET", "https://portal.example/", nil)
+		prefix := "/api/v1"
 		csrf := ""
 		if strong {
 			prefix += "/session"
@@ -129,12 +126,22 @@ func testPortalSubscriptionBodyDownloadAndQR(t *testing.T, awg bool) {
 			router.ServeHTTP(w, r)
 			return w
 		}
-		traffic := request("GET", "/client/v1/session/traffic?range=24h&user_id="+util.New().String(), "", false)
+		traffic := request("GET", "/api/v1/session/traffic?range=24h&user_id="+util.New().String(), "", false)
 		if (strong && traffic.Code != 200) || (!strong && traffic.Code != 401 && traffic.Code != 403) {
 			t.Fatalf("traffic access strong=%v: %d", strong, traffic.Code)
 		}
-		if strong && request("GET", "/client/v1/session/traffic?range=invalid", "", false).Code != 400 {
+		if strong && request("GET", "/api/v1/session/traffic?range=invalid", "", false).Code != 400 {
 			t.Fatal("invalid traffic period accepted")
+		}
+		mixedBody, _ := json.Marshal(map[string]string{"group_id": bundle.GroupID.String(), "protocol": "hysteria2+amneziawg", "representation": "clash-mi-config"})
+		mixedResponse := request("POST", prefix+"/representation", string(mixedBody), true)
+		var mixed subscriptions.Export
+		if mixedResponse.Code != 200 || json.Unmarshal(mixedResponse.Body.Bytes(), &mixed) != nil {
+			t.Fatalf("mixed profile: %d", mixedResponse.Code)
+		}
+		deep, err := url.Parse(mixed.ImportURL)
+		if err != nil || deep.Query().Get("url") != mixed.SubscriptionURL || !strings.Contains(mixed.SubscriptionURL, "/s/1c3") || !strings.HasSuffix(mixed.SubscriptionURL, "/all?overwrite=false") {
+			t.Fatal("mixed Clash Mi link changed during import")
 		}
 		groupRepresentation := "happ-subscription"
 		protocol := "hysteria2"
@@ -149,8 +156,9 @@ func testPortalSubscriptionBodyDownloadAndQR(t *testing.T, awg bool) {
 		}
 		groupURL, err := url.Parse(group.SubscriptionURL)
 		token, tokenErr := st.ConnectionGroupToken(bundle.GroupID)
-		if err != nil || tokenErr != nil || groupURL.Path != "/export-group/"+token.String() ||
-			groupURL.Query().Get("protocol") != protocol || group.Body != "" || group.Download || group.ImportURL == "" {
+		groupCode, codeErr := st.SubscriptionCode(token)
+		if err != nil || tokenErr != nil || codeErr != nil || len(groupCode) != 13 || groupURL.Path != "/s/"+map[bool]string{true: "1b2", false: "1a1"}[awg]+groupCode+"/all" ||
+			groupURL.RawQuery != "" || group.Body != "" || group.Download || group.ImportURL == "" {
 			t.Fatal("expected scoped group subscription without a downloadable snapshot")
 		}
 		if w = request("POST", prefix+"/representation/qr", string(groupBody), true); w.Code != 200 || w.Header().Get("Content-Type") != "image/png" {
@@ -207,7 +215,8 @@ func testPortalSubscriptionBodyDownloadAndQR(t *testing.T, awg bool) {
 				t.Fatal("URL/body conflated")
 			}
 			u, _ := url.Parse(result.SubscriptionURL)
-			if u.Query().Get("profile") != profile || strings.Contains(result.SubscriptionURL, portal.String()) {
+			link, ok := subscriptions.ParseLink(u.Path)
+			if !ok || len(link.Code) != 13 || link.Protocol != "" || link.Profile != profile || link.Representation != subscriptions.GroupRepresentationID(id) || strings.Contains(result.SubscriptionURL, portal.String()) {
 				t.Fatal("profile mismatch or portal token leaked")
 			}
 			file := request("GET", prefix+"/representations/"+bundle.Connection.ID.String()+"/"+id+"/download?profile="+profile, "", false)

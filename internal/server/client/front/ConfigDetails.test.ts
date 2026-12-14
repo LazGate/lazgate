@@ -50,7 +50,7 @@ it.each([false, true])('downloads the selected Apple profile (strong session: %s
     const buttons = host.querySelectorAll('.client-config-actions button');
     (buttons[buttons.length - 1] as HTMLButtonElement).click();
     expect(click).toHaveBeenCalledOnce();
-    expect((click.mock.instances[0] as HTMLAnchorElement).getAttribute('href')).toBe(`/client/v1${strong ? '/session' : ''}/representations/connection/apple-relay/download?profile=blocked-tg`);
+    expect((click.mock.instances[0] as HTMLAnchorElement).getAttribute('href')).toBe(`/api/v1${strong ? '/session' : ''}/representations/connection/apple-relay/download?profile=blocked-tg`);
   } finally { app.unmount(); host.remove(); click.mockRestore() }
 });
 

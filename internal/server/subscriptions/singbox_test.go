@@ -115,7 +115,7 @@ func TestSingBoxOrderedRulesAndFallback(t *testing.T) {
 }
 
 func TestSubscriptionImportURLs(t *testing.T) {
-	subscription := "https://vpn.example/export/token?client=x&profile=telegram%20test&representation=y"
+	subscription := "https://client.example.test/s/1e0fixtureTest01/telegram%20test"
 	for id, a := range clientAdapters {
 		got := a.ImportURL(subscription)
 		switch id {

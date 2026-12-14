@@ -14,7 +14,7 @@ func (a *App) sameOriginGuard(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if !httpx.SameOrigin(r, a.publicBaseURL) {
+		if !httpx.SameOrigin(r, httpx.Subdomain(a.publicBaseURL, "admin")) {
 			httpx.Error(w, http.StatusForbidden, "cross-site admin request rejected")
 			return
 		}

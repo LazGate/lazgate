@@ -503,5 +503,9 @@ func openStore(cfg config.Config) (*store.SecureStore, error) {
 		_ = st.Close()
 		return nil, err
 	}
+	if err = wrapped.InitializeSubscriptionCodes(); err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("initialize subscription codes: %w", err)
+	}
 	return wrapped, nil
 }

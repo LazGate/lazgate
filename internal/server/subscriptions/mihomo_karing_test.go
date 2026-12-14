@@ -35,7 +35,11 @@ func TestClashMiKaringConnectionRepresentations(t *testing.T) {
 					if !out.Subscription || !out.QR || !out.Download || out.Body == "" {
 						t.Fatal("missing action or empty body")
 					}
-					subscription := "https://example.test/export/token?client=" + client + "&profile=" + url.QueryEscape("Юникод +/#?&")
+					path, err := out.SubscriptionPath("fixtureTest01", "", "Юникод +#?&")
+					if err != nil {
+						t.Fatal(err)
+					}
+					subscription := "https://client.example.test" + path
 					u, err := url.Parse(out.SubscriptionImportURL(subscription))
 					if err != nil || u.Query().Get("url") != subscription || u.Host != "install-config" {
 						t.Fatal("invalid import URL")
@@ -93,7 +97,7 @@ func TestClashMiKaringConnectionRepresentations(t *testing.T) {
 							if base == "" {
 								base = "https://fixture.example"
 							}
-							if err = out.BindSubscriptionURL(base + "/export/" + token.String()); err != nil {
+							if err = out.BindSubscriptionURL(base + "/s/1d0" + token.String()[:13] + "/" + profile); err != nil {
 								t.Fatal(err)
 							}
 							p, _ := st.GetClientProfile("karing", profile)
@@ -307,7 +311,7 @@ func BenchmarkClashMiKaring(b *testing.B) {
 func TestClientDeliveryUnicodeAndHeaderSafety(t *testing.T) {
 	for _, client := range []string{"clash-mi", "karing"} {
 		out := Export{Representation: Representation{ID: client + "-config", Client: client, Subscription: true}, Name: "Телефон / +?#&\r\nUnsafe: name"}
-		u, err := url.Parse(out.SubscriptionImportURL("https://example.test/export/test?a=1&b=2"))
+		u, err := url.Parse(out.SubscriptionImportURL("https://client.example.test/s/1c0fixtureTest01/all?overwrite=false"))
 		if err != nil || u.Query().Get("name") != out.Name {
 			t.Fatal("name escaping failed")
 		}

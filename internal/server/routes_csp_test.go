@@ -15,7 +15,7 @@ func TestDocumentCSP(t *testing.T) {
 	noncePattern := regexp.MustCompile(`script-src 'nonce-([A-Za-z0-9+/=_-]+)' 'strict-dynamic'`)
 	scriptPattern := regexp.MustCompile(`<script nonce="([A-Za-z0-9+/=_-]+)" type="module"`)
 	seen := map[string]bool{}
-	for _, path := range []string{"/custom/login", "/custom/", "/custom/nodes", "/custom/administration/settings", "/client/" + (accesstoken.Token{1}).String()} {
+	for _, path := range []string{"/custom/login", "/custom/", "/custom/nodes", "/custom/administration/settings", "/" + (accesstoken.Token{1}).String()} {
 		t.Run(path, func(t *testing.T) {
 			for range 2 {
 				response := httptest.NewRecorder()

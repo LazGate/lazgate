@@ -172,9 +172,9 @@ func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
 	workCtx, cancel := context.WithDeadline(ctx, msg.Deadline)
 	workCtx = provisioning.WithExecutionSecrets(workCtx, msg.Payload)
 	var observation struct {
-		OperationID util.UUID                    `json:"operation_id"`
-		RetryID     util.UUID                    `json:"retry_id"`
-		Snapshot    *provisioning.ServerSnapshot `json:"snapshot"`
+		OperationID util.UUID       `json:"operation_id"`
+		RetryID     util.UUID       `json:"retry_id"`
+		Snapshot    json.RawMessage `json:"snapshot"`
 	}
 	_ = json.Unmarshal(msg.Payload, &observation)
 	workCtx = provisioning.WithStages(workCtx, observation.OperationID, observation.RetryID)
@@ -184,8 +184,16 @@ func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
 	})
 	workCtx = ddns.WithOperation(workCtx, observation.OperationID)
 	workCtx = provisioning.WithCertificateRetry(workCtx, observation.RetryID)
-	if observation.Snapshot != nil {
-		workCtx = provisioning.WithServerSnapshot(workCtx, *observation.Snapshot)
+	// The cascade owns its base64 restoration snapshot. Only an object can
+	// carry installation facts. A failed pointer decode can leave an allocated
+	// zero-value snapshot, so publish the value only after successful decoding.
+	var snapshot *provisioning.ServerSnapshot
+	if raw := observation.Snapshot; len(raw) > 0 && raw[0] == '{' {
+		var facts provisioning.ServerSnapshot
+		if json.Unmarshal(raw, &facts) == nil {
+			snapshot = &facts
+			workCtx = provisioning.WithServerSnapshot(workCtx, facts)
+		}
 	}
 	if recorder, ok := w.completer.(provisioning.ActionRecorder); ok {
 		workCtx = provisioning.WithActionRecorder(workCtx, recorder, msg.ID, msg.Type)
@@ -285,18 +293,22 @@ func (w *Worker) handle(ctx context.Context, msg transportstore.Message) {
 	}
 	if msg.Type == InstallSystem {
 		var system InstallSystemState
-		if json.Unmarshal(msg.Payload, &system) == nil && system.Upgrade && observation.Snapshot != nil {
-			for i := range observation.Snapshot.Facts {
-				observation.Snapshot.Facts[i].Status = provisioning.FactStale
+		if json.Unmarshal(msg.Payload, &system) == nil && system.Upgrade && snapshot != nil {
+			for i := range snapshot.Facts {
+				snapshot.Facts[i].Status = provisioning.FactStale
 			}
 		}
 	}
 	for i := range result.Next {
-		if observation.Snapshot != nil || !observation.RetryID.IsZero() {
+		if snapshot != nil || !observation.RetryID.IsZero() {
 			var envelope map[string]json.RawMessage
 			if json.Unmarshal(result.Next[i].Payload, &envelope) == nil && envelope != nil {
-				envelope["snapshot"], _ = json.Marshal(observation.Snapshot)
-				envelope["retry_id"], _ = json.Marshal(observation.RetryID)
+				if existing := envelope["snapshot"]; snapshot != nil && (len(existing) == 0 || existing[0] == '{' || string(existing) == "null") {
+					envelope["snapshot"], _ = json.Marshal(snapshot)
+				}
+				if !observation.RetryID.IsZero() {
+					envelope["retry_id"], _ = json.Marshal(observation.RetryID)
+				}
 				result.Next[i].Payload, _ = json.Marshal(envelope)
 			}
 		}

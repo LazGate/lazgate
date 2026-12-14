@@ -1,6 +1,7 @@
 package firewall
 
 import (
+	"crypto/sha256"
 	"net/netip"
 	"strings"
 	"testing"
@@ -176,5 +177,43 @@ func TestActivationPlansOnlyScopedOutboundPermissions(t *testing.T) {
 				t.Fatalf("%v %v", plan, err)
 			}
 		})
+	}
+}
+
+func TestUFWPolicyPreservesRuleFileEndings(t *testing.T) {
+	for _, ipv6 := range []bool{false, true} {
+		for _, lf4 := range []string{"", "\n", "\n\n"} {
+			for _, lf6 := range []string{"", "\n"} {
+				mode := "no"
+				if ipv6 {
+					mode = "yes"
+				}
+				saved4, saved6 := "*filter\nCOMMIT"+lf4, "*filter\nCOMMIT"+lf6
+				report := "UFW: active\nGLOBAL6: no\nIPV6: " + mode + "\n" + testUFWConfigChecksums + "--- live4\n" + livePolicies4 + "--- saved4\n" + saved4
+				files := map[Family]string{IPv4: saved4}
+				if ipv6 {
+					report += "--- live6\n" + livePolicies4 + "--- saved6\n" + saved6
+					files[IPv6] = saved6
+				}
+				report += "--- end\n"
+				for _, input := range []string{report, strings.TrimSuffix(report, "\n")} {
+					policy, err := ParseUFWPolicy(input)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if policy.Fingerprint != sha256.Sum256([]byte(report)) {
+						t.Fatal("changed raw report fingerprint")
+					}
+					for family, file := range files {
+						if digest, ok := policy.RuleFileDigest(family); !ok || digest != sha256.Sum256([]byte(file)) {
+							t.Fatalf("incorrect IPv%d digest for %q", family, file)
+						}
+					}
+				}
+				if _, err := ParseUFWPolicy(strings.Replace(report, "COMMIT", "COMMI", 1)); err == nil {
+					t.Fatal("accepted incomplete rules")
+				}
+			}
+		}
 	}
 }

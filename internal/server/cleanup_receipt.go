@@ -11,13 +11,13 @@ import (
 	"encoding/pem"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"golang.org/x/crypto/ssh"
 
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning"
 	"laz/internal/server/common/encryption"
+	httpx "laz/internal/server/common/web"
 )
 
 const cleanupReceiptPath = "/api/v1/vpn-cleanup/receipt"
@@ -41,7 +41,7 @@ func receiptDelivery(base, secret string) func(util.UUID, util.UUID, provisionin
 			h := sha256.Sum256([]byte(cleanupProof(key, op, installation, purpose)))
 			return hex.EncodeToString(h[:])
 		}
-		return &provisioning.ReceiptDelivery{URL: strings.TrimRight(base, "/") + cleanupReceiptPath, Operation: op, Installation: installation, HostKey: host,
+		return &provisioning.ReceiptDelivery{URL: httpx.Subdomain(base, "admin") + cleanupReceiptPath, Operation: op, Installation: installation, HostKey: host,
 			Permit: cleanupProof(key, op, installation, "permit/"+string(host)), ProbeHash: hash("ready"), AckHash: hash("ack")}
 	}
 }

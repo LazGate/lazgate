@@ -7,7 +7,6 @@ import (
 	digest "laz/internal/common/digest"
 	accesstoken "laz/internal/common/security/token"
 	"laz/internal/common/util"
-	"laz/internal/server/common/encryption"
 	"laz/internal/server/common/model"
 	"laz/internal/server/common/storageerrors"
 )
@@ -105,37 +104,17 @@ func (s *SecureStore) GroupByTokenHash(hash digest.SHA256) (model.ConnectionGrou
 func (s *SecureStore) ConnectionGroupToken(id util.UUID) (accesstoken.Token, error) {
 	var saved string
 	err := s.inner.queryRow(`select token_encrypted from connection_group_tokens where group_id=?`, id).Scan(&saved)
-	if errors.Is(err, sql.ErrNoRows) {
-		raw, e := accesstoken.New()
-		if e != nil {
-			return accesstoken.Token{}, e
-		}
-		encrypted := raw.String()
-		if e = s.encrypt(&encrypted); e != nil {
-			return accesstoken.Token{}, e
-		}
-		_, err = s.inner.exec(`insert into connection_group_tokens(group_id,token_encrypted,token_hash) values(?,?,?) on conflict(group_id) do nothing`, id, encrypted, raw.Hash())
-		if err != nil {
-			return accesstoken.Token{}, err
-		}
-		err = s.inner.queryRow(`select token_encrypted from connection_group_tokens where group_id=?`, id).Scan(&saved)
-	}
 	if err != nil {
-		return accesstoken.Token{}, err
+		return accesstoken.Token{}, convertErr(err)
 	}
-	if err = s.decrypt(&saved); err != nil {
+	return s.decodeGroupToken(saved)
+}
+func (s *SecureStore) decodeGroupToken(saved string) (accesstoken.Token, error) {
+	if err := s.decrypt(&saved); err != nil {
 		return accesstoken.Token{}, err
 	}
 	return accesstoken.Parse(saved)
 }
 func (s *SQLStore) ConnectionGroupToken(id util.UUID) (accesstoken.Token, error) {
-	box := s.tokenBox
-	if box == nil {
-		var err error
-		box, err = encryption.New("")
-		if err != nil {
-			return accesstoken.Token{}, err
-		}
-	}
-	return (&SecureStore{inner: s, box: box}).ConnectionGroupToken(id)
+	return (&SecureStore{inner: s, box: s.tokenBox}).ConnectionGroupToken(id)
 }

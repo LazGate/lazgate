@@ -36,7 +36,15 @@ Key environment configuration includes `LAZ_STORAGE`, `LAZ_DATA`, `LAZ_AUTH_DATA
 The installer supplies a coherent set; changing one address without its related
 certificate/public URL can break connectivity.
 
-For full VPN cleanup, set `LAZ_PUBLIC_BASE_URL` to a panel URL reachable from the VPS. Before removing the management account, the VPS signs a probe with its trusted SSH host key and verifies the panel response. A systemd timer retries receipt delivery after an SSH disconnect until the panel acknowledges the result.
+## Web domains
+
+Before installing or updating, point the main hostname and the `admin` and `client` subdomains to the same VPS. Keep A and optional AAAA for the main hostname. Use two CNAME records or one wildcard CNAME pointing to it. Leave `LAZ_PUBLIC_BASE_URL=https://<host>` and the gRPC address on the main hostname. Caddy manages TLS for all three names.
+
+- `https://<host>/` serves the cover page and `/healthz` checks readiness.
+- `https://admin.<host>/<prefix>/` serves the administration interface, its API and assets. Visiting the admin root or a wrong prefix redirects to the main homepage.
+- `https://client.<host>/<token>` opens the personal page. Client API, assets and subscriptions use `/api/v1/`, `/assets/` and `/s/` on that host. Reissue personal links and reimport subscriptions after upgrading. Old URLs have no redirect.
+
+For full VPN cleanup, the VPS must be able to reach `https://admin.<host>/api/v1/vpn-cleanup/receipt`. Before removing the management account, the VPS signs a probe with its trusted SSH host key and verifies the panel response. A systemd timer retries receipt delivery after an SSH disconnect until the panel acknowledges the result.
 
 ## Telemetry
 

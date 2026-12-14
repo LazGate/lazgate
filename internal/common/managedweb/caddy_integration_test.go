@@ -70,7 +70,18 @@ func TestCaddyIntegration(t *testing.T) {
 	}
 	write("/opt/lazgate/bin/caddy", string(bin), 0755)
 	write("/opt/lazgate/.lazgate-installation", "native-v1\n", 0600)
-	write(RootConfig, "panel.localhost {\n  encode zstd gzip\n  header X-Robots-Tag \"noindex, nofollow, noarchive\"\n  reverse_proxy 127.0.0.1:8088\n}\n", 0644)
+	write(RootConfig, `panel.localhost, admin.panel.localhost, client.panel.localhost {
+  encode zstd gzip
+  header X-Robots-Tag "noindex, nofollow, noarchive"
+  reverse_proxy 127.0.0.1:8088 {
+    header_up X-Forwarded-For {http.request.remote.host}
+    header_up X-Forwarded-Proto {http.request.scheme}
+    header_up -Forwarded
+    header_up -X-Real-IP
+    header_up -True-Client-IP
+  }
+}
+`, 0644)
 	write("/etc/systemd/system/lazgate-caddy.service", "[Service]\nUser=lazgate-caddy\nExecStart=/opt/lazgate/bin/caddy run --config /opt/lazgate/Caddyfile --adapter caddyfile\nExecReload=/opt/lazgate/bin/caddy reload --config /opt/lazgate/Caddyfile --adapter caddyfile\n", 0644)
 	write("/usr/local/bin/systemctl", `#!/bin/sh
 case "$1:$3" in

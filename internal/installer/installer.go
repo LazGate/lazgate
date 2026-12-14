@@ -142,7 +142,7 @@ var labelPattern = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9
 func (c Config) Validate() map[string]string {
 	e := map[string]string{}
 	if c.Domain != "auto" {
-		if len(c.Domain) > 253 || !strings.Contains(c.Domain, ".") {
+		if len(c.Domain) > 246 || !strings.Contains(c.Domain, ".") {
 			e["domain"] = "Укажите полное DNS-имя или auto"
 		}
 		for _, l := range strings.Split(c.Domain, ".") {

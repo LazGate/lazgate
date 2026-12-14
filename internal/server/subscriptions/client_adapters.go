@@ -153,19 +153,6 @@ func allowedDestination(routes []string, ip netip.Addr) bool {
 }
 func (p awgClientParameters) allows(ip netip.Addr) bool { return allowedDestination(p.AllowedIPs, ip) }
 
-// SubscriptionQuery keeps delivery hints alongside the adapter contract. The
-// hint is consumed by Clash Mi during ordinary URL import; the server ignores it.
-func (e Export) SubscriptionQuery(profile string) url.Values {
-	q := url.Values{"client": {e.Client}, "representation": {e.ID}}
-	if e.Routing {
-		q.Set("profile", profile)
-	}
-	if e.Client == "clash-mi" {
-		q.Set("overwrite", "false")
-	}
-	return q
-}
-
 var clientAdapters = map[string]deliveryAdapter{
 	"hy2-uri":              uriAdapter{"hysteria"},
 	"happ-subscription":    uriAdapter{"happ"},

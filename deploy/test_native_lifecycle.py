@@ -282,6 +282,8 @@ systemctl() {
             'check_hysteria_domain() {' + body + '\n}\ncheck_hysteria_domain\n'
         )
         for panel, route, shared, accepted in (
+            ("panel.example.com", "http://Admin.panel.example.com {\n", "1", False),
+            ("panel.example.com", "# LazGate route owner: hysteria\nhttp://client.panel.example.com {\n", "1", False),
             ("vpn.example.com", "http://vpn.example.com {\n", "1", False),
             ("VPN.Example.COM", "http://vpn.example.com {\n", "1", False),
             ("vpn.example.com", "http://VPN.Example.COM {\n", "1", False),

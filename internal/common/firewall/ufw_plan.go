@@ -122,6 +122,22 @@ func ParseUFWPolicy(raw string) (UFWPolicy, error) {
 			}
 		}
 		result.families = make(map[Family]familyPolicy)
+		// Some UFW versions end user.rules at COMMIT without a final LF.
+		// Restore only the report boundary, keeping the raw fingerprint and
+		// the exact bytes of each saved file for the pre-write digest check.
+		boundaries := map[Family]string{IPv4: "end"}
+		if result.IPv6 {
+			boundaries[IPv4], boundaries[IPv6] = "live6", "end"
+		}
+		missingLF := make(map[Family]bool)
+		sections = strings.TrimSuffix(sections, "\n") + "\n"
+		for family, next := range boundaries {
+			marker := "--- " + next + "\n"
+			if before, after, found := strings.Cut(sections, "\nCOMMIT"+marker); found {
+				missingLF[family] = true
+				sections = before + "\nCOMMIT\n" + marker + after
+			}
+		}
 		parts := strings.Split("\n"+sections, "\n--- ")
 		expected := []string{"config", "live4", "saved4"}
 		if result.IPv6 {
@@ -158,9 +174,12 @@ func ParseUFWPolicy(raw string) (UFWPolicy, error) {
 				defaults[Outgoing] = configuredOutput
 			}
 			_, savedText, _ := strings.Cut(parts[i+2], "\n")
+			if !missingLF[family] {
+				savedText += "\n"
+			}
 			result.families[family] = familyPolicy{
 				defaults: defaults, live: live, saved: saved,
-				fileDigest: sha256.Sum256([]byte(savedText + "\n")),
+				fileDigest: sha256.Sum256([]byte(savedText)),
 			}
 		}
 		return result, nil

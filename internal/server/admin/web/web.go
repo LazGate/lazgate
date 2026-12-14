@@ -50,7 +50,7 @@ func (a *App) webIndex(w http.ResponseWriter, r *http.Request) {
 		a.serveWebFile(w, "admin/vue.html")
 		return
 	}
-	w.WriteHeader(http.StatusNotFound)
+	httpx.RedirectToCover(a.publicBaseURL, w, r)
 }
 
 func (a *App) serveWebFile(w http.ResponseWriter, path string) {

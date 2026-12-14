@@ -150,7 +150,7 @@ def main():
                 try:
                     command = [sys.executable, HERE / "measure.py", "--phase", args.scenario,
                                "--seconds", args.seconds, "--active", args.active, "--data-volume", volume,
-                               "--container-prefix", prefix, "--base-url", base, "--origin", env["LAZ_PUBLIC_BASE_URL"], "--output", out / "measurement.json"]
+                               "--container-prefix", prefix, "--base-url", base, "--origin", "http://admin.localhost", "--output", out / "measurement.json"]
                     if args.requests:
                         command.append("--requests")
                     run(*command)

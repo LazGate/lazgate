@@ -24,7 +24,7 @@ bash deploy/dev/dev.sh demo
 bash deploy/dev/dev.sh credentials
 ```
 
-Open http://localhost:18088/admin and register the first owner using the displayed
+Open http://admin.localhost:18088/admin and register the first owner using the displayed
 invitation. Secrets are generated per lab; there is no fixed administrator password.
 The explicit credentials command prints private local data: do not paste its output
 into issues.

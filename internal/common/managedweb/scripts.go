@@ -64,15 +64,27 @@ panel_domain() {
   awk '
     NF {
       n++; $1=$1
-      if (n==1) { if (NF!=2 || $2!="{" || $1 !~ /^[A-Za-z0-9.-]+$/) exit 1; domain=$1 }
+      if (n==1) {
+        domain=$1; sub(/,$/,"",domain)
+        if (domain !~ /^[A-Za-z0-9.-]+$/ || $0!=domain ", admin." domain ", client." domain " {") exit 1
+      }
       else if (n==2 && $0!="encode zstd gzip") exit 1
       else if (n==3 && $0!="header X-Robots-Tag \"noindex, nofollow, noarchive\"") exit 1
-      else if (n==4 && $0!="reverse_proxy 127.0.0.1:8088") exit 1
-      else if (n==5 && $0!="}") exit 1
-      else if (n>5) exit 1
+      else if (n==4 && $0!="reverse_proxy 127.0.0.1:8088 {") exit 1
+      else if (n==5 && $0!="header_up X-Forwarded-For {http.request.remote.host}") exit 1
+      else if (n==6 && $0!="header_up X-Forwarded-Proto {http.request.scheme}") exit 1
+      else if (n==7 && $0!="header_up -Forwarded") exit 1
+      else if (n==8 && $0!="header_up -X-Real-IP") exit 1
+      else if (n==9 && $0!="header_up -True-Client-IP") exit 1
+      else if (n>=10 && $0!="}") exit 1
     }
-    END { if(n!=5) exit 1; print tolower(domain) }
+    END { if(n!=11) exit 1; print tolower(domain) }
   ' "$1"
+}
+check_panel_domain() {
+  [ -f "$sites/lazgate.caddy" ] || return 0
+  panel=$(panel_domain "$sites/lazgate.caddy") || fail 'Unknown panel fragment'
+  case "$1" in "$panel"|"admin.$panel"|"client.$panel") fail 'VPN domain conflicts with panel domain';; esac
 }
 lock() {
   [ ! -L "$sites/.web-lock" ] || fail 'Unsafe lock'
@@ -195,10 +207,7 @@ func ApplyScript(domain string, proxy bool) (string, error) {
 		https = "reverse_proxy " + HTTPAddress
 	}
 	return routeStart + `
-if [ -f "$sites/lazgate.caddy" ]; then
-  panel=$(panel_domain "$sites/lazgate.caddy") || fail 'Unknown panel fragment'
-  [ "$panel" != '` + domain + `' ] || fail 'Hysteria domain conflicts with LazGate domain'
-fi
+check_panel_domain '` + domain + `'
 route_domain_available '` + domain + `' "$sites/hysteria.caddy"
 cat >"$tx/next" <<'LAZGATE_HYSTERIA'
 # LazGate route owner: hysteria

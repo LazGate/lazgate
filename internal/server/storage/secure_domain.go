@@ -367,9 +367,6 @@ func (s *SecureStore) GetUserPortalTokenByHash(hash digest.SHA256) (model.UserPo
 func (s *SecureStore) TouchUserPortalToken(id util.UUID) error {
 	return s.inner.TouchUserPortalToken(id)
 }
-func (s *SecureStore) CreateConnectionSubscriptionToken(v model.ConnectionSubscriptionToken) (model.ConnectionSubscriptionToken, error) {
-	return s.inner.CreateConnectionSubscriptionToken(v)
-}
 func (s *SecureStore) ListConnectionSubscriptionTokens() ([]model.ConnectionSubscriptionToken, error) {
 	return s.inner.ListConnectionSubscriptionTokens()
 }

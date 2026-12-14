@@ -81,6 +81,9 @@ func TestCreateConnectionsRetriesPartialGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err = store.WrapSecrets(st, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"); err != nil {
+		t.Fatal(err)
+	}
 	defer st.Close()
 	user, err := st.CreateUser(model.User{Username: "owner"})
 	if err != nil {

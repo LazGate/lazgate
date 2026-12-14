@@ -134,10 +134,16 @@ exec /usr/bin/caddy "$@"
 EOF
 chmod 755 /usr/local/bin/systemctl /opt/lazgate/bin/caddy
 cat >/opt/lazgate/Caddyfile <<'EOF'
-panel.example.com {
+panel.example.com, admin.panel.example.com, client.panel.example.com {
   encode zstd gzip
   header X-Robots-Tag "noindex, nofollow, noarchive"
-  reverse_proxy 127.0.0.1:8088
+  reverse_proxy 127.0.0.1:8088 {
+    header_up X-Forwarded-For {http.request.remote.host}
+    header_up X-Forwarded-Proto {http.request.scheme}
+    header_up -Forwarded
+    header_up -X-Real-IP
+    header_up -True-Client-IP
+  }
 }
 EOF
 cp /opt/lazgate/Caddyfile /legacy
@@ -244,5 +250,29 @@ func TestRoutesRejectNumericDNSAlias(t *testing.T) {
 	}
 	if _, err := ACMERoute(HysteriaRoute, "127.1"); err == nil {
 		t.Error("accepted numeric ACME host")
+	}
+}
+
+func TestPanelDomainsFromInstaller(t *testing.T) {
+	raw, err := os.ReadFile("../../installer/native.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(raw), "cat >\"$tmp/lazgate.caddy\" <<EOF\n")
+	fragment, _, end := strings.Cut(rest, "\nEOF")
+	if !ok || !end {
+		t.Fatal("panel fragment missing")
+	}
+	dir := t.TempDir()
+	fragment = strings.ReplaceAll(fragment, "$domain", "panel.example.test")
+	file := filepath.Join(dir, "lazgate.caddy")
+	if err = os.WriteFile(file, []byte(fragment), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for host, blocked := range map[string]bool{"panel.example.test": true, "admin.panel.example.test": true, "client.panel.example.test": true, "vpn.panel.example.test": false} {
+		cmd := exec.Command("sh", "-c", common+"\nsites=$1\ncheck_panel_domain \"$2\"", "sh", dir, host)
+		if out, err := cmd.CombinedOutput(); (err != nil) != blocked {
+			t.Errorf("%s %v %s", host, err, out)
+		}
 	}
 }

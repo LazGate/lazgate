@@ -53,7 +53,7 @@ function download() {
   if (!result.value) return;
   if (props.representation.kind === 'apple_relay') {
     const query = props.representation.routing && props.profile ? `?${new URLSearchParams({ profile: props.profile })}` : '';
-    const a = document.createElement('a'); a.href = `/client/v1${session.strong.value ? '/session' : ''}/representations/${encodeURIComponent(props.connectionID)}/${encodeURIComponent(props.representation.id)}/download${query}`; a.click(); return;
+    const a = document.createElement('a'); a.href = `/api/v1${session.strong.value ? '/session' : ''}/representations/${encodeURIComponent(props.connectionID)}/${encodeURIComponent(props.representation.id)}/download${query}`; a.click(); return;
   }
   const url = URL.createObjectURL(new Blob([result.value.body], { type: result.value.content_type }));
   const a = document.createElement('a'); a.href = url; a.download = `vpn.${extension.value}`; a.click();

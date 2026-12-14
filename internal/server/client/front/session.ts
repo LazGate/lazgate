@@ -25,8 +25,8 @@ export function createClientSession(token: string) {
   let controller = new AbortController();
   let recoveryResult = new AbortController();
   const http = {
-    lite: createHTTPClient('/client/v1', () => liteCSRF),
-    strong: createHTTPClient('/client/v1', () => strongCSRF),
+    lite: createHTTPClient('/api/v1', () => liteCSRF),
+    strong: createHTTPClient('/api/v1', () => strongCSRF),
   };
   function sessionExpired(reason: APIError) {
     return reason.status === 401 || reason.status === 403 && ['csrf token required', 'strong session and csrf required', 'lite cookie token mismatch'].includes(reason.detail);
@@ -57,7 +57,7 @@ export function createClientSession(token: string) {
     challenge.value = payload.challenge; return payload;
   }
   let difficulty = 18;
-  async function resetChallenge() { const payload = await fetchChallenge(); difficulty = payload.pow_difficulty || 18 }
+  async function resetChallenge() { if (!token) return; const payload = await fetchChallenge(); difficulty = payload.pow_difficulty || 18 }
   async function expire() {
     if (expiring) return expiring;
     controller.abort(); controller = new AbortController(); proofCancel?.();
@@ -124,7 +124,7 @@ export function createClientSession(token: string) {
   }
   function live() {
     if (source || !strong.value || document.visibilityState === 'hidden' || stopped) return;
-    source = new EventSource('/client/v1/events'); source.onmessage = incoming;
+    source = new EventSource('/api/v1/events'); source.onmessage = incoming;
     for (const type of ['connection.created', 'connection.applied', 'connection.deleted']) source.addEventListener(type, incoming as EventListener);
   }
   async function visible() { stopLive(); if (document.visibilityState === 'hidden' || stopped || !strong.value) return; if (Date.now() >= refreshAt) await refresh(); if (strong.value) { await reloadSummary(); schedule(); live() } }
@@ -132,6 +132,12 @@ export function createClientSession(token: string) {
   async function start() {
     loading.value = true;
     try {
+      if (!token) {
+        try { await loadSummary() } catch (e) {
+          if (!(e instanceof APIError && [401, 403].includes(e.status))) throw e;
+        }
+        return;
+      }
       const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)); marker = `laz_client_user:${[...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, '0')).join('')}`;
       localStorage.removeItem('laz_client_session');
       if (localStorage.getItem(marker)) { try { await loadSummary(); return } catch { localStorage.removeItem(marker) } }

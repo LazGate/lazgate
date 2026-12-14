@@ -118,7 +118,7 @@ func (a *App) enrollAdmin(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if !httpx.SameOrigin(r, a.publicBaseURL) {
+	if !httpx.SameOrigin(r, httpx.Subdomain(a.publicBaseURL, "admin")) {
 		httpx.Error(w, http.StatusForbidden, "cross-site admin request rejected")
 		return
 	}
@@ -146,7 +146,7 @@ func (a *App) enrollAdmin(w http.ResponseWriter, r *http.Request) {
 func (a *App) adminInviteURL(token accesstoken.Token) string {
 	path := a.webPrefix + "/invite/" + token.String()
 	if a.publicBaseURL != "" {
-		return a.publicBaseURL + path
+		return httpx.Subdomain(a.publicBaseURL, "admin") + path
 	}
 	return path
 }

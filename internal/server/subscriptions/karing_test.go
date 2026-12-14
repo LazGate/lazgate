@@ -65,7 +65,8 @@ func TestKaringOrderedGroupsAndRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	token, _ := accesstoken.New()
-	subscription := "https://example.test/prefix/export/" + token.String() + "?profile=" + url.QueryEscape(p.Slug)
+	code := token.String()[:13]
+	subscription := "https://example.test/prefix/s/1d0" + code + "/" + url.PathEscape(p.Slug)
 	if err = out.BindSubscriptionURL(subscription); err != nil {
 		t.Fatal(err)
 	}
@@ -75,10 +76,10 @@ func TestKaringOrderedGroupsAndRefresh(t *testing.T) {
 	}
 	for _, set := range cfg.Route.RuleSet {
 		u, _ := url.Parse(set.URL)
-		if set.URL != strings.ToLower(set.URL) || !strings.HasPrefix(u.Path, "/prefix/export/"+hex.EncodeToString(token.Bytes())+"/lazgate-") {
+		if set.URL != strings.ToLower(set.URL) || !strings.HasPrefix(u.Path, "/prefix/s/1d0"+hex.EncodeToString([]byte(code))+"/") {
 			t.Fatal("URL cannot survive Karing lowercasing")
 		}
-		slug, _ := hex.DecodeString(u.Query().Get("profile"))
+		slug, _ := hex.DecodeString(strings.Split(u.Path, "/")[4])
 		if string(slug) != p.Slug || u.Query().Get("revision") != revision {
 			t.Fatal("profile or revision lost")
 		}

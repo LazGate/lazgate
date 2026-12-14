@@ -185,7 +185,7 @@ func TestHiddifyAWGExport(t *testing.T) {
 	if out.Routing || !out.Subscription || !out.QR || !out.Download || out.Client != "hiddify" || out.FileExtension() != "json" {
 		t.Fatal("delivery metadata")
 	}
-	sub := "https://example.test/export/token?client=hiddify&representation=hiddify-awg"
+	sub := "https://client.example.test/s/1b0fixtureTest01/all"
 	if out.SubscriptionImportURL(sub) != "hiddify://import/"+sub {
 		t.Fatal("import URL")
 	}

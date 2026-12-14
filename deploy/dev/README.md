@@ -9,7 +9,7 @@ bash deploy/dev/dev.sh demo
 bash deploy/dev/dev.sh credentials
 ```
 
-Open http://localhost:18088/admin. Requires Docker with Compose v2.24.4 or newer.
+Open http://admin.localhost:18088/admin. Requires Docker with Compose v2.24.4 or newer.
 See the [developer guide](../../docs/development.md) for ports, empty SSH targets,
 seed/watch/clear, isolated load tests, Ubuntu/macOS prerequisites and limitations.
 

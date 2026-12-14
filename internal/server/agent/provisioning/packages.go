@@ -3,7 +3,9 @@ package provisioning
 import (
 	"context"
 	"fmt"
+	"laz/internal/common/firewall"
 	"laz/internal/common/util"
+	"slices"
 	"strings"
 	"time"
 )
@@ -71,6 +73,12 @@ func PlanPackages(ctx context.Context, run RunCommand, dependencies []Dependency
 	if out, err = run(withActionName(ctx, "Refresh package index"), "set -eu\n"+RefreshPackageIndex); err != nil {
 		return plan, fmt.Errorf("refresh package index: %s: %w", out, err)
 	}
+	err = plan.AddDependencies(ctx, run, dependencies...)
+	return plan, err
+}
+
+// AddDependencies checks conditional requirements against the refreshed index.
+func (plan *PackagePlan) AddDependencies(ctx context.Context, run RunCommand, dependencies ...Dependency) error {
 	for _, dep := range dependencies {
 		if dep.Package == RunningKernelHeaders {
 			dep.Package = "linux-headers-" + plan.Platform.Kernel
@@ -79,19 +87,19 @@ func PlanPackages(ctx context.Context, run RunCommand, dependencies []Dependency
 		for _, cmd := range dep.Commands {
 			script += "command -v " + util.ShellQuote(cmd) + " >/dev/null\n"
 		}
-		if _, err = run(withActionName(ctx, "Check installed dependency"), script); err == nil {
+		if _, err := run(withActionName(ctx, "Check installed dependency"), script); err == nil {
 			continue
 		}
 		if ctx.Err() != nil {
-			return plan, ctx.Err()
+			return ctx.Err()
 		}
 		script = "set -eu\ncandidate=$(LC_ALL=C apt-cache policy " + util.ShellQuote(dep.Package) + " | awk '/Candidate:/ {print $2}')\ntest -n \"$candidate\" && test \"$candidate\" != '(none)'\n"
-		if out, err = run(withActionName(ctx, "Check dependency candidate"), script); err != nil {
-			return plan, fmt.Errorf("package %s has no installable candidate: %s: %w", dep.Package, out, err)
+		if out, err := run(withActionName(ctx, "Check dependency candidate"), script); err != nil {
+			return fmt.Errorf("package %s has no installable candidate: %s: %w", dep.Package, out, err)
 		}
 		plan.Missing = append(plan.Missing, dep.Package)
 	}
-	return plan, nil
+	return nil
 }
 
 // PreparePackages always refreshes at the start of installation, including a
@@ -161,7 +169,12 @@ func PrepareBootstrapAccess(ctx context.Context, run RunCommand) error {
 		ctx = context.WithValue(ctx, stageContextKey{}, (*stageContext)(nil))
 	}
 	// Reuse only the accepted subset needed for management access.
-	if full := AcceptedPackagePlan(ctx); full != nil {
+	full := AcceptedPackagePlan(ctx)
+	checkHooks := full != nil && slices.Contains(full.Missing, "nftables")
+	if checkHooks {
+		dependencies = append(dependencies, NFTDependency())
+	}
+	if full != nil {
 		plan := *full
 		plan.Missing = nil
 		for _, missing := range full.Missing {
@@ -173,7 +186,16 @@ func PrepareBootstrapAccess(ctx context.Context, run RunCommand) error {
 		}
 		ctx = WithAcceptedPackagePlan(ctx, plan)
 	}
-	return PreparePackages(ctx, run, dependencies)
+	if err := PreparePackages(ctx, run, dependencies); err != nil {
+		return err
+	}
+	if checkHooks {
+		_, err := run(ObservationContext(ctx), firewall.CheckStockUFWHooks)
+		if err != nil {
+			return fmt.Errorf("UFW hooks: %w", err)
+		}
+	}
+	return nil
 }
 
 func AcceptedPackagePlan(ctx context.Context) *PackagePlan {
@@ -183,3 +205,5 @@ func AcceptedPackagePlan(ctx context.Context) *PackagePlan {
 	}
 	return &plan
 }
+
+func NFTDependency() Dependency { return Dependency{"nftables", []string{"nft"}} }

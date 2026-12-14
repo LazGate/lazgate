@@ -21,6 +21,8 @@ type Store interface {
 	connections.ActivityStore
 	ClientTraffic(context.Context, util.UUID, int64, int64, int64) ([]model.ClientTrafficPoint, error)
 	GetApplicationSettings() (model.ApplicationSettings, error)
+	ReusableConnectionSubscriptionToken(util.UUID, time.Time) (model.ConnectionSubscriptionToken, error)
+	SubscriptionCode(accesstoken.Token) (string, error)
 	ConnectionGroupToken(util.UUID) (accesstoken.Token, error)
 	ConnectionGroups(util.UUID) ([]model.ConnectionGroup, error)
 	ListClientProfiles(string) ([]model.ClientProfile, error)

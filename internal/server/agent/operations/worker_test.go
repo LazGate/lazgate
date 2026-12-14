@@ -1,9 +1,12 @@
 package operations
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"laz/internal/common/util"
+	"laz/internal/server/agent/provisioning"
 	"testing"
 	"time"
 
@@ -112,5 +115,52 @@ func TestWorkerCancellationDoesNotChain(t *testing.T) {
 		if complete.result.OperationState != "cancelled" || len(complete.result.Next) != 0 || (calls == 0) != before {
 			t.Fatal(complete.result, calls)
 		}
+	}
+}
+
+func TestWorkerPreservesCascadeSnapshot(t *testing.T) {
+	for _, retry := range []util.UUID{{}, util.New()} {
+		c := &testCompleter{}
+		w, err := New(queue.NopStore{}, c, queue.ServerActorID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := CascadeUpdate{OperationID: util.New(), NodeID: util.New(), RetryID: retry, Snapshot: []byte(`{"State":{},"Sources":[]}`)}
+		w.Register(CascadeCredentials, HandlerFunc(func(ctx context.Context, m queue.Message) (Result, error) {
+			if provisioning.AcceptedSnapshot(ctx) != nil {
+				t.Fatal("cascade restoration data treated as server facts")
+			}
+			return Result{Next: []queue.Message{p.Message(CascadeWaitCredentials)}}, nil
+		}))
+		w.handle(context.Background(), p.Message(CascadeCredentials))
+		if len(c.result.Next) != 1 {
+			t.Fatal("missing next stage")
+		}
+		var next CascadeUpdate
+		if err := json.Unmarshal(c.result.Next[0].Payload, &next); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(next.Snapshot, p.Snapshot) || next.RetryID != retry {
+			t.Fatal("lost restoration data or retry ID")
+		}
+	}
+}
+
+func TestWorkerPropagatesServerFacts(t *testing.T) {
+	c := &testCompleter{}
+	w, err := New(queue.NopStore{}, c, queue.ServerActorID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Register("test", HandlerFunc(func(ctx context.Context, m queue.Message) (Result, error) {
+		if s := provisioning.AcceptedSnapshot(ctx); s == nil || s.Host != "example.org" {
+			t.Fatal("missing installation facts")
+		}
+		return Result{Next: []queue.Message{{Payload: []byte("{}")}}}, nil
+	}))
+	w.handle(context.Background(), queue.Message{Type: "test", Payload: []byte(`{"snapshot":{"host":"example.org"}}`)})
+	var next BootstrapJob
+	if err = json.Unmarshal(c.result.Next[0].Payload, &next); err != nil || next.Snapshot == nil || next.Snapshot.Host != "example.org" {
+		t.Fatal("lost installation snapshot", err)
 	}
 }

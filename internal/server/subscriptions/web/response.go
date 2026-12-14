@@ -1,52 +1,45 @@
 package web
 
 import (
-	"encoding/hex"
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 
-	accesstoken "laz/internal/common/security/token"
 	httpx "laz/internal/server/common/web"
 	"laz/internal/server/subscriptions"
 )
 
-func subscriptionRequest(w http.ResponseWriter, r *http.Request, prefix string, q url.Values) (token string, rules, ok bool) {
+func (a *App) subscription(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	raw := strings.TrimPrefix(r.URL.Path, prefix)
-	if q.Get("representation") != "karing-rules" {
-		return raw, false, true
-	}
-
-	encoded, _, _ := strings.Cut(raw, "/")
-	data, err := hex.DecodeString(encoded)
-	if err != nil || len(data) != len(accesstoken.Token{}) || q.Get("client") != "karing" {
-		httpx.Error(w, http.StatusBadRequest, "invalid rule-set request")
-		return "", true, false
-	}
-	return accesstoken.Token(data).String(), true, true
-}
-
-func ruleSetParameters(w http.ResponseWriter, q url.Values) (profile string, index int, ok bool) {
-	slug, err := hex.DecodeString(q.Get("profile"))
-	index, indexErr := strconv.Atoi(q.Get("index"))
-	if err != nil || indexErr != nil || len(slug) == 0 || len(slug) > 1024 {
-		httpx.Error(w, http.StatusBadRequest, "invalid rule-set request")
-		return "", 0, false
-	}
-	return string(slug), index, true
-}
-
-func (a *App) writeSubscription(w http.ResponseWriter, r *http.Request, result subscriptions.Export, client string) {
-	if client != result.Client {
-		httpx.Error(w, http.StatusBadRequest, "client does not match representation")
+	link, ok := subscriptions.ParseLink(r.URL.Path)
+	if !ok {
+		httpx.Error(w, 400, "invalid subscription link")
 		return
 	}
-	if err := result.BindSubscriptionURL(a.absoluteURL(r, r.URL.RequestURI())); err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "could not build subscription URLs")
-		return
+	if link.Protocol == "" {
+		a.representation(w, r, link)
+	} else {
+		a.groupRepresentation(w, r, link)
+	}
+}
+
+func ruleSetIndex(w http.ResponseWriter, q url.Values) (int, bool) {
+	index, err := strconv.Atoi(q.Get("index"))
+	if err != nil || index < 0 {
+		httpx.Error(w, 400, "invalid rule-set request")
+		return 0, false
+	}
+	return index, true
+}
+
+func (a *App) writeSubscription(w http.ResponseWriter, r *http.Request, result subscriptions.Export, link subscriptions.Link) {
+	if result.Client == "karing" {
+		path, err := result.SubscriptionPath(link.Code, link.Protocol, link.Profile)
+		if err != nil || result.BindSubscriptionURL(a.absoluteURL(r, path)) != nil {
+			httpx.Error(w, 500, "could not build subscription URLs")
+			return
+		}
 	}
 	for key, value := range result.Headers() {
 		w.Header().Set(key, value)

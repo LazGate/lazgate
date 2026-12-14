@@ -2,6 +2,25 @@
 
 [English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
 
+## 0.1.16
+
+### Before upgrading
+
+- **Configure DNS before upgrading.** Point the main hostname, `admin.<host>` and `client.<host>` to the same VPS. Keep the main A record and its AAAA record if using IPv6. Add two CNAME records or one wildcard CNAME pointing to the main hostname. Keep the main hostname in `LAZ_PUBLIC_BASE_URL` and the gRPC settings.
+- **The sign-in address has changed.** Open `https://admin.<host>/<prefix>/` using your existing prefix. The admin root and an incorrect prefix redirect to the cover page. VPN servers must be able to reach `admin.<host>` over HTTPS to confirm cleanup.
+- **Old links will stop working.** Send users their new personal links and ask them to reimport subscriptions in their apps. The old `/client/`, `/export/` and `/export-group/` paths and subscriptions on the main hostname are no longer served. Existing users and connections are preserved.
+
+### Changed
+
+- The portal, client API and subscriptions now use `client.<host>`. The installer and Caddy migration configure HTTPS for all three hostnames.
+- Shorter subscription paths under `/s/` include the format version, application, protocol, access code and profile. New connections and groups receive a code at creation. The panel prepares missing codes at startup. Apps and profiles share one code per connection or group.
+
+### Fixed
+
+- Combined Clash Mi subscriptions no longer depend on how the app decodes the `+` character. Updated Karing rule URLs.
+- UFW checks accept rules files without a trailing newline. When the check requires a missing `nft` command, the installer adds `nftables` to the package plan.
+- Cascade operations preserve the configuration recovery snapshot and the retry identifier.
+
 ## 0.1.15
 
 ### Added

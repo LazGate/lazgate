@@ -1,18 +1,16 @@
 package web
 
 import (
+	"laz/internal/server/common/model"
+
 	"net/http"
 
 	httpx "laz/internal/server/common/web"
 	"laz/internal/server/subscriptions"
 )
 
-func (a *App) representation(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	raw, rules, ok := subscriptionRequest(w, r, "/export/", q)
-	if !ok {
-		return
-	}
+func (a *App) representation(w http.ResponseWriter, r *http.Request, link subscriptions.Link) {
+	raw := link.Code
 	token, ok := a.authenticateSubscriptionToken(w, raw)
 	if !ok {
 		return
@@ -22,12 +20,13 @@ func (a *App) representation(w http.ResponseWriter, r *http.Request) {
 		httpx.StoreError(w, err)
 		return
 	}
-	if rules {
-		profile, index, ok := ruleSetParameters(w, q)
+	if link.Rules {
+		q := r.URL.Query()
+		index, ok := ruleSetIndex(w, q)
 		if !ok {
 			return
 		}
-		body, err := subscriptions.NewExporter(a.store).KaringRuleSet(c.UserID, c.ID, profile, q.Get("revision"), index)
+		body, err := subscriptions.NewExporter(a.store).KaringRuleSet(c.UserID, c.ID, link.Profile, q.Get("revision"), index)
 		if err != nil {
 			httpx.Error(w, 404, subscriptions.ExportErrorMessage(err))
 			return
@@ -36,7 +35,10 @@ func (a *App) representation(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(body)
 		return
 	}
-	result, err := subscriptions.NewExporter(a.store).Build(c.UserID, c.ID, q.Get("representation"), q.Get("profile"))
+	if link.Representation == "hiddify-subscription" && c.Protocol == model.ProtocolAmneziaWG {
+		link.Representation = "hiddify-awg"
+	}
+	result, err := subscriptions.NewExporter(a.store).Build(c.UserID, c.ID, link.Representation, link.Profile)
 	if err != nil {
 		httpx.Error(w, 400, subscriptions.ExportErrorMessage(err))
 		return
@@ -45,5 +47,5 @@ func (a *App) representation(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 400, "subscription is unavailable for this representation")
 		return
 	}
-	a.writeSubscription(w, r, result, q.Get("client"))
+	a.writeSubscription(w, r, result, link)
 }

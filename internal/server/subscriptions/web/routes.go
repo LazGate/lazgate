@@ -30,6 +30,6 @@ func New(c Config) *App {
 	return &App{absoluteURL: c.AbsoluteURL, access: subscriptionssvc.NewAccess(c.Store), store: c.Store, rateLimits: c.RateLimits.Normalize()}
 }
 func (a *App) Mount(router chi.Router) {
-	router.With(a.rateLimits.LimitByIP(a.rateLimits.SubscriptionsPerMinute)).Get("/export-group/*", a.groupRepresentation)
-	router.With(a.rateLimits.LimitByIP(a.rateLimits.SubscriptionsPerMinute)).Get("/export/*", a.representation)
+	limited := router.With(a.rateLimits.LimitByIP(a.rateLimits.SubscriptionsPerMinute))
+	limited.Get("/s/*", a.subscription)
 }

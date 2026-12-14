@@ -5,9 +5,9 @@ import (
 )
 
 func (a *App) Mount(router chi.Router) {
-	router.Handle("/connect-assets/*", a.connectAssets)
+	router.Handle("/assets/*", a.connectAssets)
 
-	router.Route("/client/v1", func(r chi.Router) {
+	router.Route("/api/v1", func(r chi.Router) {
 		r.Use(a.sameOriginGuard)
 		r.With(a.rateLimits.LimitByIP(a.rateLimits.ConnectPerMinute)).Get("/representations/{connection}/{representation}/download", a.representationDownload)
 		r.With(a.rateLimits.LimitByIP(a.rateLimits.ConnectPerMinute)).Get("/session/representations/{connection}/{representation}/download", a.representationDownload)
@@ -28,6 +28,7 @@ func (a *App) Mount(router chi.Router) {
 		r.With(a.rateLimits.LimitByIP(a.rateLimits.RecoveryPerMinute)).HandleFunc("/session/recovery-code", a.sessionRecoveryCode)
 		r.HandleFunc("/events", a.eventsStream)
 	})
-	router.With(a.rateLimits.LimitByIP(a.rateLimits.ConnectPerMinute)).HandleFunc("/client/*", a.connectPage)
-
+	pages := router.With(a.rateLimits.LimitByIP(a.rateLimits.ConnectPerMinute))
+	pages.HandleFunc("/", a.connectPage)
+	pages.HandleFunc("/{token}", a.connectPage)
 }

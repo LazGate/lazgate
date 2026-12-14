@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"laz/internal/common/domainname"
@@ -45,7 +46,11 @@ func (e *Engine) grpcEndpoint() string {
 	if err != nil || u.Scheme != "https" || u.User != nil {
 		return ""
 	}
-	host, err := domainname.Host(u.Hostname())
+	base, ok := strings.CutPrefix(strings.ToLower(u.Hostname()), "admin.")
+	if !ok {
+		return ""
+	}
+	host, err := domainname.Host(base)
 	if err != nil {
 		return ""
 	}

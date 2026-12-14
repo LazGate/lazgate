@@ -108,7 +108,7 @@ def sensitive_markers():
     for words in (('pass','hash'),('password','hash'),('private','key'),('preshared','key'),('header','protection','key'),('secret','key'),('encryption','key'),('ssh','key'),('api','key'),('invite','code')):
         for separators in itertools.product(('', '_', '-', ' '), repeat=len(words)-1):
             labels.add(''.join(word + (separators[i] if i < len(separators) else '') for i,word in enumerate(words)))
-    labels.update('/' + prefix + '/' for prefix in ('client','sub','c','hp','export','export-group'))
+    labels.update('/' + prefix + '/' for prefix in ('client','sub','c','hp','s','export','export-group'))
     return tuple(sorted(labels, key=len, reverse=True))
 
 SENSITIVE_MARKERS = sensitive_markers()

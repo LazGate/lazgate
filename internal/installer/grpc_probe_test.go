@@ -62,7 +62,7 @@ func TestLauncherPublicGRPC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &Engine{dir: t.TempDir(), state: State{Release: Release, ID: util.New(), Status: "done", Result: &Result{URL: "https://example.com/login", GRPCFamilies: []int{4, 6}}}, access: Access{Secret: secret, Expires: time.Now().Add(time.Minute)}}
+	e := &Engine{dir: t.TempDir(), state: State{Release: Release, ID: util.New(), Status: "done", Result: &Result{URL: "https://admin.example.com/login", GRPCFamilies: []int{4, 6}}}, access: Access{Secret: secret, Expires: time.Now().Add(time.Minute)}}
 	cert := filepath.Join(e.dir, "agent-grpc.crt")
 	if err = os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tlsServer.Certificate().Raw}), 0600); err != nil {
 		t.Fatal(err)
@@ -169,7 +169,7 @@ func TestGRPCRecordsEveryAddress(t *testing.T) {
 func TestGRPCRecoveryAndFinishGuards(t *testing.T) {
 	e := testEngine(t)
 	e.state.Status = "done"
-	e.state.Result = &Result{URL: "https://panel.example/login", GRPCFamilies: []int{4, 6}}
+	e.state.Result = &Result{URL: "https://admin.panel.example/login", GRPCFamilies: []int{4, 6}}
 	e.finished = time.Now().Add(-2 * ResultTimeout)
 	if err := atomicJSON(filepath.Join(e.dir, "state.json"), e.state); err != nil {
 		t.Fatal(err)
@@ -220,7 +220,15 @@ func TestGRPCRecoveryAndFinishGuards(t *testing.T) {
 }
 
 func TestGRPCEndpointHosts(t *testing.T) {
-	for input, want := range map[string]string{"https://[2001:db8::1]/login": "2001:db8::1", "https://127.0.0.1/login": "127.0.0.1", "https://Panel.Example.test/login": "panel.example.test", "https://bad..example/login": "", "https://name@panel.example/": "", "http://panel.example/": ""} {
+	for input, want := range map[string]string{
+		"https://admin.Panel.Example.test/path/login": "panel.example.test",
+		"https://admin.admin.example.test/path/login": "admin.example.test",
+		"https://panel.example.test/login":            "",
+		"https://client.panel.example.test/login":     "",
+		"https://admin.bad..example/login":            "",
+		"https://name@admin.panel.example/":           "",
+		"http://admin.panel.example/":                 "",
+	} {
 		e := Engine{state: State{Status: "done", Result: &Result{URL: input}}}
 		if got := e.grpcEndpoint(); got != want {
 			t.Errorf("%s host=%q, want %q", input, got, want)

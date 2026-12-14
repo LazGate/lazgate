@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	accesstoken "laz/internal/common/security/token"
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
 )
@@ -130,7 +129,7 @@ func renderKaring(out *Export, vpn any, p model.ClientProfile) error {
 	c.Route.Final = string(p.Config.Default)
 	for i, g := range groups {
 		tag := fmt.Sprintf("lazgate-%s-%06d", rev, i)
-		q := url.Values{"client": {"karing"}, "representation": {"karing-rules"}, "profile": {hex.EncodeToString([]byte(p.Slug))}, "revision": {rev}, "index": {strconv.Itoa(i)}}
+		q := url.Values{"revision": {rev}, "index": {strconv.Itoa(i)}}
 		c.Route.RuleSet = append(c.Route.RuleSet, karingRemoteSet{"remote", tag, "source", "?" + q.Encode(), "direct"})
 		c.Route.Rules = append(c.Route.Rules, karingRoute{tag, string(g.action)})
 	}
@@ -152,19 +151,15 @@ func (e *Export) BindSubscriptionURL(subscription string) error {
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("invalid subscription URL")
 	}
-	prefix := "/export/"
-	if strings.Contains(u.Path, "/export-group/") {
-		prefix = "/export-group/"
-	}
-	offset := strings.LastIndex(u.Path, prefix)
+	offset := strings.LastIndex(u.Path, "/s/")
 	if offset < 0 {
 		return fmt.Errorf("invalid subscription path")
 	}
-	token, err := accesstoken.Parse(u.Path[offset+len(prefix):])
-	if err != nil {
-		return err
+	link, ok := ParseLink(u.Path[offset:])
+	if !ok || link.Rules || link.Representation != "karing-config" {
+		return fmt.Errorf("invalid Karing subscription")
 	}
-	u.Path = u.Path[:offset] + prefix + hex.EncodeToString(token.Bytes())
+	u.Path = u.Path[:offset] + "/s/1d" + string(registryCode(protocols, link.Protocol)) + hex.EncodeToString([]byte(link.Code))
 	u.RawPath = ""
 	u.Fragment = ""
 	c, prepared := e.document.(karingConfig)
@@ -175,15 +170,12 @@ func (e *Export) BindSubscriptionURL(subscription string) error {
 	}
 	basePath := u.Path
 	for i := range c.Route.RuleSet {
-		u.Path = basePath + fmt.Sprintf("/lazgate-%s-%06d.json", c.Route.Rules[i].Outbound, i)
 		rel, err := url.Parse(c.Route.RuleSet[i].URL)
 		if err != nil {
 			return err
 		}
 		query := rel.Query()
-		if prefix == "/export-group/" {
-			query.Set("protocol", u.Query().Get("protocol"))
-		}
+		u.Path = basePath + "/" + hex.EncodeToString([]byte(link.Profile)) + fmt.Sprintf("/lazgate-%s-%06d.json", c.Route.Rules[i].Outbound, i)
 		u.RawQuery = query.Encode()
 		c.Route.RuleSet[i].URL = u.String()
 	}

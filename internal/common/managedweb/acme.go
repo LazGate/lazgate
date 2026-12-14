@@ -42,10 +42,7 @@ func ACMERoute(owner RouteOwner, domain string) (string, error) {
 	}
 	domain = strings.ToLower(domain)
 	return common + routeOwnership + strings.ReplaceAll(strings.TrimPrefix(routeStart, common+routeOwnership), "hysteria", string(owner)) + `
-if [ -f "$sites/lazgate.caddy" ]; then
- panel=$(panel_domain "$sites/lazgate.caddy") || fail 'Unknown panel fragment'
- [ "$panel" != '` + domain + `' ] || fail 'VPN domain conflicts with panel domain'
-fi
+check_panel_domain '` + domain + `'
 route_domain_available ` + "'" + domain + "'" + ` "$sites/` + string(owner) + `.caddy"
 cat >"$tx/next" <<'LAZGATE_ACME'
 # LazGate route owner: ` + string(owner) + `

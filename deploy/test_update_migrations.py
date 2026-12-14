@@ -34,6 +34,43 @@ class Migrations(unittest.TestCase):
         p=self.root/'hysteria-agent'/('20261203T010000Z-pre-'+name+'.sh')
         p.write_text(body)
         return p
+    def test_split_web_domains(self):
+        migration = (ROOT / 'deploy/migrations/lazgate/20261214T015934Z-pre-split-web-domains.sh').read_text()
+        sites = self.root / 'caddy-sites'
+        sites.mkdir()
+        (self.root / '.env').write_text('LAZ_PUBLIC_BASE_URL=https://panel.example\n')
+        (self.root / 'Caddyfile').touch()
+        (self.root / 'bin').mkdir()
+        (self.root / 'bin/caddy').touch()
+        panel = sites / 'lazgate.caddy'
+        installer = (ROOT / 'internal/installer/native.sh').read_text()
+        expected = installer.split('cat >"$tmp/lazgate.caddy" <<EOF\n', 1)[1].split('\nEOF', 1)[0].replace('$domain', 'panel.example') + '\n'
+        original = 'panel.example {\n' + expected.split('\n', 1)[1]
+        panel.write_text(original)
+        vpn = sites / 'hysteria.caddy'
+        vpn.write_text('http://client.panel.example {\n}\n')
+        script = """
+stat() { echo 0; }
+find() { :; }
+chown() { :; }
+runuser() { test "$validate" = ok; }
+systemctl() { echo reload; }
+flock() { :; }
+""" + migration.replace('root=/opt/lazgate', 'root="$target"')
+        def run(validate='ok'):
+            return subprocess.run(['bash','-c',script], env=dict(os.environ,target=str(self.root),validate=validate), text=True, capture_output=True)
+        self.assertNotEqual(run().returncode, 0)
+        self.assertEqual(panel.read_text(), original)
+        vpn.write_text('http://vpn.example {\n}\n')
+        self.assertNotEqual(run('fail').returncode, 0)
+        self.assertEqual(panel.read_text(), original)
+        for _ in range(2):
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('reload', result.stdout)
+            self.assertEqual(panel.read_text(), expected)
+            self.assertEqual(vpn.read_text(),'http://vpn.example {\n}\n')
+
     def test_masque_authorization_port_migration_is_idempotent(self):
         source = (ROOT/'deploy/migrations/masque-agent/20261203T180000Z-pre-separate-authorization-port.sh').read_text()
         agent = self.root/'config.yaml'

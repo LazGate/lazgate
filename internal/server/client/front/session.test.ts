@@ -62,7 +62,7 @@ it('restores a cookie session and gets fresh CSRF without storing credentials', 
   vi.stubGlobal('fetch', fetch); session = createClientSession('portal');
   await session.start(); expect(session.strong.value).toBe(true);
   await session.logout(); expect(session.strong.value).toBe(false); expect(session.summary.value).toBeUndefined();
-  expect(fetch).toHaveBeenCalledWith('/client/v1/logout', expect.objectContaining({ headers: expect.objectContaining({ 'X-CSRF-Token': 'fresh-csrf' }), credentials: 'same-origin' }));
+  expect(fetch).toHaveBeenCalledWith('/api/v1/logout', expect.objectContaining({ headers: expect.objectContaining({ 'X-CSRF-Token': 'fresh-csrf' }), credentials: 'same-origin' }));
   expect(localStorage.length).toBe(0);
 });
 it('does not expose another user when a different cookie is active', async () => {
@@ -178,7 +178,7 @@ it('delivers the rotation result after a background 401 clears the session', asy
   expect(session.strong.value).toBe(false);
   expect(session.summary.value).toBeUndefined();
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-    '/client/v1/session/recovery-code', '/client/v1/session/configs', '/client/v1/configs',
+    '/api/v1/session/recovery-code', '/api/v1/session/configs', '/api/v1/configs',
   ]);
 });
 
@@ -191,4 +191,15 @@ it('discards a late recovery code when the cabinet is closed', async () => {
   session.stop();
   deliver(Response.json({ recovery_code: 'rotated-code' }));
   await expect(rotation).rejects.toMatchObject({ name: 'AbortError' });
+});
+
+it('opens the client root without sending an empty personal token', async () => {
+  setup();
+  const fetch = vi.fn(async () => new Response('{}', { status: 401 }));
+  vi.stubGlobal('fetch', fetch);
+  session = createClientSession('');
+  await session.start();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledWith('/api/v1/session/configs', expect.anything());
+  expect(session.challenge.value).toBeUndefined();
 });

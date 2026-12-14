@@ -11,10 +11,26 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	accesstoken "laz/internal/common/security/token"
+	"laz/internal/common/digest"
 	"laz/internal/server/common/model"
 	storage "laz/internal/server/storage"
 )
+
+type subscriptionStateStore struct {
+	*storage.SecureStore
+	mode string
+}
+
+func (s subscriptionStateStore) GetConnectionSubscriptionTokenByHash(hash digest.SHA256) (model.ConnectionSubscriptionToken, error) {
+	record, err := s.SecureStore.GetConnectionSubscriptionTokenByHash(hash)
+	switch s.mode {
+	case "expired":
+		record.ExpiresAt = time.Now().Add(-time.Minute)
+	case "revoked":
+		record.Status = model.StatusDeleted
+	}
+	return record, err
+}
 
 func TestRepresentationSubscriptionFreshnessAndAccess(t *testing.T) {
 	for _, mode := range []string{"fresh", "gecko", "expired", "revoked", "held-connection", "deleted-connection", "held-user", "deleted-user"} {
@@ -44,18 +60,13 @@ func TestRepresentationSubscriptionFreshnessAndAccess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			token, err := accesstoken.New()
+			record, err := st.ReusableConnectionSubscriptionToken(bundle.Connection.ID, time.Now())
 			if err != nil {
 				t.Fatal(err)
 			}
-			record := model.ConnectionSubscriptionToken{ConnectionID: bundle.Connection.ID, Token: token, TokenHash: token.Hash(), Status: model.StatusActive}
-			if mode == "expired" {
-				record.ExpiresAt = time.Now().Add(-time.Minute)
-			}
-			if mode == "revoked" {
-				record.Status = model.StatusDeleted
-			}
-			if _, err = st.CreateConnectionSubscriptionToken(record); err != nil {
+			token := record.Token
+			code, err := st.SubscriptionCode(token)
+			if err != nil {
 				t.Fatal(err)
 			}
 			if strings.HasSuffix(mode, "connection") {
@@ -78,9 +89,9 @@ func TestRepresentationSubscriptionFreshnessAndAccess(t *testing.T) {
 			}
 			if mode != "fresh" && mode != "gecko" {
 				router := chi.NewRouter()
-				New(Config{Store: st}).Mount(router)
+				New(Config{Store: subscriptionStateStore{st, mode}}).Mount(router)
 				w := httptest.NewRecorder()
-				path := "/export/" + hex.EncodeToString(token.Bytes()) + "?client=karing&representation=karing-rules&profile=616c6c&revision=old&index=0"
+				path := "/s/1d0" + hex.EncodeToString([]byte(code)) + "/616c6c/lazgate-direct-000000.json?revision=old&index=0"
 				router.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 				if w.Code != 403 {
 					t.Fatalf("rule-set access bypass: %d", w.Code)
@@ -88,8 +99,14 @@ func TestRepresentationSubscriptionFreshnessAndAccess(t *testing.T) {
 			}
 			for _, choice := range []string{"client=happ&representation=happ-subscription&profile=all", "client=clash-mi&representation=clash-mi-config&profile=all", "client=clash-mi&representation=clash-mi-config&profile=blocked-tg", "client=clash-mi&representation=clash-mi-config&profile=blocked-social-ai", "client=karing&representation=karing-config", "client=karing&representation=karing-config&profile=all", "client=karing&representation=karing-config&profile=blocked-tg", "client=karing&representation=karing-config&profile=blocked-social-ai", "client=hiddify&representation=hiddify-subscription", "client=sing-box&representation=sing-box-config&profile=all", "client=sing-box&representation=sing-box-config&profile=blocked-tg", "client=sing-box&representation=sing-box-config&profile=blocked-social-ai", "client=v2box&representation=v2box-config&profile=all", "client=v2box&representation=v2box-config&profile=blocked-tg", "client=v2box&representation=v2box-config&profile=blocked-social-ai"} {
 				router := chi.NewRouter()
-				New(Config{Store: st}).Mount(router)
-				path := "/export/" + token.String() + "?" + choice
+				New(Config{Store: subscriptionStateStore{st, mode}}).Mount(router)
+				params, _ := url.ParseQuery(choice)
+				slug := params.Get("profile")
+				if slug == "" {
+					slug = "all"
+				}
+				app := map[string]string{"happ": "a", "hiddify": "b", "clash-mi": "c", "karing": "d", "sing-box": "e", "v2box": "f"}[params.Get("client")]
+				path := "/s/1" + app + "0" + code + "/" + slug
 				request := func() *httptest.ResponseRecorder {
 					w := httptest.NewRecorder()
 					router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
@@ -143,7 +160,7 @@ func TestRepresentationSubscriptionFreshnessAndAccess(t *testing.T) {
 					}
 					for _, set := range config.Route.Sets {
 						u, err := url.Parse(set.URL)
-						if err != nil || !u.IsAbs() || set.URL != strings.ToLower(set.URL) {
+						if err != nil || !u.IsAbs() || u.Query().Has("client") || set.URL != strings.ToLower(set.URL) {
 							t.Fatal("invalid remote URL")
 						}
 						rw := httptest.NewRecorder()
@@ -161,22 +178,10 @@ func TestRepresentationSubscriptionFreshnessAndAccess(t *testing.T) {
 						}
 					}
 				}
-				for _, suffix := range []string{"&client=other", "&profile=missing"} {
-					bad := httptest.NewRecorder()
-					badPath := path + suffix
-					if suffix == "&client=other" {
-						badPath = strings.Replace(path, "client=", "client=other", 1)
-					} else {
-						q, _ := url.Parse(path)
-						v := q.Query()
-						v.Set("profile", "missing")
-						q.RawQuery = v.Encode()
-						badPath = q.String()
-					}
-					router.ServeHTTP(bad, httptest.NewRequest(http.MethodGet, badPath, nil))
-					if bad.Code != 400 {
-						t.Fatal("invalid client/profile accepted", bad.Code)
-					}
+				bad := httptest.NewRecorder()
+				router.ServeHTTP(bad, httptest.NewRequest(http.MethodGet, "/s/1"+app+"0"+code+"/missing", nil))
+				if bad.Code != 400 {
+					t.Fatal("invalid profile accepted", bad.Code)
 				}
 				expected := config.ConfigVersionMS
 				config.ConfigVersionMS++
@@ -229,18 +234,13 @@ func TestHiddifyAWGSubscriptionFreshnessAndAccess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			token, err := accesstoken.New()
+			record, err := st.ReusableConnectionSubscriptionToken(bundle.Connection.ID, time.Now())
 			if err != nil {
 				t.Fatal(err)
 			}
-			record := model.ConnectionSubscriptionToken{ConnectionID: bundle.Connection.ID, Token: token, TokenHash: token.Hash(), Status: model.StatusActive}
-			if mode == "expired" {
-				record.ExpiresAt = time.Now().Add(-time.Minute)
-			}
-			if mode == "revoked" {
-				record.Status = model.StatusDeleted
-			}
-			if _, err = st.CreateConnectionSubscriptionToken(record); err != nil {
+			token := record.Token
+			code, err := st.SubscriptionCode(token)
+			if err != nil {
 				t.Fatal(err)
 			}
 			if strings.HasSuffix(mode, "connection") {
@@ -263,8 +263,8 @@ func TestHiddifyAWGSubscriptionFreshnessAndAccess(t *testing.T) {
 			}
 
 			router := chi.NewRouter()
-			New(Config{Store: st}).Mount(router)
-			path := "/export/" + token.String() + "?client=hiddify&representation=hiddify-awg"
+			New(Config{Store: subscriptionStateStore{st, mode}}).Mount(router)
+			path := "/s/1b0" + code + "/all"
 			request := func(path string) *httptest.ResponseRecorder {
 				w := httptest.NewRecorder()
 				router.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
@@ -305,11 +305,10 @@ func TestHiddifyAWGSubscriptionFreshnessAndAccess(t *testing.T) {
 			if peer.Address != "new.example" || peer.Port != 51999 || peer.Keepalive != 31 {
 				t.Fatal("stale subscription")
 			}
-			for _, invalid := range []string{path + "&profile=all", strings.Replace(path, "client=hiddify", "client=karing", 1)} {
-				if w = request(invalid); w.Code == 200 {
-					t.Fatal("invalid choice accepted")
-				}
+			if request("/s/1b0"+code+"/other").Code == 200 {
+				t.Fatal("invalid profile accepted")
 			}
+
 		})
 	}
 }

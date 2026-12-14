@@ -111,7 +111,7 @@ func (a *App) issueLiteCookie(w http.ResponseWriter, r *http.Request, rawToken a
 	cookie := &http.Cookie{
 		Name:     liteCookieName,
 		Value:    value,
-		Path:     "/client/",
+		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   requestIsHTTPS(r),
@@ -122,7 +122,7 @@ func (a *App) issueLiteCookie(w http.ResponseWriter, r *http.Request, rawToken a
 }
 
 func (a *App) clearLiteCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{Name: liteCookieName, Value: "", Path: "/client/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: liteCookieName, Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
 }
 
 func (a *App) authenticateLite(w http.ResponseWriter, r *http.Request) (digest.SHA256, bool) {

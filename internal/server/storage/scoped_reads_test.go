@@ -95,7 +95,7 @@ func testScopedReads(t *testing.T, s *SQLStore) {
 	if _, err = secure.ReusableUserPortalToken(b.ID, time.Now()); !errors.Is(err, storageerrors.ErrNotFound) {
 		t.Fatal(err)
 	}
-	sub, err := s.CreateConnectionSubscriptionToken(model.ConnectionSubscriptionToken{ConnectionID: ca.Connection.ID, Token: token.Token{2}, TokenHash: token.Token{2}.Hash()})
+	sub, err := s.ReusableConnectionSubscriptionToken(ca.Connection.ID, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func testScopedReads(t *testing.T, s *SQLStore) {
 	if _, err = secure.GetConnectionSubscriptionToken(util.New()); !errors.Is(err, storageerrors.ErrNotFound) {
 		t.Fatal(err)
 	}
-	if _, err = secure.ReusableConnectionSubscriptionToken(cb.Connection.ID, time.Now()); !errors.Is(err, storageerrors.ErrNotFound) {
+	if other, err := secure.ReusableConnectionSubscriptionToken(cb.Connection.ID, time.Now()); err != nil || other.ID == sub.ID {
 		t.Fatal(err)
 	}
 	page, total, err := s.UserListPage("", "scoped-", 1, 0)

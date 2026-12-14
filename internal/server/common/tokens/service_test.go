@@ -11,8 +11,7 @@ import (
 )
 
 type tokenStore struct {
-	portals       []model.UserPortalToken
-	subscriptions []model.ConnectionSubscriptionToken
+	portals []model.UserPortalToken
 }
 
 func (s *tokenStore) ReusableUserPortalToken(id util.UUID, at time.Time) (model.UserPortalToken, error) {
@@ -23,26 +22,12 @@ func (s *tokenStore) ReusableUserPortalToken(id util.UUID, at time.Time) (model.
 	}
 	return model.UserPortalToken{}, storageerrors.ErrNotFound
 }
-func (s *tokenStore) ReusableConnectionSubscriptionToken(id util.UUID, at time.Time) (model.ConnectionSubscriptionToken, error) {
-	for _, v := range s.subscriptions {
-		if v.ConnectionID == id && reusable(v.Status, v.Token, v.ExpiresAt, at) {
-			return v, nil
-		}
-	}
-	return model.ConnectionSubscriptionToken{}, storageerrors.ErrNotFound
-}
 func (s *tokenStore) CreateUserPortalToken(v model.UserPortalToken) (model.UserPortalToken, error) {
 	v.ID, v.Status = util.New(), model.StatusActive
 	s.portals = append(s.portals, v)
 	return v, nil
 }
-func (s *tokenStore) CreateConnectionSubscriptionToken(v model.ConnectionSubscriptionToken) (model.ConnectionSubscriptionToken, error) {
-	v.ID, v.Status = util.New(), model.StatusActive
-	s.subscriptions = append(s.subscriptions, v)
-	return v, nil
-}
-
-func TestPortalAndSubscriptionTokens(t *testing.T) {
+func TestPortalTokens(t *testing.T) {
 	st := &tokenStore{}
 	s := New(st)
 	id := util.MustParse("662c7d1d-d2af-407b-b582-a97c71523ac9")
@@ -54,17 +39,7 @@ func TestPortalAndSubscriptionTokens(t *testing.T) {
 	if err != nil || again != portal {
 		t.Fatal("portal token was not reused")
 	}
-	sub, subRecord, err := s.GetOrCreateSubscription(id, time.Time{})
-	if err != nil || sub.IsZero() || subRecord.ConnectionID != id || subRecord.Token != sub || subRecord.TokenHash != sub.Hash() {
-		t.Fatalf("subscription creation: %+v %v", subRecord, err)
-	}
-	again, _, err = s.GetOrCreateSubscription(id, time.Time{})
-	if err != nil || again != sub {
-		t.Fatal("subscription token was not reused")
-	}
-	if portal == sub {
-		t.Fatal("separate grants shared a token")
-	}
+
 }
 
 func TestOnlyActiveNonzeroUnexpiredTokensReusable(t *testing.T) {

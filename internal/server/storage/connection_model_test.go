@@ -323,11 +323,11 @@ func TestSensitiveConnectionDataEncryptedAtRest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	subscription, err := wrapped.CreateConnectionSubscriptionToken(model.ConnectionSubscriptionToken{ConnectionID: bundle.Connection.ID, Token: testToken("subscription-secret"), TokenHash: testHash("subscription-hash")})
+	subscription, err := wrapped.ReusableConnectionSubscriptionToken(bundle.Connection.ID, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if portal.Token != testToken("portal-secret") || subscription.Token != testToken("subscription-secret") || bundle.Hysteria2Material.Password != "vpn-secret" || bundle.Hysteria2Material.PasswordHash != "vpn-secret-hash" {
+	if portal.Token != testToken("portal-secret") || subscription.Token.IsZero() || subscription.Token.Hash() != subscription.TokenHash || bundle.Hysteria2Material.Password != "vpn-secret" || bundle.Hysteria2Material.PasswordHash != "vpn-secret-hash" {
 		t.Fatal("secure store did not return plaintext values")
 	}
 
@@ -342,7 +342,7 @@ func TestSensitiveConnectionDataEncryptedAtRest(t *testing.T) {
 		t.Fatalf("unexpected stored Hysteria password hash: %q, %v", storedPasswordHash, err)
 	}
 	assertEncryptedColumn(t, raw, `select token_encrypted from user_portal_tokens where id = ?`, "portal-secret", portal.ID)
-	assertEncryptedColumn(t, raw, `select token_encrypted from connection_subscription_tokens where id = ?`, "subscription-secret", subscription.ID)
+	assertEncryptedColumn(t, raw, `select token_encrypted from connection_subscription_tokens where id = ?`, subscription.Token.String(), subscription.ID)
 }
 
 func openTargetSQLite(t *testing.T) *SQLStore {

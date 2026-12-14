@@ -2,6 +2,7 @@ package web
 
 import (
 	"laz/internal/common/digest"
+
 	"laz/internal/server/common/model"
 	"laz/internal/server/subscriptions"
 )
@@ -10,5 +11,6 @@ import (
 type Store interface {
 	subscriptions.AccessStore
 	subscriptions.ExportStore
+
 	GroupByTokenHash(digest.SHA256) (model.ConnectionGroup, error)
 }

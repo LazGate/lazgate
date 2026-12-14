@@ -4,7 +4,6 @@ import (
 	"html"
 	"net/http"
 	"strings"
-	"time"
 
 	accesstoken "laz/internal/common/security/token"
 	"laz/internal/common/util"
@@ -21,49 +20,45 @@ import (
 	"laz/internal/server/common/web/ratelimit"
 )
 
-type SubscriptionTokenFunc func(connectionID util.UUID, expiresAt time.Time) (accesstoken.Token, model.ConnectionSubscriptionToken, error)
 type AbsoluteURLFunc func(r *http.Request, path string) string
 
 type App struct {
-	auth                         *clientselfservice.Auth
-	store                        Store
-	clientSelfService            *clientselfservice.Service
-	events                       *eventsvc.Bus
-	getOrCreateSubscriptionToken SubscriptionTokenFunc
-	absoluteURL                  AbsoluteURLFunc
-	connectAssets                http.Handler
-	secret                       string
-	rateLimits                   ratelimit.Config
-	applicationSettings          *appsettings.Service
-	appName                      string
+	auth                *clientselfservice.Auth
+	store               Store
+	clientSelfService   *clientselfservice.Service
+	events              *eventsvc.Bus
+	absoluteURL         AbsoluteURLFunc
+	connectAssets       http.Handler
+	secret              string
+	rateLimits          ratelimit.Config
+	applicationSettings *appsettings.Service
+	appName             string
 }
 
 type Config struct {
-	Store                        Store
-	ClientSelfService            *clientselfservice.Service
-	Events                       *eventsvc.Bus
-	GetOrCreateSubscriptionToken SubscriptionTokenFunc
-	AbsoluteURL                  AbsoluteURLFunc
-	ConnectAssets                http.Handler
-	Secret                       string
-	RateLimits                   ratelimit.Config
-	ApplicationSettings          *appsettings.Service
-	AppName                      string
+	Store               Store
+	ClientSelfService   *clientselfservice.Service
+	Events              *eventsvc.Bus
+	AbsoluteURL         AbsoluteURLFunc
+	ConnectAssets       http.Handler
+	Secret              string
+	RateLimits          ratelimit.Config
+	ApplicationSettings *appsettings.Service
+	AppName             string
 }
 
 func New(config Config) *App {
 	return &App{
-		auth:                         clientselfservice.NewAuth(config.Store),
-		store:                        config.Store,
-		clientSelfService:            config.ClientSelfService,
-		events:                       config.Events,
-		getOrCreateSubscriptionToken: config.GetOrCreateSubscriptionToken,
-		absoluteURL:                  config.AbsoluteURL,
-		connectAssets:                config.ConnectAssets,
-		secret:                       config.Secret,
-		rateLimits:                   config.RateLimits.Normalize(),
-		applicationSettings:          config.ApplicationSettings,
-		appName:                      config.AppName,
+		auth:                clientselfservice.NewAuth(config.Store),
+		store:               config.Store,
+		clientSelfService:   config.ClientSelfService,
+		events:              config.Events,
+		absoluteURL:         config.AbsoluteURL,
+		connectAssets:       config.ConnectAssets,
+		secret:              config.Secret,
+		rateLimits:          config.RateLimits.Normalize(),
+		applicationSettings: config.ApplicationSettings,
+		appName:             config.AppName,
 	}
 }
 
@@ -72,9 +67,9 @@ func (a *App) connectPage(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	rawToken := strings.Trim(strings.TrimPrefix(r.URL.Path, "/client/"), "/")
+	rawToken := strings.TrimPrefix(r.URL.Path, "/")
 	parsedToken, err := accesstoken.Parse(rawToken)
-	if err != nil || parsedToken.IsZero() {
+	if rawToken != "" && (err != nil || parsedToken.IsZero()) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}

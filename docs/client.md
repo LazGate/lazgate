@@ -2,7 +2,7 @@
 
 [English](client.md) | [Русский](client.ru.md)
 
-Your administrator provides a private page under `/client/`. It is your workspace
+Your administrator provides a private page under `https://client.<host>/`. It is your workspace
 for device connections, not just a place to download a configuration.
 
 ## Manage Your Devices
@@ -85,6 +85,8 @@ time. Telegram and Social AI match domains only. For direct IP connections use
 The application list reflects the selected protocol, server settings and
 obfuscation. If a format is unavailable, choose another format offered for
 that server. Treat subscription links and QR codes as private access data.
+
+New links include the format version, application, protocol and short access code after `/s/`. The last path segment specifies the profile, including `all`. When moving to separate domains, ask your administrator for a new personal link and reimport subscriptions. Old URLs are no longer served.
 
 ## Access and Preferences
 

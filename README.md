@@ -64,7 +64,7 @@ to the egress server. [Learn about cascades and routing rules](docs/cascades.md)
 
 ## Give Users Their Own VPN Workspace
 
-The personal page at `/client/` lets users organize connections for their devices
+The personal page at `https://client.<host>/` lets users organize connections for their devices
 without asking an administrator to issue every configuration.
 
 - Create named connections on permitted servers within the assigned limits.

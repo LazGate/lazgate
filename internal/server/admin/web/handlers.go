@@ -135,7 +135,7 @@ func (a *App) authLogin(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if !httpx.SameOrigin(r, a.publicBaseURL) {
+	if !httpx.SameOrigin(r, httpx.Subdomain(a.publicBaseURL, "admin")) {
 		httpx.Error(w, http.StatusForbidden, "cross-site admin request rejected")
 		return
 	}
@@ -173,7 +173,7 @@ func (a *App) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if !httpx.SameOrigin(r, a.publicBaseURL) {
+	if !httpx.SameOrigin(r, httpx.Subdomain(a.publicBaseURL, "admin")) {
 		httpx.Error(w, http.StatusForbidden, "cross-site admin request rejected")
 		return
 	}
@@ -204,7 +204,7 @@ func (a *App) authRefresh(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if !httpx.SameOrigin(r, a.publicBaseURL) {
+	if !httpx.SameOrigin(r, httpx.Subdomain(a.publicBaseURL, "admin")) {
 		httpx.Error(w, http.StatusForbidden, "cross-site admin request rejected")
 		return
 	}
@@ -470,7 +470,7 @@ func (a *App) enrollments(w http.ResponseWriter, r *http.Request) {
 		"results":      results,
 		"token":        token,
 		"token_record": UserPortalTokens([]model.UserPortalToken{record})[0],
-		"config_page":  a.absoluteURL(r, "/client/"+token.String()),
+		"config_page":  a.absoluteURL(r, "/"+token.String()),
 		"summary":      Summary(enrollment.Summary),
 	})
 }
@@ -973,7 +973,7 @@ func (a *App) tokens(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			a.recordAudit(r, auditsvc.Event{Action: "tokens.portal.create", EntityType: "user_portal_token", EntityID: record.ID, Details: map[string]any{"user_id": record.UserID}})
-			httpx.JSON(w, http.StatusCreated, map[string]any{"token": raw, "record": UserPortalTokens([]model.UserPortalToken{record})[0], "config_page": a.absoluteURL(r, "/client/"+raw.String())})
+			httpx.JSON(w, http.StatusCreated, map[string]any{"token": raw, "record": UserPortalTokens([]model.UserPortalToken{record})[0], "config_page": a.absoluteURL(r, "/"+raw.String())})
 		default:
 			httpx.Error(w, http.StatusBadRequest, "scope must be portal")
 		}

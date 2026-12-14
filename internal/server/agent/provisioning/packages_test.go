@@ -3,6 +3,7 @@ package provisioning
 import (
 	"context"
 	"errors"
+	"laz/internal/common/firewall"
 	"strings"
 	"testing"
 )
@@ -97,5 +98,28 @@ func TestBootstrapRejectsUnsupportedPythonBeforeAgentInstallation(t *testing.T) 
 	stage := DependencyStage([]Dependency{{"python3", []string{"python3"}}})
 	if !strings.Contains(stage.Actions[0].Verify, VerifyPythonRuntime) {
 		t.Fatal("checkpoint verification omits Python requirement")
+	}
+}
+
+func TestBootstrapRequiresHookCheckAfterNFTInstall(t *testing.T) {
+	ctx := WithAcceptedPackagePlan(context.Background(), PackagePlan{Missing: []string{"nftables"}})
+	installed, verified := false, false
+	conflict := errors.New("nonstandard hook")
+	err := PrepareBootstrapAccess(ctx, func(_ context.Context, script string) (string, error) {
+		switch {
+		case script == firewall.CheckStockUFWHooks:
+			if !verified {
+				t.Fatal("hooks checked before nft was verified")
+			}
+			return "", conflict
+		case strings.Contains(script, "apt-get install") && strings.Contains(script, "nftables"):
+			installed = true
+		case script == "command -v 'nft'":
+			verified = installed
+		}
+		return "", nil
+	})
+	if !errors.Is(err, conflict) {
+		t.Fatalf("hook failure not propagated: %v", err)
 	}
 }

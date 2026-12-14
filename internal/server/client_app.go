@@ -7,15 +7,14 @@ import (
 
 func (s *Server) ClientApp() *clientapp.App {
 	return clientapp.New(clientapp.Config{
-		Store:                        s.store,
-		ClientSelfService:            s.clientSelfService,
-		Events:                       s.events,
-		GetOrCreateSubscriptionToken: s.clientTokens.GetOrCreateSubscription,
-		AbsoluteURL:                  webui.AbsoluteURL(s.publicBaseURL),
-		ConnectAssets:                webui.Assets("/connect-assets/vue/"),
-		Secret:                       s.secretKey,
-		RateLimits:                   s.rateLimits,
-		ApplicationSettings:          s.applicationSettings,
-		AppName:                      s.appName,
+		Store:               s.store,
+		ClientSelfService:   s.clientSelfService,
+		Events:              s.events,
+		AbsoluteURL:         webui.ClientURL(s.publicBaseURL),
+		ConnectAssets:       webui.Assets("/assets/vue/", "client.js"),
+		Secret:              s.secretKey,
+		RateLimits:          s.rateLimits,
+		ApplicationSettings: s.applicationSettings,
+		AppName:             s.appName,
 	})
 }

@@ -29,7 +29,7 @@ func (a *App) representation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var userID util.UUID
-	if strings.HasPrefix(r.URL.Path, "/client/v1/session/") {
+	if strings.HasPrefix(r.URL.Path, "/api/v1/session/") {
 		ctx, ok := a.authenticateStrong(w, r, true)
 		if !ok {
 			return
@@ -70,22 +70,30 @@ func (a *App) representation(w http.ResponseWriter, r *http.Request) {
 		}
 
 		var raw accesstoken.Token
-		path := "/export/"
+		protocol := ""
 		if input.GroupID.IsZero() {
-			raw, _, err = a.getOrCreateSubscriptionToken(input.ConnectionID, time.Time{})
+			var grant model.ConnectionSubscriptionToken
+			grant, err = a.store.ReusableConnectionSubscriptionToken(input.ConnectionID, time.Now())
+			raw = grant.Token
 		} else {
 			raw, err = a.store.ConnectionGroupToken(input.GroupID)
-			path = "/export-group/"
+			protocol = input.Protocol
 		}
 		if err != nil {
 			httpx.StoreError(w, err)
 			return
 		}
-		query := result.SubscriptionQuery(profile)
-		if !input.GroupID.IsZero() {
-			query.Set("protocol", input.Protocol)
+		code, err := a.store.SubscriptionCode(raw)
+		if err != nil {
+			httpx.StoreError(w, err)
+			return
 		}
-		result.SubscriptionURL = a.absoluteURL(r, path+raw.String()+"?"+query.Encode())
+		path, err := result.SubscriptionPath(code, protocol, profile)
+		if err != nil {
+			httpx.Error(w, 400, "invalid subscription parameters")
+			return
+		}
+		result.SubscriptionURL = a.absoluteURL(r, path)
 		if err = result.BindSubscriptionURL(result.SubscriptionURL); err != nil {
 			httpx.Error(w, 500, "could not build subscription URLs")
 			return
@@ -158,7 +166,7 @@ func (a *App) representationDownload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	var userID util.UUID
-	if strings.HasPrefix(r.URL.Path, "/client/v1/session/") {
+	if strings.HasPrefix(r.URL.Path, "/api/v1/session/") {
 		ctx, ok := a.authenticateStrong(w, r, false)
 		if !ok {
 			return
@@ -191,7 +199,8 @@ func (a *App) representationDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if result.Client == "karing" {
-		raw, _, err := a.getOrCreateSubscriptionToken(id, time.Time{})
+		grant, err := a.store.ReusableConnectionSubscriptionToken(id, time.Now())
+		raw := grant.Token
 		if err != nil {
 			httpx.StoreError(w, err)
 			return
@@ -200,7 +209,17 @@ func (a *App) representationDownload(w http.ResponseWriter, r *http.Request) {
 		if profile == "" {
 			profile = "all"
 		}
-		subscription := a.absoluteURL(r, "/export/"+raw.String()+"?"+result.SubscriptionQuery(profile).Encode())
+		code, err := a.store.SubscriptionCode(raw)
+		if err != nil {
+			httpx.StoreError(w, err)
+			return
+		}
+		path, err := result.SubscriptionPath(code, "", profile)
+		if err != nil {
+			httpx.Error(w, 400, "invalid subscription parameters")
+			return
+		}
+		subscription := a.absoluteURL(r, path)
 		if err = result.BindSubscriptionURL(subscription); err != nil {
 			httpx.Error(w, 500, "could not build subscription URLs")
 			return

@@ -155,6 +155,7 @@ onMounted(start); onUnmounted(() => { recovery.value = ''; session.stop() });
       <main class="client-shell">
         <ElAlert v-if="error" :title="errorText" type="error" :closable="false" show-icon class="form-error"><ElButton @click="start">{{ uiText("Retry") }}</ElButton></ElAlert>
         <ElSkeleton v-if="session.loading.value" :rows="5" animated />
+        <ElAlert v-else-if="!session.summary.value && !session.token && !session.challenge.value" type="info" :closable="false" :title="uiText('Open your personal link to sign in.')" />
         <AccessForm v-else-if="!session.summary.value && session.challenge.value" />
         <template v-else-if="session.summary.value">
           <section class="page-header">

@@ -10,6 +10,7 @@ import subprocess
 import threading
 import time
 import urllib.request
+import urllib.parse
 from pathlib import Path
 
 p = argparse.ArgumentParser()
@@ -59,11 +60,13 @@ def monitor():
 thread = threading.Thread(target=monitor,daemon=True)
 results = []
 base = args.base_url
+origin = args.origin or base
+admin_host = urllib.parse.urlsplit(origin).netloc
 opener = None
 if args.requests:
     jar = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-    req = urllib.request.Request(base+"/admin/api/v1/auth/login",data=json.dumps({"login":"load-admin","password":os.environ["LOAD_ADMIN_PASSWORD"]}).encode(),headers={"Content-Type":"application/json","Origin":args.origin or base})
+    req = urllib.request.Request(base+"/admin/api/v1/auth/login",data=json.dumps({"login":"load-admin","password":os.environ["LOAD_ADMIN_PASSWORD"]}).encode(),headers={"Content-Type":"application/json","Host":admin_host,"Origin":origin})
     with opener.open(req,timeout=30) as r: assert r.status==200
 thread.start()
 start=time.monotonic()
@@ -76,7 +79,7 @@ def request(index):
     url=f"{base}/admin/api/v1/dashboard/{section}?from_ms={now-days*86400000}&to_ms={now}&limit=10"
     t=time.monotonic()
     try:
-        with opener.open(url,timeout=60) as r:
+        with opener.open(urllib.request.Request(url,headers={"Host":admin_host}),timeout=60) as r:
             raw=r.read();json.loads(raw)
         result={"section":section,"days":days,"seconds":time.monotonic()-t,"bytes":len(raw),"ok":True}
     except Exception as e:

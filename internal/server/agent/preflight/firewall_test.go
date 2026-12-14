@@ -40,8 +40,7 @@ func TestFirewallRequirementsRespectBindingAndOutgoingIPv6(t *testing.T) {
 	}
 }
 
-func TestUFWPreflightRejectsUnsupportedHooks(t *testing.T) {
-	const policy = `UFW: active
+const activeHookPolicy = `UFW: active
 GLOBAL6: no
 IPV6: no
 OUTPUT: ACCEPT
@@ -59,6 +58,9 @@ OUTPUT: ACCEPT
 COMMIT
 --- end
 `
+
+func TestUFWPreflightRejectsUnsupportedHooks(t *testing.T) {
+	const policy = activeHookPolicy
 	const conflict = "UFW hook differs from its package version"
 	report := Report{OK: true}
 	checkUFW(context.Background(), &report, Installation{Firewall: &FirewallRequirements{}}, false, func(_ context.Context, script string) (string, error) {
@@ -383,5 +385,35 @@ func TestUFWPreflightWithoutActivePolicy(t *testing.T) {
 				t.Fatalf("%+v planned=%v", report, planned)
 			}
 		})
+	}
+}
+
+func TestMissingNFTIsPlannedOnlyWithPackageCandidate(t *testing.T) {
+	for _, available := range []bool{false, true} {
+		r := Report{OK: true, PackagePlan: &provisioning.PackagePlan{}}
+		checkUFW(context.Background(), &r, Installation{Firewall: &FirewallRequirements{}}, false, func(_ context.Context, script string) (string, error) {
+			switch {
+			case script == firewall.InspectActiveUFWPolicy:
+				return activeHookPolicy, nil
+			case script == firewall.CheckStockUFWHooks:
+				return "", errors.New("Process exited with status 1: " + firewall.MissingNFTMessage)
+			case strings.Contains(script, "dpkg-query"):
+				return "", errors.New("missing")
+			case strings.Contains(script, "apt-cache policy") && !available:
+				return "", errors.New("no package")
+			case strings.Contains(script, "apt-get install"):
+				t.Fatal("preflight tried to install a package")
+			}
+			return "", nil
+		}, func(string, string, any, error) {})
+		status := ""
+		for _, c := range r.Checks {
+			if c.ID == "ufw-hooks" {
+				status = c.Status
+			}
+		}
+		if available && (status != "planned" || strings.Join(r.PackagePlan.Missing, ",") != "nftables") || !available && (status != "error" || r.OK) {
+			t.Fatalf("available=%v status=%s plan=%v", available, status, r.PackagePlan)
+		}
 	}
 }

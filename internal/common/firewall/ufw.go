@@ -72,6 +72,8 @@ fi
 // disabled UFW.
 const RequireDirectMode = `if test -x /usr/sbin/ufw; then ufw_status=$(LC_ALL=C /usr/sbin/ufw status) || exit $?; case "$ufw_status" in "Status: inactive"*) ;; *) echo "AmneziaWG with active UFW requires a clean LazGate VPN installation" >&2; exit 1 ;; esac; fi`
 
+const MissingNFTMessage = "UFW integration requires the nft command to inspect netfilter hooks"
+
 // CheckStockUFWHooks is used before the listener-only installer appends a
 // permission. Other layouts need an effective hook graph to be planned.
 const CheckStockUFWHooks = `set -eu
@@ -106,7 +108,7 @@ done
 if ! command -v nft >/dev/null; then
  backend=$(iptables --version)
  case "$backend" in *nf_tables*)
-  printf '%s\n' 'UFW integration requires the nft command to inspect netfilter hooks' >&2
+  printf '%s\n' '` + MissingNFTMessage + `' >&2
   exit 1 ;;
  esac
 else

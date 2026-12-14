@@ -35,11 +35,14 @@ func TestTokenScopesAreStableAndSeparated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err = protected.InitializeSubscriptionCodes(); err != nil {
+		t.Fatal(err)
+	}
 	srv := newTestServer(t, Config{PublicBaseURL: "https://net.example", WebPrefix: "/admin", SecretKey: key}, protected)
 
 	portal1 := postScopedToken(t, srv, map[string]any{"scope": "portal", "user_id": user.ID})
 	portal2 := postScopedToken(t, srv, map[string]any{"scope": "portal", "user_id": user.ID})
-	if portal1.Token == "" || portal1.Token != portal2.Token || portal1.ConfigPage == "" || portal1.Subscription != "" {
+	if portal1.Token == "" || portal1.Token != portal2.Token || portal1.ConfigPage != "https://client.net.example/"+portal1.Token || portal1.Subscription != "" {
 		t.Fatalf("unexpected portal token responses: first=%+v second=%+v", portal1, portal2)
 	}
 	portals, err := st.ListUserPortalTokens()
@@ -50,15 +53,17 @@ func TestTokenScopesAreStableAndSeparated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(portals) != 1 || len(subscriptions) != 0 {
+	if len(portals) != 1 || len(subscriptions) != 1 {
 		t.Fatalf("unexpected token counts after portal issue: portal=%d subscription=%d", len(portals), len(subscriptions))
 	}
 
-	sub1, _, err := srv.clientTokens.GetOrCreateSubscription(connection.ID, time.Time{})
+	grant1, err := protected.ReusableConnectionSubscriptionToken(connection.ID, time.Now())
+	sub1 := grant1.Token
 	if err != nil {
 		t.Fatal(err)
 	}
-	sub2, _, err := srv.clientTokens.GetOrCreateSubscription(connection.ID, time.Time{})
+	grant2, err := protected.ReusableConnectionSubscriptionToken(connection.ID, time.Now())
+	sub2 := grant2.Token
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,6 +93,7 @@ func postScopedToken(t *testing.T, srv *Server, input map[string]any) tokenRespo
 		t.Fatal(err)
 	}
 	req := apiTestRequest(http.MethodPost, "/admin/api/v1/tokens", bytes.NewReader(raw))
+	req.Host = "admin.net.example"
 	session, rawSession := createRouteTestAdminSession(t, srv, nil, "token-owner", model.AdminRoleOwner)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-CSRF-Token", srv.adminAuth.NewCSRFToken(session.ID))

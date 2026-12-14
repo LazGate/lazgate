@@ -337,7 +337,7 @@ fi
         with patch.object(r, 'ROOT', root):
             result = self.op.result()
         self.assertEqual(result['invite'], invite)
-        self.assertEqual(result['url'], 'https://test.example/private/login')
+        self.assertEqual(result['url'], 'https://admin.test.example/private/login')
         self.assertNotIn('DO_NOT_PRINT', json.dumps(result))
         import types
         from unittest.mock import Mock

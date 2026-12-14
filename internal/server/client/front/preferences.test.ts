@@ -21,7 +21,7 @@ it('loads authenticated preferences, saves both fields, and restores browser pre
     expect(session.preferences.value).toEqual({ language: 'en', theme: 'dark' });
     expect(resolvedLanguage.value).toBe('en'); expect(resolvedTheme.value).toBe('dark');
     await session.saveLanguage('ru');
-    expect(requests).toContainEqual({ path: '/client/v1/session/preferences', body: { language: 'ru', theme: 'dark' }, csrf: 'csrf' });
+    expect(requests).toContainEqual({ path: '/api/v1/session/preferences', body: { language: 'ru', theme: 'dark' }, csrf: 'csrf' });
     await session.savePreferences({ language: 'system', theme: 'light' });
     expect(session.preferences.value).toEqual({ language: 'system', theme: 'light' });
     rejectSave = true;

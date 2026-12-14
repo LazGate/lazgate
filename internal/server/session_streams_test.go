@@ -25,6 +25,7 @@ func TestAdminLogoutClosesOpenSSE(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Host = "admin.localhost"
 	req.AddCookie(cookie)
 	response, err := client.Do(req)
 	if err != nil {
@@ -44,8 +45,9 @@ func TestAdminLogoutClosesOpenSSE(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	logout.Host = "admin.localhost"
 	logout.AddCookie(cookie)
-	logout.Header.Set("Origin", server.URL)
+	logout.Header.Set("Origin", "http://admin.localhost")
 	logout.Header.Set("X-CSRF-Token", srv.adminAuth.NewCSRFToken(session.ID))
 	result, err := client.Do(logout)
 	if err != nil {

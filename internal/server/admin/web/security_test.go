@@ -13,7 +13,7 @@ func TestMutationGuardRequiresOriginOrExplicitAPIClient(t *testing.T) {
 	for _, tc := range []struct {
 		origin, api string
 		want        int
-	}{{"", "", 403}, {"", "1", 204}, {"https://example.test", "", 204}, {"https://example.test:444", "1", 403}, {"http://example.test", "1", 403}} {
+	}{{"", "", 403}, {"", "1", 204}, {"https://admin.example.test", "", 204}, {"https://example.test", "", 403}, {"https://client.example.test", "", 403}, {"https://example.test:444", "1", 403}, {"http://example.test", "1", 403}} {
 		r := httptest.NewRequest("POST", "http://internal/admin", nil)
 		r.Header.Set("Origin", tc.origin)
 		r.Header.Set("X-LazGate-Request", tc.api)

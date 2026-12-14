@@ -25,7 +25,7 @@ func TestPortalUsesApplicationName(t *testing.T) {
 			t.Fatal(err)
 		}
 		response := httptest.NewRecorder()
-		app.connectPage(response, httptest.NewRequest("GET", "/client/"+(accesstoken.Token{1}).String(), nil))
+		app.connectPage(response, httptest.NewRequest("GET", "/"+(accesstoken.Token{1}).String(), nil))
 		if response.Code != 200 || strings.Contains(response.Body.String(), "__APP_NAME__") {
 			t.Fatal(response.Body.String())
 		}

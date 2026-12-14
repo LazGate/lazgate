@@ -80,8 +80,21 @@ func checkUFW(ctx context.Context, r *Report, p Installation, outgoingIPv6 bool,
 	}
 	if e == nil && (policy.Mode == firewall.UFWActive || activation) {
 		if !newPackage {
+			check := Check{ID: "ufw-hooks", Title: "Совместимость системных hooks UFW"}
 			_, hooksErr := run(provisioning.ObservationContext(ctx), firewall.CheckStockUFWHooks)
-			add(Check{ID: "ufw-hooks", Title: "Совместимость системных hooks UFW"}, hooksErr)
+			if hooksErr != nil && r.PackagePlan != nil && strings.HasSuffix(strings.TrimSpace(hooksErr.Error()), firewall.MissingNFTMessage) {
+				before := len(r.PackagePlan.Missing)
+				if err := r.PackagePlan.AddDependencies(ctx, run, provisioning.NFTDependency()); err != nil {
+					hooksErr = err
+				} else if len(r.PackagePlan.Missing) > before {
+					check.Status = "planned"
+					check.Detail = "Install nftables and verify UFW hooks before changing firewall rules."
+					r.Checks = append(r.Checks, Check{ID: "package:nftables", Title: "nftables", Status: "planned", Detail: "Will be installed"}, check)
+				}
+			}
+			if check.Status != "planned" {
+				add(check, hooksErr)
+			}
 		}
 		sshIP, _ := netip.ParseAddr(p.SSH.Host)
 		flows, err := p.Firewall.flows(policy.GlobalIPv6 || sshIP.Is6() && !sshIP.Is4In6(), outgoingIPv6)

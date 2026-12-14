@@ -5,13 +5,15 @@ import (
 	"time"
 
 	digest "laz/internal/common/digest"
-	accesstoken "laz/internal/common/security/token"
+
 	"laz/internal/common/util"
 	"laz/internal/server/common/apperrors"
 	"laz/internal/server/common/model"
+	"laz/internal/server/common/subcode"
 )
 
 type AccessStore interface {
+	SubscriptionTokenHashByCode(digest.SHA256) (digest.SHA256, error)
 	GetConnectionSubscriptionTokenByHash(digest.SHA256) (model.ConnectionSubscriptionToken, error)
 	GetConnection(util.UUID) (model.Connection, error)
 	GetUser(util.UUID) (model.User, error)
@@ -20,15 +22,21 @@ type AccessStore interface {
 type Access struct{ store AccessStore }
 
 func NewAccess(st AccessStore) *Access { return &Access{store: st} }
+func (a *Access) TokenHash(raw string) (digest.SHA256, error) {
+	if !subcode.Valid(raw) {
+		return digest.SHA256{}, apperrors.Failure{Kind: apperrors.Unauthenticated, Message: "invalid token"}
+	}
+	return a.store.SubscriptionTokenHashByCode(digest.Sum256([]byte(raw)))
+}
 func (a *Access) Authenticate(raw string) (model.ConnectionSubscriptionToken, error) {
 	if raw == "" {
 		return model.ConnectionSubscriptionToken{}, apperrors.Failure{Kind: apperrors.Unauthenticated, Message: "token is required"}
 	}
-	parsedToken, err := accesstoken.Parse(raw)
-	if err != nil || parsedToken.IsZero() {
+	hash, err := a.TokenHash(raw)
+	if err != nil {
 		return model.ConnectionSubscriptionToken{}, apperrors.Failure{Kind: apperrors.Unauthenticated, Message: "invalid token"}
 	}
-	hash := parsedToken.Hash()
+
 	token, err := a.store.GetConnectionSubscriptionTokenByHash(hash)
 	if err != nil || subtle.ConstantTimeCompare(token.TokenHash[:], hash[:]) != 1 {
 		return model.ConnectionSubscriptionToken{}, apperrors.Failure{Kind: apperrors.Unauthenticated, Message: "invalid token"}

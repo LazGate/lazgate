@@ -28,7 +28,7 @@ func (a *App) issueStrongCookie(w http.ResponseWriter, r *http.Request, rawToken
 	rawSession, rawRefresh := rawTokens.Access, rawTokens.Refresh
 	expiresAt := time.Now().UTC().Add(clientsvc.StrongSessionTTL).Unix()
 	value := a.signedValue(strongCookiePurpose, rawSession.Hash(), expiresAt)
-	http.SetCookie(w, &http.Cookie{Name: strongCookieName, Value: value, Path: "/client/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(r), MaxAge: int(clientsvc.StrongSessionTTL.Seconds())})
+	http.SetCookie(w, &http.Cookie{Name: strongCookieName, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(r), MaxAge: int(clientsvc.StrongSessionTTL.Seconds())})
 	if !rawRefresh.IsZero() {
 		a.issueStrongRefreshCookie(w, r, rawRefresh, time.Now().UTC().Add(clientsvc.StrongRefreshTTL))
 	}
@@ -41,12 +41,12 @@ func (a *App) issueStrongRefreshCookie(w http.ResponseWriter, r *http.Request, r
 	if maxAge < 0 {
 		maxAge = 0
 	}
-	http.SetCookie(w, &http.Cookie{Name: strongRefreshCookieName, Value: value, Path: "/client/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(r), MaxAge: maxAge})
+	http.SetCookie(w, &http.Cookie{Name: strongRefreshCookieName, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(r), MaxAge: maxAge})
 }
 
 func (a *App) clearStrongCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{Name: strongCookieName, Value: "", Path: "/client/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
-	http.SetCookie(w, &http.Cookie{Name: strongRefreshCookieName, Value: "", Path: "/client/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: strongCookieName, Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: strongRefreshCookieName, Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
 }
 
 func (a *App) authenticateStrong(w http.ResponseWriter, r *http.Request, requireCSRF bool) (clientsvc.StrongAuthContext, bool) {

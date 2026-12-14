@@ -23,7 +23,7 @@ import (
 func TestAdminRoutePrefixServesLoginAndAssets(t *testing.T) {
 	srv := newTestServer(t, Config{PublicBaseURL: "", WebPrefix: "/admin"}, nil)
 
-	for _, path := range []string{"/admin/login", "/admin/assets/vue/style.css", "/admin/assets/vue/admin.js", "/admin/assets/vue/auth.js", "/connect-assets/vue/client.js"} {
+	for _, path := range []string{"/admin/login", "/admin/assets/vue/style.css", "/admin/assets/vue/admin.js", "/admin/assets/vue/auth.js", "/assets/vue/client.js"} {
 		req := apiTestRequest(http.MethodGet, path, nil)
 		rr := httptest.NewRecorder()
 		srv.Routes().ServeHTTP(rr, req)
@@ -365,7 +365,7 @@ func TestAdminViewerCannotWrite(t *testing.T) {
 
 func TestAdminManagementOwnerOnlyAndInviteEnrollment(t *testing.T) {
 	st := newRouteTestStore(t)
-	srv := newTestServer(t, Config{PublicBaseURL: "http://example.test", WebPrefix: "/admin"}, st)
+	srv := newTestServer(t, Config{PublicBaseURL: "http://localhost", WebPrefix: "/admin"}, st)
 
 	viewer := createRouteTestAdmin(t, st, "viewer", model.AdminRoleViewer, "viewer-secure-password1!")
 	viewerRawSession := testSessionToken("viewer-admins-session")
@@ -839,7 +839,7 @@ func TestClientPageRouteServesConnectPage(t *testing.T) {
 	srv := newTestServer(t, Config{PublicBaseURL: "", WebPrefix: "/admin"}, nil)
 	token := testSessionToken("client-page")
 
-	req := apiTestRequest(http.MethodGet, "/client/"+token, nil)
+	req := apiTestRequest(http.MethodGet, "/"+token, nil)
 	rr := httptest.NewRecorder()
 	srv.Routes().ServeHTTP(rr, req)
 
@@ -857,12 +857,12 @@ func TestClientPageRouteServesConnectPage(t *testing.T) {
 func TestClientV1RoutesAreNotCapturedByClientPageRoute(t *testing.T) {
 	srv := newTestServer(t, Config{PublicBaseURL: "", WebPrefix: "/admin"}, nil)
 
-	req := apiTestRequest(http.MethodGet, "/client/v1/configs", nil)
+	req := apiTestRequest(http.MethodGet, "/api/v1/configs", nil)
 	rr := httptest.NewRecorder()
 	srv.Routes().ServeHTTP(rr, req)
 
 	if rr.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("expected API route 405 for GET /client/v1/configs, got %d: %s", rr.Code, rr.Body.String())
+		t.Fatalf("expected API route 405 for GET /api/v1/configs, got %d: %s", rr.Code, rr.Body.String())
 	}
 	if got := rr.Header().Get("Content-Type"); strings.Contains(got, "text/html") {
 		t.Fatalf("expected API route, got page content type %q", got)
@@ -872,7 +872,7 @@ func TestClientV1RoutesAreNotCapturedByClientPageRoute(t *testing.T) {
 func TestClientStaticAssetsUseDedicatedPrefix(t *testing.T) {
 	srv := newTestServer(t, Config{PublicBaseURL: "", WebPrefix: "/admin"}, nil)
 
-	req := apiTestRequest(http.MethodGet, "/connect-assets/vue/client.js", nil)
+	req := apiTestRequest(http.MethodGet, "/assets/vue/client.js", nil)
 	rr := httptest.NewRecorder()
 	srv.Routes().ServeHTTP(rr, req)
 
@@ -888,9 +888,9 @@ func TestVueClientPageUsesOwnEntrypoint(t *testing.T) {
 	srv := newTestServer(t, Config{WebPrefix: "/fa-vue"}, nil)
 	token := testSessionToken("vue-client-page")
 	rr := httptest.NewRecorder()
-	srv.Routes().ServeHTTP(rr, apiTestRequest(http.MethodGet, "/client/"+token, nil))
+	srv.Routes().ServeHTTP(rr, apiTestRequest(http.MethodGet, "/"+token, nil))
 	body := rr.Body.String()
-	if rr.Code != http.StatusOK || !strings.Contains(body, "/connect-assets/vue/client.js") || strings.Contains(body, "/fa-vue") {
+	if rr.Code != http.StatusOK || !strings.Contains(body, "/assets/vue/client.js") || strings.Contains(body, "/fa-vue") {
 		t.Fatal("client page must use its own Vue entrypoint without exposing the admin prefix")
 	}
 	if !strings.Contains(body, `"token":"`+token+`"`) || strings.Contains(body, "__CONNECT_DATA__") {
@@ -901,7 +901,7 @@ func TestVueClientPageUsesOwnEntrypoint(t *testing.T) {
 func TestSensitiveRoutesHaveBrowserSecurityHeaders(t *testing.T) {
 	srv := newTestServer(t, Config{WebPrefix: "/admin"}, nil)
 	handler := srv.Routes()
-	for _, path := range []string{"/admin/login", "/admin/api/v1/status", "/client/" + accesstoken.Token{1}.String(), "/sub/invalid"} {
+	for _, path := range []string{"/admin/login", "/admin/api/v1/status", "/" + accesstoken.Token{1}.String(), "/sub/invalid"} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, apiTestRequest(http.MethodGet, path, nil))
 		for name, want := range map[string]string{"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY"} {

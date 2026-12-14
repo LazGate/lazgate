@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"laz/internal/server/common/model"
 
@@ -38,7 +39,8 @@ func TestPostgresConnectionDataModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	if _, err = WrapSecrets(st, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"); err != nil {
+	secure, err := WrapSecrets(st, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -72,10 +74,23 @@ func TestPostgresConnectionDataModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	created := createdBundle.Connection
+	if _, err = st.exec("delete from subscription_codes"); err != nil {
+		t.Fatal(err)
+	}
+	if err = secure.InitializeSubscriptionCodes(); err != nil {
+		t.Fatal(err)
+	}
+	if err = secure.InitializeSubscriptionCodes(); err != nil {
+		t.Fatal(err)
+	}
+	var codeCount int
+	if err = st.queryRow("select count(*) from subscription_codes").Scan(&codeCount); err != nil || codeCount != 2 {
+		t.Fatal("subscription codes", codeCount, err)
+	}
 	if _, err = st.CreateConnectionBundle(testHysteriaBundle(user.ID, node.ID, "Phone")); !errors.Is(err, storageerrors.ErrDuplicateConnection) {
 		t.Fatalf("expected duplicate connection error, got %v", err)
 	}
-	if _, err = st.CreateConnectionSubscriptionToken(model.ConnectionSubscriptionToken{ConnectionID: created.ID, Token: testToken("token"), TokenHash: testHash("hash")}); err != nil {
+	if _, err = st.ReusableConnectionSubscriptionToken(created.ID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = st.UpdateConnectionDesiredStatus(created.ID, model.ConnectionStatusDeleted); err != nil {

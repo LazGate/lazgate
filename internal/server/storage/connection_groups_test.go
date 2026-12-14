@@ -67,11 +67,19 @@ func TestConnectionGroups(t *testing.T) {
 }
 
 func TestConcurrentConnectionGroupCreationByName(t *testing.T) {
-	testConcurrentConnectionGroupCreationByName(t, openTargetSQLite(t))
+	st := openTargetSQLite(t)
+	if _, err := WrapSecrets(st, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"); err != nil {
+		t.Fatal(err)
+	}
+	testConcurrentConnectionGroupCreationByName(t, st)
 }
 
 func testConcurrentConnectionGroupCreationByName(t *testing.T, st *SQLStore) {
 	t.Helper()
+	var before, after int64
+	if err := st.queryRow("select issued from subscription_code_counter").Scan(&before); err != nil {
+		t.Fatal(err)
+	}
 	user := mustCreateUser(t, st, "concurrent-groups")
 	nodes := []model.Node{
 		mustCreateNode(t, st, model.NodeTypeNativeHy2, "First"),
@@ -98,5 +106,16 @@ func testConcurrentConnectionGroupCreationByName(t *testing.T, st *SQLStore) {
 	groups, err := st.ConnectionGroups(user.ID)
 	if err != nil || len(groups) != 1 || groups[0].Name != "Phone" || len(groups[0].ConnectionIDs) != len(nodes) {
 		t.Fatalf("expected one group containing both nodes, got %+v: %v", groups, err)
+	}
+	if err := st.queryRow("select issued from subscription_code_counter").Scan(&after); err != nil || after-before != 3 {
+		t.Fatal("expected one group code and two connection codes", after-before, err)
+	}
+	key, err := st.ConnectionGroupToken(groups[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := st.SubscriptionCode(key)
+	if err != nil || code == "" {
+		t.Fatal("group code unavailable", err)
 	}
 }

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 
-const [base, modulePath] = process.argv.slice(2);
+const [server, modulePath] = process.argv.slice(2);
+const port = new URL(server).port;
+const base = 'http://admin.localhost:' + port;
+const client = 'http://client.localhost:' + port;
 const { chromium } = await import(pathToFileURL(modulePath).href);
 const browser = await chromium.launch();
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE1kAAAAASUVORK5CYII=', 'base64');
@@ -47,7 +50,7 @@ try {
         return route.fulfill({ json: { success: true, country_code: 'FI' }, headers: { 'Access-Control-Allow-Origin': '*' } });
       }
       if (url.hostname === 'example.com') return route.fulfill({ contentType: 'image/png', body: png });
-      if (url.origin !== base) throw new Error(`Unexpected external request: ${url.origin}`);
+      if (url.origin !== base && url.origin !== client) throw new Error(`Unexpected external request: ${url.origin}`);
       if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
         const response = await route.fetch(), headers = response.headers();
         const candidate = headers['content-security-policy-report-only'] || headers['content-security-policy'];
@@ -63,7 +66,7 @@ try {
         return route.fulfill({ response, headers });
       }
       if (path.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: 'data: {"id":"csp-event","message":"CSP event"}\n\n' });
-      if (path.includes('/api/v1/')) {
+      if (url.origin === base && path.includes('/api/v1/')) {
         if (path.endsWith('/auth/me')) return route.fulfill({ json: { principal: { name: 'CSP admin', role: 'owner', permissions: ['settings:write', 'nodes:write', 'users:write'] } } });
         if (path.endsWith('/auth/preferences')) return route.fulfill({ json: { language: 'ru', theme: 'light' } });
         if (path.endsWith('/status')) return route.fulfill({ json: { online_nodes: 0, total_nodes: 0, online_connections: 0, updated_at_ms: Date.now() } });
@@ -73,17 +76,17 @@ try {
         if (path.endsWith('/application-settings')) return route.fulfill({ json: { settings: { name: 'CSP app', blank_page_html: preview, telemetry_retention_days: 14, availability_retention_days: 30, traffic_retention_days: 30, telemetry_interval_seconds: 30, heartbeat_interval_seconds: 20 }, deployment: { timezone: 'UTC' } } });
         return route.fulfill({ json: [] });
       }
-      if (path === '/client/v1/configs') {
+      if (path === '/api/v1/configs') {
         if (request.postDataJSON().answer) {
           assert.match(request.postDataJSON().pow_nonce, /^\d+$/); proofs++;
           return route.fulfill({ json: summary });
         }
         return route.fulfill({ json: { challenge: { start: 0, length: 8, signature: 'fixture', expires_at: Math.floor(Date.now() / 1000) + 300 }, pow_difficulty: 1 } });
       }
-      if (path === '/client/v1/representation' || path === '/client/v1/representation/qr') {
+      if (path === '/api/v1/representation' || path === '/api/v1/representation/qr') {
         assert.equal(request.postDataJSON().connection_id, 'conn-1');
         assert.equal(request.postDataJSON().representation, 'amnezia-vpn');
-        if (path === '/client/v1/representation') {
+        if (path === '/api/v1/representation') {
           return route.fulfill({ json: { body: 'vpn://test', content_type: 'text/plain', import_url: 'vpn://test' } });
         }
         return qrKind === 'blob'
@@ -127,10 +130,11 @@ try {
     await page.waitForFunction(() => document.body.innerText.includes('Финляндия'));
     assert.ok(geoRequests > 0);
 
-    await page.goto(`${base}/client/${token}`);
+    await page.goto(`${client}/${token}`);
     await page.locator('input[name="access_check"]').fill('test');
     await page.getByRole('button', { name: 'Открыть', exact: true }).click();
-    await page.getByRole('heading', { name: 'Пользователь CSP user' }).waitFor();
+    await page.getByRole('heading', { name: 'Конфигурации', level: 1 }).waitFor();
+    await page.getByText('CSP user', { exact: true }).first().waitFor();
     assert.equal(proofs, 1);
     const vpnFormat = page.getByRole('button', { name: '.vpn', exact: true });
     for (const kind of ['blob', 'data']) {
