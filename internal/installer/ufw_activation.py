@@ -306,7 +306,9 @@ def confirm(attempt, proof):
             if state.get('active_digest') != txn.configuration_digest():
                 raise RuntimeError('UFW configuration changed during verification')
             failed_check = 'vpn_paths'
-            command(str(BINARY), '-mode','ufw-verify-paths','-connection',state['connection'])
+            # Three independent idle observers can each wait 12 seconds.
+            state['unobserved'] = command(str(BINARY), '-mode', 'ufw-verify-paths', '-connection',
+                                           state['connection'], timeout=max(1, min(60, state['deadline'] - time.time())))
         except (RuntimeError, subprocess.SubprocessError):
             state['reason'] = 'network_check_failed'
             state['failed_check'] = failed_check

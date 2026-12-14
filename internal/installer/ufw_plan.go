@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -29,7 +30,7 @@ func VerifyPanelUFW(connection string) error {
 }
 
 func VerifyPanelVPNPaths(connection string) error {
-	return panelFirewall(connection, io.Discard, firewall.UFWActive, true)
+	return panelFirewall(connection, os.Stdout, firewall.UFWActive, true)
 }
 func panelFirewall(connection string, out io.Writer, expected firewall.UFWMode, verifyTraffic bool) error {
 	var req []firewall.Requirement
@@ -157,10 +158,11 @@ func panelFirewall(connection string, out io.Writer, expected firewall.UFWMode, 
 		}
 	}
 	if verifyTraffic {
-		if err := hostfirewall.VerifyRunningTransit(ctx, run, installed); err != nil {
-			return err
+		err := hostfirewall.VerifyInstalledTraffic(ctx, run, installed)
+		if idle, ok := err.(*hostfirewall.UnobservedTraffic); ok && ctx.Err() == nil {
+			_, err = fmt.Fprintln(out, idle.Paths)
 		}
-		return hostfirewall.VerifyExistingProxyTraffic(ctx, run, installed)
+		return err
 	}
 	return json.NewEncoder(out).Encode(ufwPlan{changes, entries, p.ConfiguredDefaults})
 }

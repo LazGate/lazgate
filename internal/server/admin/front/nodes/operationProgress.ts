@@ -243,7 +243,7 @@ export function progressSteps(op: Operation): ProgressStep[] {
   // Keep that evidence visible at its observed time, even in a failed attempt.
   const observed = new Map<string,number>();
   for (const a of actions) {
-    if (!a.step || a.kind==='cleanup_stage' || a.step.startsWith('cleanup.')) continue;
+    if (!a.step || (op.kind.startsWith('release.') && /^release\.confirm\.\d+$/.test(a.step)) || a.kind==='cleanup_stage' || a.step.startsWith('cleanup.')) continue;
     const type = order.includes('reinstall.run.'+a.step) ? 'reinstall.run.'+a.step : a.step;
     observed.set(type,Math.min(observed.get(type) ?? Infinity,a.started_at_ms));
   }
@@ -282,6 +282,22 @@ export function progressSteps(op: Operation): ProgressStep[] {
   for (const row of rows) {
     row.parentType = nested.get(row.type);
     if (parents.has(row.type)) row.launcher = true;
+  }
+  if (op.kind.startsWith('release.')) {
+    const attempts = actions.filter(a=>a.kind==='release_confirmation')
+      .sort((a,b)=>a.started_at_ms-b.started_at_ms || a.step.localeCompare(b.step));
+    if (attempts.length) {
+      const cards = attempts.map((a,i):ProgressStep=>{
+        const running = a.state==='running' && active && i===attempts.length-1;
+        return {type:a.step,phase:'release.confirm',state:a.state,started_at_ms:a.started_at_ms,
+          title:stepName('release.confirm')+' · '+uiText('Attempt')+' '+(i+1),
+          status:running?'active':a.state==='done'?'success':'error',
+          completed_at_ms:a.finished_at_ms||0,reason:a.output};
+      });
+      const slot = rows.findIndex(row=>row.type==='release.confirm');
+      if (slot>=0) rows.splice(slot,1,...cards);
+      else rows.push(...cards);
+    }
   }
   const wrapper=rows.findIndex(row=>row.type.endsWith('install.system_packages'));
   if(wrapper>=0 && (installation || op.actions?.some(a=>['provision.system','provision.dependencies'].includes(a.step)))){
@@ -392,7 +408,7 @@ export function stageActions(op:Operation,type:string):OperationAction[] {
  const dependencyStart=actions.find(a=>a.step==='provision.dependencies')?.started_at_ms ?? Infinity;
  const hasPackageStages=op.kind.endsWith('.install') || op.kind.endsWith('.reinstall') || actions.some(item=>item.step==='provision.system'||item.step==='provision.dependencies');
  const legacy=(a:OperationAction)=>a.step.endsWith('install.system_packages') && hasPackageStages && type===(a.started_at_ms<dependencyStart?'provision.system':'provision.dependencies');
- return actions.filter(a=>a.kind !== 'cleanup_stage' && (a.step===type || (isBinaryStep(type) && a.step==="provision.install") || (op.kind.endsWith('.install') && type.endsWith('.install.done') && a.step==='operation.marker.finish') || type==='reinstall.run.'+a.step || legacy(a))).sort((a,b)=>a.started_at_ms-b.started_at_ms || (a.finished_at_ms||0)-(b.finished_at_ms||0));
+ return actions.filter(a=>a.kind !== 'cleanup_stage' && a.kind !== 'release_confirmation' && (a.step===type || (isBinaryStep(type) && a.step==="provision.install") || (op.kind.endsWith('.install') && type.endsWith('.install.done') && a.step==='operation.marker.finish') || type==='reinstall.run.'+a.step || legacy(a))).sort((a,b)=>a.started_at_ms-b.started_at_ms || (a.finished_at_ms||0)-(b.finished_at_ms||0));
 }
 
 // systemd timestamps have second precision. Match only unambiguous single-command

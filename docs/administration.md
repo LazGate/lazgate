@@ -121,9 +121,9 @@ installation before enabling cleanup and preserves unrecognized resources.
 
 The update review offers **Enable UFW if it is disabled** for the selected VPS. This option starts unchecked. Before updating components, LazGate checks existing services, applies the reviewed permissions and opens a fresh SSH connection. The panel requests a fresh reply from each installed agent on its authenticated gRPC stream. The VPS also tests a new gRPC connection with the agent’s client certificate and service account. If confirmation does not arrive within 120 seconds, the VPS restores its previous firewall configuration. The regular update follows confirmation or rollback. A standalone panel updating itself cannot enable UFW without an external SSH connection.
 
-Existing VPN routes must carry bidirectional traffic to confirm activation. If that traffic cannot be verified, the VPS rolls back UFW. After the update, the journal reports the outcome for changed ports and routes separately.
+If the observer sees no bidirectional exchange, the journal reports “Traffic not yet confirmed” (`unobserved`). This warning does not interrupt installation, reinstallation or updates, or trigger a UFW rollback. Command failures and failed active checks still block confirmation.
 
-The verifier can initiate traffic. The installed MASQUE client exercises CONNECT-IP, CONNECT-TCP and CONNECT-UDP separately for each enabled address family. When a public QUIC port changes, the panel also waits for a response from that port. For Hysteria2, the panel uses the obfuscation mode and password from the configuration applied on the VPS. An unverified path blocks release confirmation.
+The verifier can initiate traffic. The installed MASQUE client exercises CONNECT-IP, CONNECT-TCP and CONNECT-UDP separately for each enabled address family. When a public QUIC port changes, the panel also waits for a response from that port. For Hysteria2, the panel uses the obfuscation mode and password from the configuration applied on the VPS.
 
 An idle VPN can be checked using a dedicated authorized client. Use a root-owned `/etc/lazgate-probes` directory with mode `0700` and root-owned files with mode `0600`.
 

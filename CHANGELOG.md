@@ -2,6 +2,18 @@
 
 [English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
 
+## 0.1.19
+
+### Fixed
+
+- AmneziaWG now preserves `PostUp` and `PostDown` when `awg-quick save` runs under Bash 5.2 or later. The update repairs recognized damage before services restart. If a command was truncated, recovery requires a matching UFW and NAT configuration.
+- When the observer sees no bidirectional VPN traffic, the journal shows “Traffic not yet confirmed”. This warning alone no longer blocks installation, reinstallation or updates, or rolls back UFW. A missing QUIC response also produces a warning. A completed operation does not guarantee connectivity on an unconfirmed path.
+- Each update confirmation attempt now has its own status, timings and commands. Failed service commands include filtered systemd journal entries for the affected unit when available.
+
+### Upgrading
+
+Update the panel first, then update the AmneziaWG servers. If an earlier update stopped while restoring `awg-quick@awg0.service`, continue that operation from the journal before updating the server to 0.1.19.
+
 ## 0.1.18
 
 ### Fixed

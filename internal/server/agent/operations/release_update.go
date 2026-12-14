@@ -445,6 +445,13 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (resu
 			return next(ReleaseObserve, 0), nil
 		}
 		p.ConfirmAttempts++
+		card := provisioning.Action{ID: m.ID.Derive("release-confirmation"), Kind: "release_confirmation", Name: "Finalize release", Step: fmt.Sprintf("%s.%d", ReleaseConfirm, p.ConfirmAttempts), Executor: "Panel", State: "running", StartedAtMS: time.Now().UnixMilli()}
+		if h.Journal != nil {
+			if err := h.Journal.RecordAction(ctx, m.ID, card); err != nil {
+				return Result{}, err
+			}
+			ctx = provisioning.WithActionRecorder(ctx, h.Journal, m.ID, card.Step)
+		}
 		e := h.Service.ReadyWithVersions(ctx, p.Plan, p.StartedAt, observed)
 		if e == nil && !p.NodeID.IsZero() && (p.Plan.Inventory.UFWMode != "" || p.Plan.Firewall != nil) {
 			e = h.Service.VerifyUpdatedPaths(ctx, p.NodeID, p.Plan)
@@ -452,14 +459,18 @@ func (h ReleaseUpdateHandler) Handle(ctx context.Context, m queue.Message) (resu
 		if e == nil {
 			_, e = control("confirm")
 		}
+		card.FinishedAtMS = time.Now().UnixMilli()
+		card.State = "done"
 		if e != nil {
 			p.ConfirmError = diagnostics.Text(e.Error())
-			if h.Journal != nil {
-				a := provisioning.Action{ID: p.OperationID.Derive(fmt.Sprintf("release/finalization/%s/%d", p.RetryID.String(), p.ConfirmAttempts)), Kind: "wait", Name: "Finalize release", Step: ReleaseConfirm, Executor: "Panel", State: "failed", StartedAtMS: time.Now().UnixMilli(), FinishedAtMS: time.Now().UnixMilli(), Output: p.ConfirmError}
-				if err := h.Journal.RecordAction(ctx, m.ID, a); err != nil {
-					return Result{}, err
-				}
+			card.State, card.Output = "failed", p.ConfirmError
+		}
+		if h.Journal != nil {
+			if err := h.Journal.RecordAction(ctx, m.ID, card); err != nil {
+				return Result{}, err
 			}
+		}
+		if e != nil {
 			r := next(ReleaseObserve, 5*time.Second)
 			r.PublicReason = p.ConfirmError
 			return r, nil

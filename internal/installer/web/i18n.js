@@ -25,6 +25,7 @@ window.installerI18n = (() => {
 "Save UFW confirmation": "Сохранение подтверждения UFW",
 "Verify UFW rules": "Проверка правил UFW",
 "Verify listeners": "Проверка слушающих сокетов",
+"Traffic not yet confirmed": "Трафик ещё не подтверждён",
 "The launcher verified a new SSH connection.": "Запускатор подтвердил новое SSH-соединение.",
 "Failed step: {step}.": "Сбой на этапе «{step}».",
 "Restoring UFW.": "Восстанавливаем UFW.",

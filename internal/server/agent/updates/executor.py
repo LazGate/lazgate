@@ -734,6 +734,31 @@ def adopt_command_children():
             raise OSError(ctypes.get_errno(), 'cannot supervise command descendants')
 
 
+def service_diagnostic(args, started_ms):
+    if (len(args) < 3 or args[0] != 'systemctl' or
+            args[1] not in ('start', 'restart', 'stop', 'reload', 'is-active') or
+            not re.fullmatch(r'[A-Za-z0-9_.@:-]+\.(?:service|socket|timer)', args[-1])):
+        return ''
+    # Keep the query on the VPS clock and in this boot. A missing journal
+    # must never replace systemctl's exit status or the original output.
+    unit = args[-1]
+    try:
+        until = time.time()
+        data = subprocess.check_output(
+            ['journalctl', '--boot', '--unit', unit, '--since', '@%.3f' % (started_ms / 1000),
+             '--until', '@%.6f' % until, '--no-pager', '--lines=40', '--output=cat'],
+            stderr=subprocess.DEVNULL, timeout=5)
+        if not data.strip() or data.strip() == b'-- No entries --':
+            return ''
+        # A tool may echo a rejected configuration value with no label.
+        data = re.sub(rb'(?m)(Line unrecognized: [^`\n]*`[A-Za-z0-9_]+[ \t]*=)[^`\n]+', rb'\1<redacted>', data)
+        data = re.sub(rb'(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{43}=', b'<redacted>', data)
+        body = StreamRedactor().feed(data, final=True)
+        return '\n[journalctl ' + unit + ']\n' + body.rstrip() + '\n'
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return ''
+
+
 def run(directory, args, label, capture=False, timeout=None):
     # This durable spool uses bounded events, without limiting total output.
     # It is not a second control-plane operation database.
@@ -816,6 +841,12 @@ def run(directory, args, label, capture=False, timeout=None):
                 process.stdout.close()
                 if capture:
                     process.stderr.close()
+    if code:
+        diagnostic = service_diagnostic(args, action['started_at_ms'])
+        if diagnostic:
+            captured.append(diagnostic.encode())
+            action.update(captured.snapshot())
+            journal_emit(directory, action, diagnostic)
     action.update(exit_code=code, state='done' if code == 0 else 'failed', finished_at_ms=int(time.time()*1000))
     action.setdefault('output', '')
     action.setdefault('truncated', False)
@@ -1111,9 +1142,9 @@ def execute_plan(directory):
         # failed AWG restore under the host lock, without marking a release step.
         if (resume_awg and 'amnezia-agent' in selected and
                 services_before.get('awg-quick@awg0.service') == 'active' and
-                not any(step['label'] == 'amnezia-agent/20261214T030942Z-pre-remove-empty-awg-instructions.sh'
+                not any(step['label'] == 'amnezia-agent/20261214T084524Z-pre-repair-awg-hooks.sh'
                         for step in selected['amnezia-agent']['target']['steps'])):
-            run(directory, ['bash', '-eu', '-c', AWG_REPAIR], 'Remove empty AWG instructions before retrying startup')
+            run(directory, ['bash', '-eu', '-c', AWG_REPAIR], 'Repair AmneziaWG configuration before retrying startup')
         checkpoint_action(directory, 'reload', lambda: run(directory, ['systemctl', 'daemon-reload'], 'reload units'))
         import fcntl
         fcntl.flock(7, fcntl.LOCK_UN)

@@ -340,7 +340,7 @@ func (i *Installer) ExecuteHysteriaStep(ctx context.Context, stepType string, st
 			err = i.withLazgate(ctx, state, func(conn *ssh.Client) error {
 				return agentprovisioning.VerifyInstallationPaths(ctx, func(ctx context.Context, script string) (string, error) {
 					return agentprovisioning.RunPrivilegedSSH(ctx, conn, script)
-				}, "hysteria", state.Input.PublicDomain, state.Replaces.IsZero())
+				}, "hysteria", state.Input.PublicDomain)
 			})
 		}
 		if err == nil {

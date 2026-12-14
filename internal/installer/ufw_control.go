@@ -12,6 +12,7 @@ import (
 )
 
 type ufwReceipt struct {
+	Unobserved       string    `json:"unobserved,omitempty"`
 	Verified         []string  `json:"verified,omitempty"`
 	Plan             *ufwPlan  `json:"plan,omitempty"`
 	FailedCheck      string    `json:"failed_check,omitempty"`

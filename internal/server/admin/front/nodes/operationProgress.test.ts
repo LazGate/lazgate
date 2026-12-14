@@ -142,3 +142,19 @@ it('keeps separate systemd attempts and requires reboot evidence for exit 75',()
     {id:'out2',stageAttempt:'2',state:'failed',command:'upgrade script',output:'failed'},
   ]);
 });
+
+it('keeps each release confirmation and its commands in a separate card',()=>{
+ const actions=[1,2].flatMap(n=>{
+   const step='release.confirm.'+n;
+   const common={step,executor:'Panel',started_at_ms:n*1000,finished_at_ms:n*1000+120,state:n===1?'failed':'done'};
+   return [{...common,kind:'release_confirmation',id:'card'+n,output:n===1?'first failure':''},
+     {...common,kind:'check',id:'probe'+n,name:'Verify changed VPN ports and transit'}];
+ });
+ const op=operation({kind:'release.vps',current_step:'release.ack',actions,
+   steps:[{type:'release.observe',state:'applied',completed_at_ms:1250},{type:'release.confirm',state:'applied',completed_at_ms:2200}]});
+ const cards=progressSteps(op).filter(r=>r.phase==='release.confirm');
+ expect(cards.map(r=>[r.status,r.started_at_ms,r.completed_at_ms])).toEqual([['error',1000,1120],['success',2000,2120]]);
+ expect(cards.map(r=>journalActions(op,r).main.map(a=>a.id))).toEqual([['probe1'],['probe2']]);
+ expect(cards[0]?.reason).toBe('first failure');
+ expect(progressSteps(op).some(r=>r.type==='release.confirm')).toBe(false);
+});

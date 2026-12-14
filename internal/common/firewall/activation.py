@@ -18,8 +18,8 @@ import time
 import uuid
 
 
-def command(*args, **kwargs):
-    return subprocess.check_output(args, text=True, timeout=30, **kwargs).strip()
+def command(*args, timeout=30, **kwargs):
+    return subprocess.check_output(args, text=True, timeout=timeout, **kwargs).strip()
 
 
 def enabled_at_boot():

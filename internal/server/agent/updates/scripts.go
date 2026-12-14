@@ -31,7 +31,7 @@ var executorSource = func() string {
 	if err != nil {
 		panic(err)
 	}
-	repair, _ := json.Marshal(deploy.AWGRepair)
+	repair, _ := json.Marshal(deploy.AWGRepair + "\n" + deploy.AWGHookRepair)
 	return "AWG_REPAIR = " + string(repair) + "\nimport types\nufw_txn=types.ModuleType('ufw_transaction')\nexec(" + string(transaction) + ",ufw_txn.__dict__)\nINSPECT_UFW = " + string(script) + "\n" + executorBody
 }()
 

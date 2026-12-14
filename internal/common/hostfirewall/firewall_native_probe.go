@@ -168,6 +168,9 @@ func verifyMasqueRelaySockets(ctx context.Context, run RunCommand, p nativeProbe
 	// windows separate: CONNECT-IP bytes must not satisfy a proxy check.
 	checks, _ := json.Marshal(p.Checks)
 	source := packetDecoder + "\n" + masqueSocketProbe
-	_, err := run(withActionName(ctx, "Verify MASQUE CONNECT relay traffic"), "set -eu\npid=$(systemctl show -p MainPID --value laz-masque.service)\ntest \"$pid\" -gt 1\nnsenter --target \"$pid\" --net python3 -I - \"$pid\" "+util.ShellQuote(string(checks))+" <<'LAZGATE_MASQUE_RELAYS'\n"+source+"\nLAZGATE_MASQUE_RELAYS\ntest \"$pid\" = \"$(systemctl show -p MainPID --value laz-masque.service)\"")
-	return err
+	out, err := run(withActionName(ctx, "Verify MASQUE CONNECT relay traffic"), "set -eu\npid=$(systemctl show -p MainPID --value laz-masque.service)\ntest \"$pid\" -gt 1\nnsenter --target \"$pid\" --net python3 -I - \"$pid\" "+util.ShellQuote(string(checks))+" <<'LAZGATE_MASQUE_RELAYS'\n"+source+"\nLAZGATE_MASQUE_RELAYS\ntest \"$pid\" = \"$(systemctl show -p MainPID --value laz-masque.service)\"")
+	if err != nil {
+		return err
+	}
+	return observationResult(out)
 }

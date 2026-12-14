@@ -519,7 +519,7 @@ func (s readyFirewallNode) GetActiveNodeInstance(id util.UUID) (model.NodeInstan
 func (s readyFirewallNode) GetActiveAgentInstallation(util.UUID) (model.AgentInstallation, error) {
 	return model.AgentInstallation{ID: s.installation}, nil
 }
-func TestReleaseConfirmRejectsUnverifiedNewUDPWithRecordedAction(t *testing.T) {
+func TestReleaseConfirmsUnobservedNewUDPWithRecordedWarning(t *testing.T) {
 	id, node, installation := util.New(), util.New(), util.New()
 	rec := new(updateRecorder)
 	p := ReleaseUpdate{OperationID: id, NodeID: node, StartedAt: time.Now().Add(-time.Second), Plan: updates.Plan{ID: id, NodeIDs: []util.UUID{node}, Inventory: updates.Inventory{UFWMode: firewall.UFWActive}, NetworkPaths: []firewall.PlanEntry{{Requirement: firewall.Requirement{Component: "hysteria", Flow: firewall.Flow{Family: firewall.IPv4, Direction: firewall.Incoming, Transport: firewall.UDP, Port: 443}}}}, Components: []updates.PlannedComponent{{Installed: updates.Installed{Component: updates.Hysteria, InstallationID: installation}, Target: updates.ComponentRelease{Version: "1.0.0"}}}}}
@@ -528,7 +528,7 @@ func TestReleaseConfirmRejectsUnverifiedNewUDPWithRecordedAction(t *testing.T) {
 	service.RunRemote = func(ctx context.Context, node util.UUID, script string) (string, error) {
 		switch {
 		case script == confirm:
-			t.Fatal("release confirmation sent despite blocked new UDP port")
+			return "{}", nil
 		case script == firewall.InspectPublicIPv6:
 			return "GLOBAL6: no", nil
 		case strings.Contains(script, "LAZGATE_TRAFFIC"):
@@ -539,15 +539,15 @@ func TestReleaseConfirmRejectsUnverifiedNewUDPWithRecordedAction(t *testing.T) {
 	msg := p.Message(ReleaseConfirm)
 	ctx := provisioning.WithActionRecorder(t.Context(), rec, msg.ID, ReleaseConfirm)
 	result, err := (ReleaseUpdateHandler{Journal: rec, Service: service}).Handle(ctx, msg)
-	if err != nil || len(result.Next) != 1 || result.Next[0].Type != ReleaseObserve || !strings.Contains(result.PublicReason, "7443") {
-		t.Fatalf("missing release failure: %+v %v", result, err)
+	if err != nil || len(result.Next) != 1 || result.Next[0].Type != ReleaseAck {
+		t.Fatalf("release did not advance to acknowledgement: %+v %v", result, err)
 	}
 	for _, a := range rec.actions {
-		if a.Name == "Verify changed VPN ports and transit" && a.State == "failed" {
+		if a.Name == "Verify changed VPN ports and transit" && a.State == "unobserved" && strings.Contains(a.Output, "7443") {
 			return
 		}
 	}
-	t.Fatal("blocked UDP check not recorded")
+	t.Fatal("unobserved UDP check not recorded")
 }
 
 func TestPartialReleaseReportsObservedVersions(t *testing.T) {

@@ -108,13 +108,13 @@ it('shows which host and file a local replacement affected', () => {
   } finally { view.close() }
 });
 
-it('distinguishes unobserved installation traffic from a failed update',()=>{
- const check={...base,kind:'check',state:'failed',output:'No bidirectional traffic observed during verification: IPv4 UDP/443'};
+it('shows unobserved traffic as a warning for installations and updates',()=>{
+ const check={...base,kind:'check',state:'unobserved',output:'No bidirectional traffic observed during verification: IPv4 UDP/443'};
  const install=mount(check,true,'amneziawg.install');
  const update=mount(check,true,'release.vps');
  try {
    expect(install.host.querySelector('.action-status')?.textContent).toBe('Трафик ещё не подтверждён');
-   expect(update.host.querySelector('.action-status')?.textContent).toBe('Ошибка');
+   expect(update.host.querySelector('.action-status')?.textContent).toBe('Трафик ещё не подтверждён');
  } finally {install.close();update.close()}
 });
 

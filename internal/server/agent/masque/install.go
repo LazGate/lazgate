@@ -547,7 +547,7 @@ func (i *Installer) execute(ctx context.Context, step string, s *installState) e
 						return err
 					}
 					if s.Input.EnableUFW {
-						return provisioning.VerifyInstallationPaths(ctx, provisioning.RunCommand(run), "masque", s.Input.PublicDomain, s.Replaces.IsZero())
+						return provisioning.VerifyInstallationPaths(ctx, provisioning.RunCommand(run), "masque", s.Input.PublicDomain)
 					}
 					return nil
 				})

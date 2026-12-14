@@ -251,6 +251,7 @@ function renderUFW(){
   }else if(receipt.phase==='rolled_back' && receipt.reason==='apply_failed'){
     el.textContent=t('UFW activation failed. Its changes were restored.');
   }else el.textContent=t(ufwLabels[receipt.phase]||receipt.phase);
+  if(receipt.unobserved) el.textContent+=' '+t('Traffic not yet confirmed')+': '+receipt.unobserved;
   if(receipt.phase==='confirmed' && receipt.verified?.includes('agent_grpc_tls')){
     el.textContent+=' '+t('Panel HTTP, public HTTPS and the local agent TLS connection with HTTP/2 were verified.');
   }

@@ -58,6 +58,44 @@ class Executor(unittest.TestCase):
                         self.commands.index(['systemctl','start',unit]))
         self.assertEqual(self.state()['state'],'awaiting_confirmation')
 
+    def test_repair_awg_hooks(self):
+        boot = self.root/'awg0.conf'
+        migration = (Path(__file__).parent/'migrations/amnezia-agent/20261214T084524Z-pre-repair-awg-hooks.sh').read_text()
+        migration = migration.replace('/etc/amnezia/amneziawg/awg0.conf',str(boot))
+        env = dict(os.environ,PATH=str(self.root)+os.pathsep+os.environ['PATH'])
+        for name in ['ufw','iptables','ip6tables']:
+            tool = self.root/name
+            tool.write_text('#!/bin/sh\necho Status: active\n')
+            tool.chmod(0o700)
+        def run():
+            return subprocess.run(['bash','-eu','-c',migration],env=env,capture_output=True)
+        start = '[Interface]\nAddress = 10.8.1.1/24\nAddress = fd60:ead0:e095:b1b::a08:101/64\nMTU = 1376\n'
+        end = 'ListenPort = 443\nPrivateKey = canary\n[Peer]\nPublicKey = keep\n'
+        prefix = 'PostUp = for d in /proc/sys/net/ipv6/conf/*; do case "$d" in */all|*/default|*/lo) continue;; esac; if [ "$(cat "$d/accept_ra")" = 1 ] '
+        tail = ' [ "$(cat "$d/forwarding")" = 0 ]; then printf 2 > "$d/accept_ra"; fi; done; sysctl -w net.ipv6.conf.all.forwarding=1 >/dev/null; sysctl -w net.ipv6.conf.awg0.accept_ra=0 >/dev/null; echo keep\nPostDown = echo keep\n'
+        for broken in [prefix+'[Interface]\n[Interface]\n'+tail,prefix+'[Interface]\n']:
+            boot.write_text(start+broken+end)
+            boot.chmod(0o600)
+            result=run()
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertNotIn(b'canary',result.stdout+result.stderr)
+            fixed=boot.read_text()
+            self.assertTrue(fixed.startswith(start+prefix+'&&'))
+            self.assertTrue(fixed.endswith(end))
+            if broken.endswith(tail):
+                self.assertEqual(fixed,start+prefix+'&&'+tail+end)
+            else:
+                self.assertIn('ip6tables -w 5 -t nat -D POSTROUTING -s fd60:ead0:e095:b1b::/64',fixed)
+            before=boot.stat()
+            self.assertEqual(run().returncode,0)
+            self.assertEqual(boot.stat().st_ino,before.st_ino)
+            self.assertEqual(boot.read_text(),fixed)
+        (self.root/'ip6tables').write_text('#!/bin/sh\nexit 1\n')
+        original=start+prefix+'[Interface]\n'+end
+        boot.write_text(original)
+        self.assertNotEqual(run().returncode,0)
+        self.assertEqual(boot.read_text(),original)
+
     def test_awg_migration_idempotent(self):
         script = (Path(__file__).parent/'migrations/amnezia-agent/20261214T030942Z-pre-remove-empty-awg-instructions.sh').read_text()
         paths = [self.root/'boot.conf', self.root/'snapshot.conf']
@@ -336,6 +374,25 @@ class StreamingOutput(unittest.TestCase):
         with ex.journal_db(str(self.root)) as db:
             row=db.execute('SELECT payload FROM events ORDER BY seq DESC LIMIT 1').fetchone()
         return json.loads(row[0])['action'] if row else {}
+
+    def test_systemd_failure_reports_only_this_attempt(self):
+        process=Mock()
+        process.stdout.read1.side_effect=[b'job failed\n',b'']
+        process.wait.return_value=1
+        log=b"Line unrecognized: `I2='\nsyntax error: unexpected end of file\nPrivateKey = test-canary\n"
+        with patch.object(ex.subprocess,'Popen',return_value=process), patch.object(ex.subprocess,'check_output',return_value=log) as query:
+            with self.assertRaisesRegex(RuntimeError,'unexpected end of file'):
+                ex.run(str(self.root),['systemctl','start','awg-quick@awg0.service'],'restore')
+        state=self.state()
+        self.assertEqual(state['exit_code'],1)
+        self.assertIn('I2=',state['output'])
+        self.assertNotIn('test-canary',state['output'])
+        args=query.call_args.args[0]
+        self.assertEqual(args[args.index('--unit')+1],'awg-quick@awg0.service')
+        self.assertEqual(args[args.index('--since')+1],'@%.3f' % (state['started_at_ms']/1000))
+        self.assertIn('--until',args)
+        with patch.object(ex.subprocess,'check_output',side_effect=FileNotFoundError):
+            self.assertEqual(ex.service_diagnostic(['systemctl','restart','test.service'],0),'')
 
     def test_split_secret_is_masked_in_every_snapshot_and_exit_code_preserved(self):
         chunks=iter([b'diagnostic: canary-',b'value\n',b'token=hidden\n',b''])

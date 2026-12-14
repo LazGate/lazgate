@@ -49,7 +49,7 @@ func TestVerifyChangedPortRecordsExternalConnection(t *testing.T) {
 	}
 }
 
-func TestUnconfirmedUDPBlocksReleaseEvenWhenJournalSucceeds(t *testing.T) {
+func TestUnconfirmedUDPNeverBlocksReleaseOrInstallation(t *testing.T) {
 	recorder := new(memoryActionRecorder)
 	ctx := WithActionRecorder(t.Context(), recorder, util.New(), "release.confirm")
 	run := func(ctx context.Context, script string) (string, error) {
@@ -62,18 +62,18 @@ func TestUnconfirmedUDPBlocksReleaseEvenWhenJournalSucceeds(t *testing.T) {
 			return "listen: ':7443'", nil
 		}
 	}
-	if err := VerifyTargetPaths(ctx, run, []string{"hysteria"}, "127.0.0.1", nil); err == nil {
-		t.Fatal("unconfirmed release path accepted")
-	}
-	if err := VerifyInstallationPaths(ctx, run, "hysteria", "127.0.0.1", true); err != nil {
+	if err := VerifyTargetPaths(ctx, run, []string{"hysteria"}, "127.0.0.1", nil); err != nil {
 		t.Fatal(err)
 	}
-	if recorder.actions[1].State != "failed" || recorder.actions[len(recorder.actions)-1].State != "unobserved" {
-		t.Fatal("release and installation must distinguish missing traffic", recorder.actions)
+	if err := VerifyInstallationPaths(ctx, run, "hysteria", "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	if recorder.actions[1].State != "unobserved" || recorder.actions[len(recorder.actions)-1].State != "unobserved" {
+		t.Fatal("missing traffic must remain visible", recorder.actions)
 	}
 }
 
-func TestChangedQUICPortRequiresReturnPathToPanel(t *testing.T) {
+func TestChangedQUICPortReportsMissingReturnPathToPanel(t *testing.T) {
 	tlsServer := httptest.NewTLSServer(nil)
 	defer tlsServer.Close()
 	// A real server sends a QUIC close for the incompatible ALPN. That reply
@@ -101,8 +101,8 @@ func TestChangedQUICPortRequiresReturnPathToPanel(t *testing.T) {
 		t.Fatal(err)
 	}
 	listener.Close()
-	if err = check(); err == nil || !strings.Contains(err.Error(), "external QUIC response") {
-		t.Fatal("missing external return path was accepted", err)
+	if err = check(); err != nil || recorder.actions[len(recorder.actions)-1].State != "unobserved" || !strings.Contains(recorder.actions[len(recorder.actions)-1].Output, "external QUIC response") {
+		t.Fatal("missing external return path was not reported", err)
 	}
 }
 
@@ -152,12 +152,56 @@ func TestHysteriaPortChangeWithSalamander(t *testing.T) {
 				return fmt.Sprintf("listen: ':%d'\nobfs:\n  type: salamander\n  salamander:\n    password: %s\n", port, tc.key), nil
 			}
 			err := VerifyTargetPaths(ctx, run, []string{"hysteria"}, "127.0.0.1", old)
-			if (err == nil) != tc.ok {
+			if err != nil || (recorder.actions[len(recorder.actions)-1].State == "done") != tc.ok || (!tc.ok && recorder.actions[len(recorder.actions)-1].State != "unobserved") {
 				t.Fatalf("unexpected external probe result: %v", err)
 			}
 			if strings.Contains(fmt.Sprint(recorder.actions, err), tc.key) {
 				t.Fatal("probe exposed obfuscation password")
 			}
 		})
+	}
+}
+
+func TestIdleTransitIsAdvisoryButErrorsBlock(t *testing.T) {
+	routes := []firewall.Requirement{{Component: "amnezia", Flow: firewall.Flow{Direction: firewall.Routed, Family: firewall.IPv4, Input: "awg0", Output: "lz-awg-out"}}}
+	for _, tc := range []struct {
+		out   string
+		err   error
+		state string
+	}{
+		{"UNVERIFIED 10.8.1.0/24 awg0 → lz-awg-out", nil, "unobserved"},
+		{"VERIFIED", nil, "done"}, {"bad response", nil, "failed"}, {"UNVERIFIED path", fmt.Errorf("SSH failure"), "failed"},
+	} {
+		rec := new(memoryActionRecorder)
+		ctx := WithActionRecorder(t.Context(), rec, util.New(), "release.confirm")
+		run := func(context.Context, string) (string, error) { return tc.out, tc.err }
+		err := VerifyInstalledTraffic(ctx, run, routes)
+		if (err != nil) != (tc.state == "failed") || rec.actions[len(rec.actions)-1].State != tc.state {
+			t.Fatal(err, rec.actions)
+		}
+		if err := VerifyInstalledTraffic(t.Context(), run, routes); (err != nil) != (tc.state == "failed") {
+			t.Fatal("without recorder", err)
+		}
+	}
+}
+
+func TestIdleTransitDoesNotHideProxyFailure(t *testing.T) {
+	reqs := []firewall.Requirement{{Component: "amnezia", Flow: firewall.Flow{Direction: firewall.Routed, Family: firewall.IPv4, Input: "awg0", Output: "lz-awg-out"}}, {Component: "hysteria"}}
+	run := func(ctx context.Context, script string) (string, error) {
+		switch {
+		case strings.Contains(script, "LAZGATE_TRAFFIC"):
+			return "UNVERIFIED awg0 → lz-awg-out", nil
+		case script == firewall.InspectPublicIPv6:
+			return "GLOBAL6: no", nil
+		case strings.Contains(script, "LAZGATE_NATIVE_PROBE"):
+			return "", fmt.Errorf("active probe failed")
+		default:
+			return "listen: ':7443'", nil
+		}
+	}
+	rec := new(memoryActionRecorder)
+	ctx := WithActionRecorder(t.Context(), rec, util.New(), "release.confirm")
+	if err := VerifyInstalledTraffic(ctx, run, reqs); err == nil || !strings.Contains(err.Error(), "active probe failed") || rec.actions[len(rec.actions)-1].State != "failed" {
+		t.Fatal(err, rec.actions)
 	}
 }

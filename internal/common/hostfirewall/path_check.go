@@ -39,8 +39,12 @@ func observeWithProbes(ctx context.Context, run RunCommand, paths []firewall.Req
 	if err != nil {
 		return err
 	}
+	return observationResult(out)
+}
+
+func observationResult(out string) error {
 	status := strings.TrimSpace(out)
-	if paths, ok := strings.CutPrefix(status, "UNVERIFIED "); ok {
+	if paths, ok := strings.CutPrefix(status, "UNVERIFIED "); ok && strings.TrimSpace(paths) != "" && !strings.ContainsAny(paths, "\r\n") {
 		return &UnobservedTraffic{paths}
 	}
 	if status != "VERIFIED" {
@@ -88,4 +92,21 @@ func VerifyCascadeExit(ctx context.Context, run RunCommand, reqs []firewall.Requ
 	}
 	_, err := run(withActionName(ctx, "Verify authenticated Hysteria cascade egress"), "timeout 20 hysteria -c /etc/hysteria/lazgate-cascade-client.yaml ping 1.1.1.1:443 >/dev/null 2>&1 || { echo 'Cascade authentication or outgoing connection check failed' >&2; exit 1; }")
 	return err
+}
+
+// VerifyInstalledTraffic keeps checking proxy modes even on an idle routed path.
+func VerifyInstalledTraffic(ctx context.Context, run RunCommand, requirements []firewall.Requirement) error {
+	transit := VerifyRunningTransit(ctx, run, requirements)
+	idle, ok := transit.(*UnobservedTraffic)
+	if transit != nil && !ok {
+		return transit
+	}
+	proxy := VerifyExistingProxyTraffic(ctx, run, requirements)
+	if missing, ok := proxy.(*UnobservedTraffic); ok && idle != nil {
+		return &UnobservedTraffic{Paths: idle.Paths + ", " + missing.Paths}
+	}
+	if proxy != nil {
+		return proxy
+	}
+	return transit
 }

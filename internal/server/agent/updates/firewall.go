@@ -299,10 +299,7 @@ func confirmHostFirewall(ctx context.Context, node util.UUID, p Plan, run provis
 	if err := verifyRules(firewall.UFWActive); err != nil {
 		return rollback(err)
 	}
-	if err := hostfirewall.VerifyRunningTransit(ctx, run, requirements); err != nil {
-		return rollback(err)
-	}
-	if err := hostfirewall.VerifyExistingProxyTraffic(ctx, run, requirements); err != nil {
+	if err := provisioning.VerifyInstalledTraffic(ctx, run, requirements); err != nil {
 		return rollback(err)
 	}
 	phase, err = control(provisioning.WithActionName(ctx, "Commit verified UFW rules"), "ufw-commit")

@@ -391,7 +391,7 @@ func (i *Installer) ExecuteAWGStep(ctx context.Context, step string, s AWGState)
 		}
 	case "awg.install.done":
 		if s.Input.EnableUFW {
-			err = agentprovisioning.VerifyInstallationPaths(ctx, client.FirewallCommand, "amnezia", s.Input.EndpointHost, s.Replaces.IsZero())
+			err = agentprovisioning.VerifyInstallationPaths(ctx, client.FirewallCommand, "amnezia", s.Input.EndpointHost)
 		}
 		result.Done = err == nil
 	default:

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 
 	"laz/internal/common/firewall"
 )
@@ -14,6 +15,7 @@ import (
 // Routed traffic and proxy traffic use different firewall paths. A routed
 // permission is not evidence that the component's proxy modes work.
 func VerifyExistingProxyTraffic(ctx context.Context, run RunCommand, reqs []firewall.Requirement) error {
+	var missingPaths []string
 	for _, component := range []string{"hysteria", "masque"} {
 		if !slices.ContainsFunc(reqs, func(r firewall.Requirement) bool { return r.Component == component }) {
 			continue
@@ -43,9 +45,14 @@ func VerifyExistingProxyTraffic(ctx context.Context, run RunCommand, reqs []fire
 		default:
 			err = observeHysteriaStats(ctx, run, p)
 		}
-		if err != nil {
+		if missing, ok := err.(*UnobservedTraffic); ok {
+			missingPaths = append(missingPaths, missing.Paths)
+		} else if err != nil {
 			return err
 		}
+	}
+	if len(missingPaths) > 0 {
+		return &UnobservedTraffic{Paths: strings.Join(missingPaths, ", ")}
 	}
 	return nil
 }
@@ -76,11 +83,15 @@ try:
     while time.monotonic()<deadline:
         time.sleep(.5)
         if any(rx>before.get(k,(0,0))[0] and tx>before.get(k,(0,0))[1] for k,(rx,tx) in read().items()):
+            print('VERIFIED')
             break
-    else: raise SystemExit('No bidirectional Hysteria client traffic verified')
+    else: print('UNVERIFIED Hysteria client traffic')
 except Exception:
     raise SystemExit('Cannot read local Hysteria client traffic counters')
 LAZGATE_PROXY_TRAFFIC`
-	_, err = run(ObservationContext(ctx), script)
-	return err
+	out, err := run(ObservationContext(ctx), script)
+	if err != nil {
+		return err
+	}
+	return observationResult(out)
 }

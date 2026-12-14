@@ -1,6 +1,7 @@
 package native
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -296,6 +297,16 @@ func ipv6BootHook(command string) string {
 	return `if [ "$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null)" = 0 ]; then ` + command + `; fi`
 }
 
+// Bash 5.2 expands unquoted ampersands in awg-quick's parameter substitution.
+// Test the option in the same interpreter; older Bash has no such option.
+const quickSaveScript = `quick=$(command -v -- "$1") || exit 127
+shift
+set -- "$quick" "$@"
+if shopt -u patsub_replacement 2>/dev/null; then
+    set -- +O patsub_replacement "$@"
+fi
+exec /bin/bash "$@"`
+
 func (c *Client) SaveBootConfiguration(ctx context.Context) error {
 	if c.bootConfigPath == "" {
 		return nil
@@ -314,7 +325,9 @@ func (c *Client) SaveBootConfiguration(ctx context.Context) error {
 	if err = os.WriteFile(staged, raw, 0600); err != nil {
 		return err
 	}
-	if _, err = c.runtime.RunSecretOutput(ctx, c.execArgv("awg-quick", "save", staged)); err != nil {
+	quick := c.execArgv("awg-quick")
+	argv := c.execArgv("/bin/bash", "-c", quickSaveScript, "awg-save", quick[len(quick)-1], "save", staged)
+	if _, err = c.runtime.RunSecretOutput(ctx, argv); err != nil {
 		return err
 	}
 	if c.useSudo {
@@ -325,6 +338,9 @@ func (c *Client) SaveBootConfiguration(ctx context.Context) error {
 	saved, err := os.ReadFile(staged)
 	if err != nil {
 		return err
+	}
+	if bytes.Count(saved, []byte("[Interface]")) != 1 {
+		return fmt.Errorf("awg-quick save produced an invalid interface section")
 	}
 	return writeStateFile(c.bootConfigPath, cleanBootInstructions(saved), snapshotFile)
 }

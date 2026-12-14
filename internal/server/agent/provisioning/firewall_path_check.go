@@ -19,27 +19,40 @@ import (
 	"github.com/quic-go/quic-go"
 )
 
+// Only a standalone observation gap is advisory. Never suppress joined
+// errors, cancelled checks or a failure to persist the journal entry.
+func trafficCheck(ctx context.Context, name, host string, check func(*sshActionDetails) error) error {
+	details := &sshActionDetails{Kind: "check", Host: host}
+	finish, err := beginSSHAction(withActionName(ctx, name), "Panel", details)
+	if err != nil {
+		return err
+	}
+	err = check(details)
+	if _, idle := err.(*hostfirewall.UnobservedTraffic); idle && ctx.Err() == nil {
+		details.TrafficUnobserved = true
+		return finish(err)
+	}
+	if ctx.Err() != nil {
+		err = errors.Join(err, ctx.Err())
+	}
+	return errors.Join(err, finish(err))
+}
+
+func VerifyInstalledTraffic(ctx context.Context, run RunCommand, requirements []firewall.Requirement) error {
+	return trafficCheck(ctx, "Verify bidirectional VPN forwarding", "", func(details *sshActionDetails) error {
+		return hostfirewall.VerifyInstalledTraffic(ObservationContext(ctx), run, requirements)
+	})
+}
+
 // VerifyTargetPaths re-reads the installed service configuration after it is applied.
 // Only new or changed network permissions require a new observation.
 func VerifyTargetPaths(ctx context.Context, run RunCommand, components []string, host string, before []firewall.PlanEntry) error {
-	return verifyTargetPaths(ctx, run, components, host, before, false)
+	return trafficCheck(ctx, "Verify changed VPN ports and transit", host, func(details *sshActionDetails) error {
+		return verifyTargetPaths(ctx, run, components, host, before, details)
+	})
 }
-func verifyTargetPaths(ctx context.Context, run RunCommand, components []string, host string, before []firewall.PlanEntry, enrollIdle bool) (err error) {
-	details := &sshActionDetails{Kind: "check", Host: host}
-	finish, e := beginSSHAction(withActionName(ctx, "Verify changed VPN ports and transit"), "Panel", details)
-	if e != nil {
-		return e
-	}
-	defer func() {
-		_, idle := err.(*hostfirewall.UnobservedTraffic)
-		details.TrafficUnobserved = enrollIdle && idle && ctx.Value(actionContextKey{}) != nil && ctx.Value(observationOnlyKey{}) != true
-		journalErr := finish(err)
-		if details.TrafficUnobserved {
-			err = journalErr
-			return
-		}
-		err = errors.Join(err, journalErr)
-	}()
+
+func verifyTargetPaths(ctx context.Context, run RunCommand, components []string, host string, before []firewall.PlanEntry, details *sshActionDetails) error {
 	read := ObservationContext(ctx)
 	ipv6, e := run(read, firewall.InspectPublicIPv6)
 	if e != nil {
@@ -231,10 +244,10 @@ func stimulateQUIC(ctx context.Context, host string, port uint16, family firewal
 	}
 }
 
-func VerifyInstallationPaths(ctx context.Context, run RunCommand, component, host string, firstInstall bool) error {
+func VerifyInstallationPaths(ctx context.Context, run RunCommand, component, host string) error {
 	_, before, _, err := HostActivationFacts(ctx)
 	if err != nil {
 		return err
 	}
-	return verifyTargetPaths(ctx, run, []string{component}, host, before, firstInstall)
+	return VerifyTargetPaths(ctx, run, []string{component}, host, before)
 }

@@ -135,7 +135,7 @@ func TestSettingsPersistNativeAndBootConfiguration(t *testing.T) {
 		t.Fatal("deployment must not write protocol fields")
 	}
 	save := runner.argvs[len(runner.argvs)-1]
-	if len(save) != 3 || !slices.Equal(save[:2], []string{"awg-quick", "save"}) || filepath.Base(save[2]) != "awg0.conf" || save[2] == host {
+	if len(save) != 7 || !slices.Equal(save[4:6], []string{"awg-quick", "save"}) || filepath.Base(save[6]) != "awg0.conf" || save[6] == host {
 		t.Fatal("boot protocol config must be saved by awg-quick")
 	}
 	if !strings.Contains(string(boot), "10.8.1.1/23") || !strings.Contains(string(boot), "lazgate-awg") || !strings.Contains(string(boot), "keep-peer") {
@@ -176,7 +176,8 @@ func TestPeerCommandsSaveThroughQuickTool(t *testing.T) {
 			if err := operation.run(f); err != nil {
 				t.Fatal(err)
 			}
-			staged := runner.argvs[len(runner.argvs)-2][4]
+			save := runner.argvs[len(runner.argvs)-2]
+			staged := save[len(save)-1]
 			if filepath.Base(staged) != "awg0.conf" || staged == host {
 				t.Fatal("save must be staged")
 			}
@@ -186,7 +187,7 @@ func TestPeerCommandsSaveThroughQuickTool(t *testing.T) {
 			if got, err := os.ReadFile(host); err != nil || string(got) != "[Interface]\nI1 = <r 1>\n[Peer]\nPublicKey = keep\n" {
 				t.Fatal("invalid boot file")
 			}
-			want := []string{"sudo", "-n", "/usr/local/bin/awg-quick", "save", staged}
+			want := []string{"sudo", "-n", "/bin/bash", "-c", save[4], "awg-save", "/usr/local/bin/awg-quick", "save", staged}
 			if !slices.Equal(runner.argvs[len(runner.argvs)-2], want) {
 				t.Fatalf("missing native save: %q", runner.argvs)
 			}
