@@ -134,7 +134,8 @@ func TestSettingsPersistNativeAndBootConfiguration(t *testing.T) {
 	if !strings.Contains(string(boot), "PrivateKey") || strings.Contains(string(boot), "new-private") || strings.Contains(string(boot), "100-200") {
 		t.Fatal("deployment must not write protocol fields")
 	}
-	if !slices.Equal(runner.argvs[len(runner.argvs)-1], []string{"awg-quick", "save", host}) {
+	save := runner.argvs[len(runner.argvs)-1]
+	if len(save) != 3 || !slices.Equal(save[:2], []string{"awg-quick", "save"}) || filepath.Base(save[2]) != "awg0.conf" || save[2] == host {
 		t.Fatal("boot protocol config must be saved by awg-quick")
 	}
 	if !strings.Contains(string(boot), "10.8.1.1/23") || !strings.Contains(string(boot), "lazgate-awg") || !strings.Contains(string(boot), "keep-peer") {
@@ -167,16 +168,30 @@ func TestPeerCommandsSaveThroughQuickTool(t *testing.T) {
 	} {
 		t.Run(operation.name, func(t *testing.T) {
 			runner := &fakeRunner{}
-			f := newTestVPN(native.Options{BootConfigPath: "/etc/amnezia/amneziawg/awg0.conf", Runtime: container.New(container.WithRunner(runner)), AWGBinaryPath: "/usr/local/bin/awg", UseSudo: true})
+			host := filepath.Join(t.TempDir(), "awg0.conf")
+			if err := os.WriteFile(host, []byte("[Interface]\nI1 = <r 1>\nI2 = \nI5=\n[Peer]\nPublicKey = keep\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			f := newTestVPN(native.Options{BootConfigPath: host, Runtime: container.New(container.WithRunner(runner)), AWGBinaryPath: "/usr/local/bin/awg", UseSudo: true})
 			if err := operation.run(f); err != nil {
 				t.Fatal(err)
 			}
-			want := []string{"sudo", "-n", "/usr/local/bin/awg-quick", "save", "/etc/amnezia/amneziawg/awg0.conf"}
+			staged := runner.argvs[len(runner.argvs)-2][4]
+			if filepath.Base(staged) != "awg0.conf" || staged == host {
+				t.Fatal("save must be staged")
+			}
+			if _, err := os.Stat(staged); !os.IsNotExist(err) {
+				t.Fatal("temporary boot file retained")
+			}
+			if got, err := os.ReadFile(host); err != nil || string(got) != "[Interface]\nI1 = <r 1>\n[Peer]\nPublicKey = keep\n" {
+				t.Fatal("invalid boot file")
+			}
+			want := []string{"sudo", "-n", "/usr/local/bin/awg-quick", "save", staged}
 			if !slices.Equal(runner.argvs[len(runner.argvs)-2], want) {
 				t.Fatalf("missing native save: %q", runner.argvs)
 			}
 			ownership := runner.argvs[len(runner.argvs)-1]
-			if len(ownership) != 5 || ownership[2] != "chown" || ownership[4] != "/etc/amnezia/amneziawg/awg0.conf" {
+			if len(ownership) != 5 || ownership[2] != "chown" || ownership[4] != staged {
 				t.Fatalf("saved configuration must remain accessible to the agent: %q", ownership)
 			}
 			runner.saveError = errors.New("save failed")

@@ -997,6 +997,8 @@ def checkpoint_action(directory, key, action, repeat=False):
 def execute_plan(directory):
     plan = read(directory + '/plan.json')
     state = read(directory + '/state.json')
+    resume_awg = (state['state'] == 'resuming' and
+                  state.get('current_action') == 'restore/awg-quick@awg0.service')
     if state['state'] not in ('prepared', 'resuming'):
         raise RuntimeError('update was already launched; replay is disabled')
     state['state'] = 'running'
@@ -1105,6 +1107,13 @@ def execute_plan(directory):
                 else:
                     raise RuntimeError('unknown update action')
             checkpoint_action(directory, 'plan/' + str(index), apply)
+        # Older immutable plans cannot acquire a new migration. Repair only a
+        # failed AWG restore under the host lock, without marking a release step.
+        if (resume_awg and 'amnezia-agent' in selected and
+                services_before.get('awg-quick@awg0.service') == 'active' and
+                not any(step['label'] == 'amnezia-agent/20261214T030942Z-pre-remove-empty-awg-instructions.sh'
+                        for step in selected['amnezia-agent']['target']['steps'])):
+            run(directory, ['bash', '-eu', '-c', AWG_REPAIR], 'Remove empty AWG instructions before retrying startup')
         checkpoint_action(directory, 'reload', lambda: run(directory, ['systemctl', 'daemon-reload'], 'reload units'))
         import fcntl
         fcntl.flock(7, fcntl.LOCK_UN)

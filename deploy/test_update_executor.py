@@ -39,6 +39,46 @@ class Executor(unittest.TestCase):
         for item in [patch.object(ex,'check_stop_unit',return_value=True),patch.object(ex,'affected_services',return_value={'agent.service':'active'}),patch.object(ex,'load_secrets'),patch.object(ex,'ROOT',str(self.root)),patch.object(ex,'LAYOUT',{'hysteria-agent':(str(self.binary),'agent.service','hysteria')}),patch.object(ex,'inventory',return_value=self.plan['inventory']),patch.object(life,'private_directory',side_effect=directory),patch.object(life,'registry',return_value=self.registry),patch.object(life,'save',side_effect=lambda value:None),patch.object(ex,'probe',side_effect=probe),patch('fcntl.flock'),patch.object(ex,'run',side_effect=lambda directory,args,label:self.commands.append(args))]:
             item.start();self.addCleanup(item.stop)
     def state(self):return json.loads((self.work/'state.json').read_text())
+    def test_resume_legacy_awg_restore(self):
+        unit = 'awg-quick@awg0.service'
+        self.plan['components'][0]['installed']['component'] = 'amnezia-agent'
+        self.plan['order'][0]['component'] = 'amnezia-agent'
+        ex.save(str(self.work/'plan.json'), self.plan)
+        state = self.state()
+        state.update(state='resuming', current_action='restore/' + unit,
+                     completed=['prepare','register-procedures','plan/0','reload','start/agent.service'],
+                     services_before={'agent.service':'active',unit:'active'}, stop_units=['agent.service'])
+        ex.save(str(self.work/'state.json'), state)
+        self.binary.write_bytes((self.work/'assets/agent').read_bytes())
+        with patch.dict(ex.LAYOUT, {'amnezia-agent':ex.LAYOUT['hysteria-agent']}), \
+             patch.object(ex,'AWG_REPAIR','repair',create=True), \
+             patch.object(ex,'replace_binary',side_effect=AssertionError('replayed replacement')):
+            ex.execute(str(self.work))
+        self.assertLess(self.commands.index(['bash','-eu','-c','repair']),
+                        self.commands.index(['systemctl','start',unit]))
+        self.assertEqual(self.state()['state'],'awaiting_confirmation')
+
+    def test_awg_migration_idempotent(self):
+        script = (Path(__file__).parent/'migrations/amnezia-agent/20261214T030942Z-pre-remove-empty-awg-instructions.sh').read_text()
+        paths = [self.root/'boot.conf', self.root/'snapshot.conf']
+        data = b'[Interface]\r\nI1 = <r 3>\r\n# I2 =\r\nPostUp = echo I3=\r\n[Peer]\nPublicKey = canary\n'
+        for path, source in zip(paths, ['/etc/amnezia/amneziawg/awg0.conf','/var/lib/lazgate-amnezia-agent/awg/awg0.conf']):
+            script = script.replace(source, str(path))
+            path.write_bytes(data.replace(b'# I2', b'I2= \r\nI3 =\n I4 =\t\nI5=\n# I2'))
+            path.chmod(0o600)
+        def run():
+            return subprocess.run(['bash','-eu','-c',script], capture_output=True)
+        for _ in range(2):
+            result = run()
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertNotIn(b'canary',result.stdout+result.stderr)
+            for path in paths:
+                self.assertEqual(path.read_bytes(),data)
+                self.assertEqual(path.stat().st_mode & 0o777,0o600)
+        paths[1].unlink()
+        paths[1].symlink_to(paths[0])
+        self.assertNotEqual(run().returncode,0)
+
     def test_explicit_resume_skips_completed_stops_replacement_and_inventory(self):
         def fail_start(directory,args,label):
             self.commands.append(args)

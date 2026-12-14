@@ -8,6 +8,7 @@ import (
 	"laz/internal/common/firewall"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -299,11 +300,33 @@ func (c *Client) SaveBootConfiguration(ctx context.Context) error {
 	if c.bootConfigPath == "" {
 		return nil
 	}
-	_, err := c.runtime.RunSecretOutput(ctx, c.execArgv("awg-quick", "save", c.bootConfigPath))
-	if err == nil && c.useSudo {
-		_, err = c.runtime.Run(ctx, c.execArgv("chown", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), c.bootConfigPath), nil)
+	// Save to a private copy first. awg-quick derives the interface from the basename.
+	raw, err := os.ReadFile(c.bootConfigPath)
+	if err != nil {
+		return err
 	}
-	return err
+	dir, err := os.MkdirTemp(filepath.Dir(c.bootConfigPath), ".awg-save-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	staged := filepath.Join(dir, filepath.Base(c.bootConfigPath))
+	if err = os.WriteFile(staged, raw, 0600); err != nil {
+		return err
+	}
+	if _, err = c.runtime.RunSecretOutput(ctx, c.execArgv("awg-quick", "save", staged)); err != nil {
+		return err
+	}
+	if c.useSudo {
+		if _, err = c.runtime.Run(ctx, c.execArgv("chown", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), staged), nil); err != nil {
+			return err
+		}
+	}
+	saved, err := os.ReadFile(staged)
+	if err != nil {
+		return err
+	}
+	return writeStateFile(c.bootConfigPath, cleanBootInstructions(saved), snapshotFile)
 }
 
 func (c *Client) runHost(ctx context.Context, binary string, args ...string) error {

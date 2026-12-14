@@ -49,3 +49,19 @@ func TestInterfaceConfigRejectsInvalidProtectionBeforeExecution(t *testing.T) {
 		}
 	}
 }
+
+func TestOmitOnlyEmptyInterfaceInstructions(t *testing.T) {
+	raw := "[Interface]\nI1 = \nI2 = <r 2>\nI3=\t\nI4 = <b 0x1234>\nI5=\n[Peer]\nPublicKey = keep\n"
+	cfg, err := parseSnapshot([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[Interface]\nI2 = <r 2>\nI4 = <b 0x1234>\n\n[Peer]\nPublicKey = keep\n\n"
+	if string(encodeSnapshot(cfg)) != want {
+		t.Fatal("unexpected syncconf snapshot")
+	}
+	boot := "[Interface]\r\nI1=\r\nPostUp = echo I2=\r\n# I3 =\r\n[Peer]\r\nI4="
+	if string(cleanBootInstructions([]byte(boot))) != strings.Replace(boot, "I1=\r\n", "", 1) {
+		t.Fatal("changed unrelated boot lines")
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"laz/deploy"
 	"laz/internal/common/firewall"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/provisioning/uninstall"
@@ -30,7 +31,8 @@ var executorSource = func() string {
 	if err != nil {
 		panic(err)
 	}
-	return "import types\nufw_txn=types.ModuleType('ufw_transaction')\nexec(" + string(transaction) + ",ufw_txn.__dict__)\nINSPECT_UFW = " + string(script) + "\n" + executorBody
+	repair, _ := json.Marshal(deploy.AWGRepair)
+	return "AWG_REPAIR = " + string(repair) + "\nimport types\nufw_txn=types.ModuleType('ufw_transaction')\nexec(" + string(transaction) + ",ufw_txn.__dict__)\nINSPECT_UFW = " + string(script) + "\n" + executorBody
 }()
 
 func pythonSource() string {

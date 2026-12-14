@@ -21,6 +21,7 @@ umask 077
 install -d -m 700 /var/lib/lazgate-amnezia-agent/awg
 if [ ! -s /var/lib/lazgate-amnezia-agent/awg/awg0.conf ]; then
  awg showconf awg0 > /var/lib/lazgate-amnezia-agent/awg/awg0.conf.tmp
+ sed -i -E '/^[[:space:]]*I[1-5][[:space:]]*=[[:space:]]*$/d' /var/lib/lazgate-amnezia-agent/awg/awg0.conf.tmp
  chmod 600 /var/lib/lazgate-amnezia-agent/awg/awg0.conf.tmp
  mv /var/lib/lazgate-amnezia-agent/awg/awg0.conf.tmp /var/lib/lazgate-amnezia-agent/awg/awg0.conf
 fi

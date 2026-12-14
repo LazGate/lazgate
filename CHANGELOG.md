@@ -2,6 +2,17 @@
 
 [English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
 
+## 0.1.18
+
+### Fixed
+
+- The AmneziaWG agent now omits empty `I1`–`I5` instructions when saving the boot configuration and agent snapshot. Previously, these lines could prevent the interface from starting after a restart.
+- The agent update removes empty instructions from both files before services restart. Configured values and peers are preserved.
+
+### If an earlier update failed
+
+- If restoring `awg-quick@awg0.service` failed with an empty instruction such as `I2=`, update the panel first. Select **Continue** in the failed update log. The panel repairs both files and retries startup using the original update plan. Once that operation finishes, update the VPS to 0.1.18.
+
 ## 0.1.17
 
 ### Fixed
