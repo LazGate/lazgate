@@ -15,7 +15,7 @@ require (
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/pion/stun/v3 v3.1.7
 	github.com/pressly/goose/v3 v3.30.2
-	github.com/quic-go/quic-go v0.61.0
+	github.com/quic-go/quic-go v0.66.0
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb
 	golang.org/x/crypto v0.59.0
