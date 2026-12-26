@@ -6,7 +6,7 @@ require (
 	github.com/apernet/hysteria/extras/v2 v2.14.0
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/go-chi/chi/v5 v5.5.0
-	github.com/go-chi/httprate v0.15.0
+	github.com/go-chi/httprate v0.16.1
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.12.0
 	github.com/jmattheis/goverter v1.11.1
