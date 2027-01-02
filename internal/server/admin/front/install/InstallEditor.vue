@@ -18,6 +18,10 @@ import {reviewValues} from '../settings/configuration';
 import ConfirmDialog from '@shared/ConfirmDialog.vue';
 import SettingsEditor from '../settings/SettingsEditor.vue';
 import MasqueSettings from '../settings/MasqueSettings.vue';
+import { shoesDraft, shoesSections, shoesErrors } from '../settings/shoes';
+import LinuxSettings from '../settings/LinuxSettings.vue';
+import type {Inspection} from '../settings/linux';
+import ShoesSettings from '../settings/ShoesSettings.vue';
 import { masqueErrors, masqueSections } from '../settings/masque';
 import SectionSteps from '../settings/SectionSteps.vue';
 import PageHeader from '../PageHeader.vue';
@@ -51,10 +55,11 @@ const installationID = typeof route.query.installation === 'string' ? route.quer
 const inputAttempt = ref('');
 const bootstrapEditable = ref(!installationID);
 const registeredInstallation = ref(false);
-const protocol: Protocol = route.params.protocol === 'masque' ? 'masque' : route.params.protocol === 'amnezia' ? 'amnezia' : 'hysteria';
+const protocol: Protocol = route.params.protocol === 'shoes' ? 'shoes' : route.params.protocol === 'masque' ? 'masque' : route.params.protocol === 'amnezia' ? 'amnezia' : 'hysteria';
+const shoes = protocol === 'shoes';
 const masque = protocol === 'masque';
 const awg = protocol === 'amnezia';
-const title = computed(() => masque ? `${uiText("Install")} MASQUE` : uiText(awg ? "Install AmneziaWG" : "Install Hysteria2"));
+const title = computed(() => shoes ? `${uiText("Install")} Shoes (Hysteria2)` : masque ? `${uiText("Install")} MASQUE` : uiText(awg ? "Install AmneziaWG" : "Install Hysteria2"));
 const identity = reactive<Identity>({ node_name: '', region: '', ssh_host: '', ssh_port: 22, bootstrap_user: 'root', bootstrap_password: '' });
 const draft = ref(defaults(protocol, JSON.parse(document.getElementById('hysteria-defaults')!.textContent!)));
 draft.value.outgoing_ipv6 ??= 'auto';
@@ -67,15 +72,20 @@ const editReview=ref<CheckReport>();
 let reviewedEdit="";
 const observedUFW=ref<string>();
 const errorMessage = computed(() => typeof error.value === 'function' ? error.value() : uiText(error.value));
-const sections = masque ? masqueSections : awg ? amneziaSections : hysteriaSections;
-const errors = computed(() => ({...(masque ? masqueErrors(draft.value) : awg ? amneziaErrors(draft.value) : hysteriaErrors(draft.value)), ...(Object.keys(address.errors.value).length ? {endpoint_host:Object.values(address.errors.value)[0]!}: {})}));
+async function inspectLinux(name:string){
+  if(Object.keys(serverErrors.value).length||!await ensureSSHTrust({host:identity.ssh_host,port:identity.ssh_port}))throw Error();
+  return session.json<Inspection>('/nodes/install-shoes?inspect_linux=1&interface='+encodeURIComponent(name),{method:'POST',body:{...identity,settings:{global:draft.value.settings.global}}});
+}
+watch(()=>[identity.ssh_host,identity.ssh_port,identity.bootstrap_user],()=>{if(shoes)delete draft.value.linux});
+const sections = shoes ? [...shoesSections,...(installationID?[]:[{id:'linux',title:'Linux',fields:[]}])] : masque ? masqueSections : awg ? amneziaSections : hysteriaSections;
+const errors = computed(() => ({...(shoes ? shoesErrors(draft.value) : masque ? masqueErrors(draft.value) : awg ? amneziaErrors(draft.value) : hysteriaErrors(draft.value)), ...(Object.keys(address.errors.value).length ? {endpoint_host:Object.values(address.errors.value)[0]!}: {})}));
 const sectionErrors = computed(() => sectionValidation(sections, draft.value, errors.value));
 function sectionValid(id: string) { return !sectionErrors.value.get(id) }
 const serverErrors = computed(() => { const errors = identityErrors(identity); if (installationID) delete errors.bootstrap_password; return errors });
 const controller = new AbortController();
 const address=usePublicAddress(protocol,identity,draft,session,controller.signal);
 const baseline = defaults(protocol, JSON.parse(document.getElementById('hysteria-defaults')!.textContent!));
-const reviewProtocol = awg ? 'amneziawg' : masque ? 'masque' : 'hysteria2';
+const reviewProtocol = shoes ? 'shoes' : awg ? 'amneziawg' : masque ? 'masque' : 'hysteria2';
 const configuration = computed(() => ({
  version:1, kind:reviewProtocol+'.install', name:identity.node_name,
  requested:reviewValues(reviewProtocol,{...installPayload(protocol, identity, draft.value, allowUpgrade.value), region:geo.region.value, enable_ufw:enableUFW.value, ddns:ddnsPayload(address.value)}),
@@ -92,6 +102,7 @@ async function loadInstallationInput() {
   const input = saved.input;
   Object.assign(identity, Object.fromEntries(Object.keys(identity).filter(key => key in input).map(key => [key, input[key]])));
   if (awg) Object.assign(draft.value, input.settings || (saved.config ? amneziaDraft(saved.config) : {}));
+  else if (shoes) draft.value=shoesDraft({endpoint_host:input.public_domain,endpoint_port:input.settings.port,obfs_enabled:!!input.obfs_enabled,obfs_password_set:!!input.obfs_enabled,settings:input.settings});
   else { if(input.settings) draft.value.settings = masque ? input.settings : hysteriaDraft({settings:input.settings}).settings; draft.value.endpoint_host = input.public_domain || ''; draft.value.endpoint_port = input.hysteria_port || 443; draft.value.file_set_id = input.file_set_id; }
   if (input.ddns) Object.assign(address.value,input.ddns,{mode:'ddns'}); else Object.assign(address.value,{mode:'manual',manual:input.public_domain || input.settings?.endpoint_host || input.endpoint_host || ''});
   draft.value.outgoing_ipv6 = input.outgoing_ipv6 || 'auto'; draft.value.obfs_password_set = true; draft.value.header_protection_key_set = true;
@@ -120,7 +131,7 @@ async function saveInstallationInput() {
   pending.value = false; leaving.value = true; await router.push('/nodes/operations/'+encodeURIComponent(installationID));
  } catch (cause) { if (!controller.signal.aborted) error.value = publicError(cause, t) } finally { pending.value = false }
 }
-const settingStages = masque ? [{ title: "Settings", sections: masqueSections.map(section => section.id) }] : settingsSteps(awg);
+const settingStages = shoes || masque ? [{ title: "Settings", sections: sections.map(section => section.id) }] : settingsSteps(awg);
 const reviewStep = settingStages.length + 1, checkStep = reviewStep + 1, progressStep = checkStep + 1;
 const stages = ["Server", ...settingStages.map(stage => stage.title), "Confirmation", "Review", "Installation"];
 const checkReport=ref<CheckReport>();
@@ -200,7 +211,7 @@ async function install(check=false) {
     if (!await ensureSSHTrust({ host: identity.ssh_host, port: identity.ssh_port })) return;
     await geo.lookup(); identity.region = geo.region.value;
     const body = {...installPayload(protocol, identity, draft.value, allowUpgrade.value, enableUFW.value),ddns:ddnsPayload(address.value)};
-    const path=masque ? '/nodes/install-masque' : awg ? '/nodes/install-amneziawg' : '/nodes/install-hysteria2';
+    const path=shoes ? '/nodes/install-shoes' : masque ? '/nodes/install-masque' : awg ? '/nodes/install-amneziawg' : '/nodes/install-hysteria2';
     if(check){
       visited.add(reviewStep);visited.delete(checkStep);step.value=checkStep;checkReport.value=undefined;checkedBody='';
       const result=await session.json<CheckReport>(`${path}?check=1`,{method:'POST',body,signal:controller.signal});
@@ -211,7 +222,7 @@ async function install(check=false) {
     const result = await session.json<{ operation_id: string }>(path, { method: 'POST', body, installationCheck: checkReport.value!.check_id!, signal: controller.signal });
     if (controller.signal.aborted) return;
     if (!result.operation_id) throw Error('Missing installation ID');
-    identity.bootstrap_password = ''; draft.value.header_protection_key = ''; if (!masque && draft.value.settings) { draft.value.settings.obfs.password = ''; draft.value.settings.outbounds.forEach((v: { password?: string }) => v.password = '') }
+    identity.bootstrap_password = ''; draft.value.header_protection_key = ''; if (shoes) draft.value.settings.salamander=''; else if (!masque && draft.value.settings) { draft.value.settings.obfs.password = ''; draft.value.settings.outbounds.forEach((v: { password?: string }) => v.password = '') }
     visited.add(reviewStep); step.value = progressStep;
     pending.value = false; leaving.value = true;
     await router.replace(`/nodes/operations/${encodeURIComponent(result.operation_id)}`);
@@ -243,7 +254,8 @@ async function leave() { leaving.value = true; await router.push(leaveTarget) }
     </ElForm>
     <ElForm autocomplete="off" v-else-if="currentSettings" ref="form" :model="draft" :disabled="pending" label-position="left" label-width="180px" class="protocol-form" novalidate @submit.prevent="next" @keydown="enterNext">
       <SectionSteps :sections="sections.map(section => ({ ...section, title: uiText(section.title) }))" :active="active" :errors="sectionErrors" :disabled="busy || pending" @select="selectSection" />
-      <component :is="masque ? MasqueSettings : SettingsEditor" :active="active" :awg="awg" :model="draft" :errors="errors" :attempted="attempted" install @busy="busy = $event">
+      <LinuxSettings v-if="shoes && active==='linux'" :inspect-host="inspectLinux" :saved="draft.linux" @plan="draft.linux=$event" @busy="busy=$event"/>
+      <component v-else :is="shoes ? ShoesSettings : masque ? MasqueSettings : SettingsEditor" :active="active" :awg="awg" :model="draft" :errors="errors" :attempted="attempted" install @busy="busy = $event">
         <template #main-endpoint>
           <PublicAddressFields :identity="identity" :ensure-ssh-trust="ensureSSHTrust" :model="address.value" :choices="address.choices.value" :endpoint="address.endpoint.value" :errors="attempted?address.errors.value:{}" :endpoint-error="attempted?errors.endpoint_host:undefined" :loading="address.loading.value" :load-error="address.loadError.value" @reload="address.load" />
           <ElFormItem :label="uiText('Allow outbound IPv6')" required>

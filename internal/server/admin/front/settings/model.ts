@@ -32,6 +32,7 @@ export function randomSecret(bytes = 32) { return btoa(String.fromCharCode(...cr
 export function fieldError(field: Field, model: SettingsModel) {
   const value = get(model, field.path);
   if (field.required && (value === '' || value === null || value === undefined)) return uiText("This field is required");
+  if (field.type === 'number' && !field.required && value == null) return '';
   if (field.type === 'number' && (!Number.isSafeInteger(value) || field.min !== undefined && value < field.min || field.max !== undefined && value > field.max)) return uiText(field.min !== undefined ? field.max !== undefined ? 'Enter an integer from {min} to {max}' : 'Enter an integer from {min}' : field.max !== undefined ? 'Enter an integer up to {max}' : 'Enter an integer', { min: field.min ?? 0, max: field.max ?? 0 });
   return '';
 }

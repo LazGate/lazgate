@@ -26,6 +26,18 @@ const date = (value?: string | null) => formatDateTime(value, locale.value);
         <div><dt>{{ t("VPN status") }}</dt><dd :class="`tone-${runtimeTone(details.runtime.service_status)}`">{{ t(messages[runtimeLabelKey(details.runtime.service_status)] ?? (runtimeLabelKey(details.runtime.service_status))) }}</dd></div>
         <div><dt>{{ t("Status") }}</dt><dd :class="`tone-${runtimeTone(details.runtime.agent_status)}`">{{ t(messages[runtimeLabelKey(details.runtime.agent_status)] ?? (runtimeLabelKey(details.runtime.agent_status))) }}</dd></div>
         <div><dt>{{ t("Active connections") }}</dt><dd data-testid="active-connections">{{ online }}</dd></div>
+        <div v-if="details.runtime.certificate_status">
+          <dt>{{ t("QUIC certificate") }}</dt>
+          <dd :class="details.runtime.certificate_status === 'ok' ? 'tone-good' : ['error','unavailable'].includes(details.runtime.certificate_status) ? 'tone-danger' : 'tone-warning'">
+            <template v-if="details.runtime.certificate_status === 'unavailable'">{{ t("Certificate information unavailable") }}</template>
+            <template v-else-if="details.runtime.certificate_status === 'pending'">{{ t("Waiting for certificate issuance") }}</template>
+            <template v-else-if="details.runtime.certificate_expires_at != null">
+              <span v-if="details.runtime.certificate_status === 'warning'">{{ t("Expires within 72 hours") }} · </span>
+              <span v-if="details.runtime.certificate_status === 'error'">{{ t("Certificate expired") }} · </span>
+              {{ date(new Date(details.runtime.certificate_expires_at * 1000).toISOString()) }}
+            </template>
+          </dd>
+        </div>
         <div><dt>{{ t("Last heartbeat") }}</dt><dd>{{ date(details.runtime.last_heartbeat_at) }}</dd></div>
         <div><dt>{{ t("Agent") }}</dt><dd>{{ [details.runtime.protocol_version, details.runtime.agent_version].filter(Boolean).join('/') || '—' }}</dd></div>
         <div v-if="details.node.status === 'deleted'"><dt>{{ t(message("Deleted", "record")) }}</dt><dd>{{ date(details.node.updated_at) }}</dd></div>

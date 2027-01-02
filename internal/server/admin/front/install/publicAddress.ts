@@ -35,7 +35,7 @@ export function usePublicAddress(protocol:Protocol,identity:Identity,draft:Ref<S
  const choices=ref<DDNSChoice[]>([]),loadError=ref(false),loading=ref(true);
  const endpoint=computed(()=>{
   if(value.mode==='manual')return value.manual;
-  if(value.mode==='auto')return protocol==='amnezia'?parseIP(identity.ssh_host)?.toString()||'':automaticDomain(identity.ssh_host).replace(/^h2\./,protocol==='masque'?'masque.':'h2.');
+  if(value.mode==='auto')return protocol==='amnezia'?parseIP(identity.ssh_host)?.toString()||'':automaticDomain(identity.ssh_host).replace(/^h2\./,protocol==='shoes'?'sh2.':protocol==='masque'?'masque.':'h2.');
   const entry=choices.value.find(e=>e.id===value.entry_id);
   return entry&&value.subdomain?[value.subdomain,entry.subdomain,entry.domain].filter(Boolean).join('.'):'';
  });

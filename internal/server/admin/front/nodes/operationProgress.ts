@@ -32,7 +32,8 @@ export const operationKind = (kind: string) => kind.endsWith('.reinstall') ? (ki
   'node.resume': message("Returning to service", "operation"),
 	'cascade.update':"Cascade routing",
   'agent.settings': "VPN statistics and health check settings",
-  'masque.install': "Install MASQUE", 'masque.restart': "Restart MASQUE", 'masque.update': "Update MASQUE",
+  'shoes.release':'Update Shoes', 'shoes.install': "Install Shoes", 'shoes.restart': "Restart Shoes", 'shoes.update': "Update Shoes", 'shoes.addresses.update':"Shoes IP address change",
+  'masque.install': "Install MASQUE" , 'masque.restart': "Restart MASQUE", 'masque.update': "Update MASQUE",
   'hysteria2.install': "Hysteria2 installation", 'amneziawg.install': "AmneziaWG installation",
   'hysteria2.update': "Update Hysteria2", 'amneziawg.update': "Update AmneziaWG",
   'hysteria2.addresses.update': "Hysteria2 IP address change", 'amneziawg.addresses.update': "AmneziaWG IP address change",
@@ -47,6 +48,8 @@ const plans: Record<string, string[]> = {
   'vpn.cleanup.adopt': ['vpn.cleanup.adopt'],
   'node.resume': ['connect','network','dns','dns_wait','cascade_prepare','apply','agent_settings','credentials','cascade','verify'].map(s=>`resume.${s}`),
 	'cascade.update':['prepare','credentials','wait_credentials','apply','verify','publish','cleanup'].map(s=>`cascade.${s}`),
+  'shoes.install': ['shoes.install.bootstrap', 'install.system_packages', ...['addresses','dns','binary','dns_wait','ufw_rules','config','register','agent','start','wait_agent','certificate','verify'].map(s=>'shoes.install.'+s)],
+  'shoes.release':['node.restart'], 'shoes.restart':['node.restart'],
   'masque.install': ['masque.install.bootstrap', 'install.system_packages', ...['addresses', 'dns', 'binary', 'dns_wait', 'ufw_certificate', 'certificate', 'ufw_rules', 'config', 'register', 'agent', 'start', 'verify', 'wait_agent'].map(s => `masque.install.${s}`)],
   'masque.restart': ['node.restart'],
   'hysteria2.install': ['hysteria.install.bootstrap', 'install.system_packages', ...['addresses', 'dns', 'install_or_detect', 'dns_wait', 'ufw_certificate', 'certificate', 'ufw_rules', 'write_config', 'register_node', 'install_agent', 'start_service', 'verify', 'wait_agent', 'done'].map(s => `hysteria.install.${s}`)],
@@ -74,12 +77,15 @@ const labels: Record<string, string> = {
   check: "Settings checks", apply: "Applying and checking VPN", publish: "Publishing client configurations",
   rollback: "Restoring and checking VPN", restart: "VPN restart",
 };
+plans['shoes.update']=plans['hysteria2.update']!;
+plans['shoes.addresses.update']=plans['shoes.update']!.filter(step=>step!=='settings.check');
 plans['hysteria2.addresses.update']=plans['hysteria2.update']!.filter(step=>step!=='settings.check');
 plans['amneziawg.addresses.update']=plans['amneziawg.update']!.filter(step=>step!=='settings.check');
 const cascadeLabels:Record<string,string>={ufw_rules:'Cascade firewall rules',prepare:"Preparing cascade",credentials:"Creating credentials",wait_credentials:"Waiting for the exit server to confirm credentials",tunnel:"Updating the outgoing tunnel",tunnel_verify:"Checking the outgoing tunnel",routing_verify:"Checking routing",apply:"Applying routes",verify:"Checking cascade connectivity",publish:"Saving cascade",cleanup:"Finalizing the cascade update",rollback:"Restoring cascade"};
 const stageLabels: Record<string,string> = {compiler:'Preparing the compiler',system:'System upgrade',dependencies:'VPN packages and dependencies',prepare:'Preparing VPN sources',build:'Building VPN',install:'Installing VPN'};
 const releaseLabels: Record<string,string> = {
   'awg.install.ufw_rules':'Configure UFW for incoming AmneziaWG connections and forwarding',
+  'shoes.install.binary':'Install Shoes','shoes.install.config':'Configure Shoes','shoes.install.ufw_rules':'Configure the Shoes firewall','shoes.install.linux':'Apply Linux network settings',
   'masque.install.ufw_rules':'Configure UFW for incoming MASQUE connections and forwarding',
   'hysteria.install.ufw_rules':'Configure UFW for incoming Hysteria2 connections',
   'cascade.ufw_rules':'Configure UFW for cascade forwarding',
@@ -175,7 +181,8 @@ export function progressSteps(op: Operation): ProgressStep[] {
   let order = [...(installation || op.planned_steps || plans[op.kind] || [])];
   const input=op.attempts?.find(a=>a.id===op.attempt_id)?.configuration?.requested;
   if (installation) {
-    if (input && 'ddns' in input && !input.ddns && protocolKind!=='masque.install')
+    if(protocolKind==='shoes.install'&&[...known].some(k=>k?.endsWith('shoes.install.linux')))order.push('shoes.install.linux');
+    if (input && 'ddns' in input && !input.ddns && protocolKind!=='masque.install' && protocolKind!=='shoes.install')
       order=order.filter(t=>known.has(t) || !/\.(addresses|dns|dns_wait)$/.test(t));
     if (known.has('install.bootstrap')) order[0] = 'install.bootstrap';
     if (known.has('install.ufw_activation') || known.has('reinstall.run.install.ufw_activation') || input?.enable_ufw)

@@ -20,7 +20,7 @@ const router = createRouter({
     { path: '/user/:id/deleted-connections', component: UsersPage },
     { path: '/nodes', component: () => import('./nodes/NodesPage.vue') },
     { path: '/nodes/operations/:operationId?', component: () => import('./nodes/OperationsPage.vue') },
-    { path: '/nodes/install/:protocol(hysteria|amnezia|masque)', component: () => import('./install/InstallPage.vue') },
+    { path: '/nodes/install/:protocol(hysteria|amnezia|masque|shoes)', component: () => import('./install/InstallPage.vue') },
     { path: '/nodes/:id', component: () => import('./nodes/NodePage.vue') },
     { path: '/nodes/:id/settings', component: () => import('./settings/SettingsPage.vue') },
 	{ path: '/cascades', component: () => import('./cascades/CascadesPage.vue') },

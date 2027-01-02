@@ -7,6 +7,8 @@ export function localDowntimeDay(daysBack: number, now = new Date()) {
 }
 
 export interface NodeRuntime {
+  certificate_status?: 'ok' | 'warning' | 'error' | 'unavailable' | 'pending';
+  certificate_expires_at?: number | null;
   agent_status: string; service_status: string; last_heartbeat_at: string | null;
   agent_version: string; protocol_version: string; recent_message?: string;
 }
@@ -41,7 +43,7 @@ export const commandLabels: Record<string, string> = {
   DumpStreams: 'dumpStreams',
 };
 export function runtimeActions(type: string) {
-  if (type === 'native_amneziawg' || type === 'native_masque') return { logs: 'CollectLogs', restart: 'RestartVPN' };
+  if (type === 'native_amneziawg' || type === 'native_masque' || type === 'native_shoes') return { logs: 'CollectLogs', restart: 'RestartVPN' };
   if (type === 'native_hysteria') return { logs: 'CollectLogs', dump: 'DumpStreams', restart: 'RestartVPN' };
   return {};
 }

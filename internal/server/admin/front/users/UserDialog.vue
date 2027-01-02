@@ -10,7 +10,7 @@ import { slugify } from '@shared/slug';
 import { isValidName } from '@shared/names';
 import { adminContext } from '../context';
 import { effectivePolicies, normalizePolicySelection, noPolicy, type PolicyChoice } from './policySelection';
-import { canCreateOnNode, protocolForNode, protocolLabel, type Enrollment, type Node, type Summary } from '../models';
+import { canCreateOnNode, protocolForNode, nodeProtocolLabel, type Enrollment, type Node, type Summary } from '../models';
 
 const props = defineProps<{ nodes: Node[]; summary?: Summary }>();
 const emit = defineEmits<{ close: []; created: [result?: Enrollment] }>();
@@ -112,7 +112,7 @@ async function submit() {
         </ElSelect></ElFormItem>
         <ElFormItem v-if="!summary" :label="uiText('Access policies')" class="full-width"><ElSelect :model-value="values.policyIDs" @update:model-value="choosePolicies" multiple filterable :disabled="policiesLoading" :loading="policiesLoading"><ElOption :value="noPolicy" :label="uiText('No policies')"/><ElOption v-for="p in policies" :key="p.id" :value="p.id" :label="p.name" /></ElSelect></ElFormItem>
         <ElFormItem :label="t('Servers')" prop="selected" class="full-width">
-          <ElCheckboxGroup v-if="available.length" v-model="selected" class="node-option-list"><ElCheckbox v-for="node in available" :key="node.id" :value="node.id" :disabled="!selected.includes(node.id) && !retryable.has(node.id) && limit !== -1 && newCount(selected) >= limit">{{ node.name }} <small>{{ protocolLabel(protocolForNode(node)) }}</small></ElCheckbox></ElCheckboxGroup>
+          <ElCheckboxGroup v-if="available.length" v-model="selected" class="node-option-list"><ElCheckbox v-for="node in available" :key="node.id" :value="node.id" :disabled="!selected.includes(node.id) && !retryable.has(node.id) && limit !== -1 && newCount(selected) >= limit">{{ node.name }} <small>{{ nodeProtocolLabel(node) }}</small></ElCheckbox></ElCheckboxGroup>
           <ElEmpty v-else :description="t('No available servers for this connection.')" :image-size="48" />
           <p class="helper">{{ uiText("Selected connections: {selected}. Total limit: {limit}.", { selected: selected.length, limit: policy.limit === -1 ? uiText("unlimited") : policy.limit }) }}<span v-if="summary"> {{ uiText("Already created: {used}. Can add: {limit}.", { used, limit: limit === -1 ? uiText("unlimited") : limit }) }}</span><span v-else-if="!selected.length"> {{ uiText("The user will be created without connections.") }}</span></p>
         </ElFormItem>

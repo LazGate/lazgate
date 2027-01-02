@@ -21,7 +21,7 @@ import { publicError } from '@shared/error';
 import { APIError } from '@shared/api';
 import { formatBytes } from '../dashboard/model';
 import { adminContext } from '../context';
-import { protocolForNode, protocolLabel } from '../models';
+import { nodeProtocolLabel } from '../models';
 import DowntimeTimeline from './DowntimeTimeline.vue';
 import NodeSummary from './NodeSummary.vue';
 import PageHeader from '../PageHeader.vue';
@@ -41,7 +41,7 @@ const details = ref<NodeDetails>(), loading = ref(false), busy = ref(false), err
 const subtitle = computed(() => {
   const node = details.value?.node;
   if (!node) return undefined;
-  return [protocolLabel(protocolForNode(node)) || t('Unknown'), formatRegion(node.region, locale.value), node.endpoint_host, publicIPs(node)]
+  return [nodeProtocolLabel(node) || t('Unknown'), formatRegion(node.region, locale.value), node.endpoint_host, publicIPs(node)]
     .filter(Boolean).join(' · ');
 });
 const downtimeDaysBack = ref(0);
@@ -55,7 +55,7 @@ let diagnosticRequest: AbortController | undefined;
 const confirmation = ref<{ title: string; message: string; confirm: string; action: () => Promise<void> }>();
 const canWrite = computed(() => session.can('nodes:write') && details.value?.node.status !== 'deleted');
 const commands = computed(() => runtimeActions(details.value?.node.type || ''));
-const native = computed(() => ['native_hysteria', 'native_amneziawg', 'native_masque'].includes(details.value?.node.type || ''));
+const native = computed(() => ['native_hysteria', 'native_amneziawg', 'native_masque', 'native_shoes'].includes(details.value?.node.type || ''));
 const cleanupAfterRelease = computed(() => details.value?.operation?.kind === 'release.vps' && details.value?.operation?.state === 'failed');
 const commandsBlocked = computed(() => busy.value || !!details.value?.operation);
 const maintenance = computed(() => details.value?.node.status === 'maintenance');
@@ -138,6 +138,13 @@ function run(type: string) {
   } else void requestDiagnostic(type);
 }
 function selectAction(action: string) {
+  if (action === 'shoes.release') {
+    confirmation.value={title:t('Update Shoes'),message:t('Install the configured fork release and check its health. Current sessions may be interrupted.'),confirm:t('Update Shoes'),action:async()=>{
+      try{await restart(action);if(restartOperation.value)await router.push('/nodes/operations/'+encodeURIComponent(restartOperation.value))}
+      catch(cause){error.value=publicError(cause,t)}
+    }};
+    return
+  }
   if (action === 'updates') { void router.push({path:'/administration/updates', query:{node_id:id.value}}); return }
   if (action === 'resume' && canWrite.value && !commandsBlocked.value) {
     busy.value = true;
@@ -161,12 +168,12 @@ function selectAction(action: string) {
   }
   if (action === 'cleanup-vps' || action === 'adopt-uninstall') {
     const adopt = action === 'adopt-uninstall';
-    confirmation.value = { title: uiText(adopt ? "Prepare legacy cleanup?" : "Remove the VPN installation from the server?"),
-      message: uiText(adopt ? "Verify installer ownership and save removal procedures. No services will be removed." : "VPN services and unused panel components will be removed. The node registration and operation history will be kept."),
-      confirm: uiText(adopt ? "Prepare legacy cleanup" : "Remove VPN installation"), action: async () => {
+    confirmation.value = { title: uiText(adopt ? "Prepare legacy cleanup?" : "Remove VPN and unregister this server?"),
+      message: uiText(adopt ? "Verify installer ownership and save removal procedures. No services will be removed." : "VPN services will be removed and all connections on this server revoked. The server will leave its cascade. Shared tunnels and operation history will be kept.") + (!adopt && details.value?.node.type==='native_shoes'?' '+uiText('ACME keys and certificates remain in /var/lib/shoes/acme. Current Linux network settings stay in effect until reboot.'):'') ,
+      confirm: uiText(adopt ? "Prepare legacy cleanup" : "Remove VPN and server"), action: async () => {
         busy.value = true;
         try {
-          const result = await session.json<{operation_id: string}>(`/nodes/${encodeURIComponent(id.value)}/${adopt ? 'adopt-uninstall' : 'cleanup-vps'}`, {method: 'POST'});
+          const result = await session.json<{operation_id: string}>(`/nodes/${encodeURIComponent(id.value)}/${adopt ? 'adopt-uninstall' : 'remove-vpn'}`, {method: 'POST'});
           await router.push(`/nodes/operations/${encodeURIComponent(result.operation_id)}`);
         } finally { busy.value = false }
       }};
@@ -194,6 +201,7 @@ onUnmounted(() => { controller?.abort(); actionController.abort(); diagnosticReq
           <ElDropdownMenu>
             <ElDropdownItem v-if="canWrite && commands.logs" :command="commands.logs" :disabled="runtimeBlocked">{{ uiText("VPN logs") }}</ElDropdownItem>
             <ElDropdownItem v-if="canWrite && session.can('settings:write')" command="updates">{{ uiText('Server updates') }}</ElDropdownItem>
+            <ElDropdownItem v-if="canWrite && session.can('settings:write') && details.node.type==='native_shoes'" command="shoes.release" :disabled="runtimeBlocked">{{uiText('Update Shoes')}}</ElDropdownItem>
             <ElDropdownItem command="journal">{{ uiText("Operation log") }}</ElDropdownItem>
             <ElDropdownItem v-if="canWrite && native" command="ssh-key" :disabled="busy">{{ uiText("Server SSH key") }}</ElDropdownItem>
             <ElDropdownItem v-if="canWrite && commands.dump" :command="commands.dump" :disabled="runtimeBlocked">{{ uiText("Stream snapshot") }}</ElDropdownItem>
@@ -202,7 +210,7 @@ onUnmounted(() => { controller?.abort(); actionController.abort(); diagnosticReq
             <ElDropdownItem v-if="canWrite && native && details.node.type !== 'native_masque'" command="addresses" :disabled="runtimeBlocked">{{ uiText("Update IP addresses") }}</ElDropdownItem>
             <ElDropdownItem v-if="canWrite && native" divided :command="maintenance ? 'resume' : 'maintenance'" :disabled="commandsBlocked || details.node.status === 'resuming'">{{ uiText(maintenance ? "Return to service" : "Enter maintenance mode") }}</ElDropdownItem>
             <ElDropdownItem v-if="canWrite && native" divided command="adopt-uninstall" :disabled="commandsBlocked">{{ uiText("Prepare legacy cleanup") }}</ElDropdownItem>
-            <ElDropdownItem v-if="canWrite && native" divided command="cleanup-vps" :disabled="commandsBlocked && !cleanupAfterRelease">{{ uiText("Remove VPN installation") }}</ElDropdownItem>
+            <ElDropdownItem v-if="canWrite && native" divided command="cleanup-vps" :disabled="commandsBlocked && !cleanupAfterRelease">{{ uiText("Remove VPN and server") }}</ElDropdownItem>
           </ElDropdownMenu>
         </template>
       </ElDropdown>

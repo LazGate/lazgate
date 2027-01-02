@@ -14,6 +14,9 @@ import { amneziaDraft, amneziaPayload, hysteriaDraft, hysteriaPayload, type Sett
 import { amneziaErrors, amneziaSections } from './amnezia';
 import { hysteriaErrors, hysteriaSections } from './hysteria';
 import SettingsEditor from './SettingsEditor.vue';
+import LinuxSettings from './LinuxSettings.vue';
+import ShoesSettings from './ShoesSettings.vue';
+import { shoesDraft, shoesErrors, shoesPayload, shoesSections } from './shoes';
 import MasqueSettings from './MasqueSettings.vue';
 import { masqueSections, masqueErrors } from './masque';
 import SectionSteps from './SectionSteps.vue';
@@ -58,12 +61,13 @@ async function loadDDNS(){
 }
 let original: SettingsModel | undefined, reviewed: SettingsModel | undefined;
 const awg = computed(() => node.value?.type === 'native_amneziawg');
+const shoes = computed(() => node.value?.type === 'native_shoes');
 const masque = computed(() => node.value?.type === 'native_masque');
-const sections = computed(() => masque.value ? masqueSections : awg.value ? amneziaSections : hysteriaSections);
+const sections = computed(() => shoes.value ? [...shoesSections,{id:"linux",title:"Linux",fields:[]}] : masque.value ? masqueSections : awg.value ? amneziaSections : hysteriaSections);
 const errors = computed(() => {
   const value = draft.value;
   if (!value) return {};
-  const issues = masque.value ? masqueErrors(value) : awg.value ? amneziaErrors(value) : hysteriaErrors(value);
+  const issues = shoes.value ? shoesErrors(value) : masque.value ? masqueErrors(value) : awg.value ? amneziaErrors(value) : hysteriaErrors(value);
   if(value.network?.ddns){
     const binding=value.network.ddns;
     const errors=addressErrors({mode:'ddns',manual:'',...binding},ddnsChoices.value);
@@ -76,11 +80,11 @@ const sectionIndex = computed(() => sections.value.findIndex(section => section.
 const sectionErrors = computed(() => draft.value ? sectionValidation(sections.value, draft.value, errors.value) : new Map<string, string | undefined>());
 const continuationAttempt = ref('');
 const continuationID = typeof route.query.continuation === 'string' ? route.query.continuation : '';
-const path = computed(() => `/nodes/${encodeURIComponent(id.value)}/${masque.value ? 'masque-settings' : awg.value ? 'amnezia-settings' : 'hysteria-settings'}${continuationID ? `?continuation=${encodeURIComponent(continuationID)}&attempt_id=${encodeURIComponent(continuationAttempt.value)}` : ''}`);
+const path = computed(() => `/nodes/${encodeURIComponent(id.value)}/${shoes.value ? 'shoes-settings' : masque.value ? 'masque-settings' : awg.value ? 'amnezia-settings' : 'hysteria-settings'}${continuationID ? `?continuation=${encodeURIComponent(continuationID)}&attempt_id=${encodeURIComponent(continuationAttempt.value)}` : ''}`);
 const readonly = computed(() => !session.can('nodes:write'));
 const maintenance = computed(() => node.value?.status === 'maintenance');
 let request = new AbortController();
-const cloneDraft = (value: SettingsModel) => masque.value ? structuredClone(value) : awg.value ? amneziaDraft(value) : hysteriaDraft(value);
+const cloneDraft = (value: SettingsModel) => shoes.value ? shoesDraft(value) : masque.value ? structuredClone(value) : awg.value ? amneziaDraft(value) : hysteriaDraft(value);
 const applyDraft = (value: SettingsModel) => { draft.value = cloneDraft(value) };
 async function load() {
   backToSettings(); managedCascade.value = undefined;
@@ -91,7 +95,7 @@ async function load() {
     const details = await session.json<{ node: Node; operation?: { id: string } }>(`/nodes/${encodeURIComponent(id.value)}`, { signal });
     if (signal.aborted) return; node.value = details.node;
     if (details.operation && details.operation.id !== continuationID) { await router.replace(`/nodes/operations/${encodeURIComponent(details.operation.id)}`); return }
-    if (!['native_hysteria', 'native_amneziawg', 'native_masque'].includes(node.value.type)) throw Error('Unsupported server type');
+    if (!['native_shoes','native_hysteria', 'native_amneziawg', 'native_masque'].includes(node.value.type)) throw Error('Unsupported server type');
     if (continuationID) { const op = await session.json<{attempt_id: string}>(`/nodes/operations/${encodeURIComponent(continuationID)}`, {signal}); continuationAttempt.value = op.attempt_id }
     const value = await session.json<SettingsModel>(path.value, { signal });
     if (!signal.aborted) {
@@ -137,14 +141,14 @@ async function review() {
   if (!draft.value || !original || stage.value !== 0 || pending.value || uploading.value || readonly.value) return;
   if (!await validateSettings(true)) return;
   try {
-    const payload = masque.value ? (value: SettingsModel) => JSON.parse(JSON.stringify(value)) as SettingsModel : awg.value ? amneziaPayload : hysteriaPayload;
+    const payload = shoes.value ? shoesPayload : masque.value ? (value: SettingsModel) => JSON.parse(JSON.stringify(value)) as SettingsModel : awg.value ? amneziaPayload : hysteriaPayload;
     reviewed = payload(draft.value);
-    const previous = payload(original);
-    const protocol = masque.value ? 'masque' : awg.value ? 'amneziawg' : 'hysteria2';
+    const previous: SettingsModel = payload(original);
+    const protocol = shoes.value ? 'shoes' : masque.value ? 'masque' : awg.value ? 'amneziawg' : 'hysteria2';
     configuration.value={version:1,kind:protocol+'.update',name:String(node.value?.name ?? reviewed.endpoint_host ?? ''),requested:reviewValues(protocol, reviewed),before:reviewValues(protocol,previous)};
     hasChanges.value = settingsChanges(previous, reviewed).length > 0;
     configuration.value.changed_private = changedPrivatePaths(protocol, previous, reviewed);
-    updateClientProfiles.value = masque.value ? settingsChanges({endpoint_host:previous.endpoint_host,auth:previous.settings.auth_mode,listeners:previous.settings.listeners,tcp:previous.settings.tcp.enabled,udp:previous.settings.udp.enabled},{endpoint_host:reviewed.endpoint_host,auth:reviewed.settings.auth_mode,listeners:reviewed.settings.listeners,tcp:reviewed.settings.tcp.enabled,udp:reviewed.settings.udp.enabled}).length>0 : clientProfilesChanged(awg.value, previous, reviewed);
+    updateClientProfiles.value = shoes.value ? previous.endpoint_host!==reviewed.endpoint_host || previous.endpoint_port!==reviewed.endpoint_port || previous.obfs_enabled!==reviewed.obfs_enabled || previous.settings.salamander!==reviewed.settings.salamander : masque.value ? settingsChanges({endpoint_host:previous.endpoint_host,auth:previous.settings.auth_mode,listeners:previous.settings.listeners,tcp:previous.settings.tcp.enabled,udp:previous.settings.udp.enabled},{endpoint_host:reviewed.endpoint_host,auth:reviewed.settings.auth_mode,listeners:reviewed.settings.listeners,tcp:reviewed.settings.tcp.enabled,udp:reviewed.settings.udp.enabled}).length>0 : clientProfilesChanged(awg.value, previous, reviewed);
     stage.value = 1;
   } catch (reason) { error.value = publicError(reason, t) }
 }
@@ -169,7 +173,7 @@ onUnmounted(() => { request.abort(); checkRequest.abort(); draft.value = undefin
 </script>
 
 <template>
-  <PageHeader :title="node ? `${uiText('Settings')} ${masque ? 'MASQUE' : awg ? 'AmneziaWG' : 'Hysteria2'}` : uiText('Server settings')" :back="`/nodes/${encodeURIComponent(id)}`" refresh :loading="loading" :disabled="pending || uploading" @refresh="load" />
+  <PageHeader :title="node ? `${uiText('Settings')} ${shoes ? 'Shoes (Hysteria2)' : masque ? 'MASQUE' : awg ? 'AmneziaWG' : 'Hysteria2'}` : uiText('Server settings')" :back="`/nodes/${encodeURIComponent(id)}`" refresh :loading="loading" :disabled="pending || uploading" @refresh="load" />
   <ElAlert v-if="continuationID" :title="uiText('Saving updates the stopped operation. Completed steps stay completed; continue from the operation log.')" type="info" :closable="false" />
   <ElAlert v-if="error" :title="uiText(error)" type="error" :closable="false" show-icon class="form-error" />
   <ElSkeleton v-if="loading" :rows="8" animated />
@@ -179,7 +183,7 @@ onUnmounted(() => { request.abort(); checkRequest.abort(); draft.value = undefin
   </ElSteps>
   <ElForm autocomplete="off" v-if="!loading && draft && stage === 0" ref="form" :model="draft" :disabled="pending" label-position="left" label-width="180px" class="protocol-form" novalidate @submit.prevent="nextSection" @keydown="enterNext">
     <SectionSteps :sections="sections" :active="active" :errors="sectionErrors" :disabled="uploading || pending" @select="selectSection" />
-    <div :inert="readonly"><component :is="masque ? MasqueSettings : SettingsEditor" :active="active" :awg="awg" :model="draft" :errors="errors" :disabled="pending || readonly" :attempted="attempted" :custom-endpoint="!!draft.network" @busy="uploading = $event">
+    <div :inert="readonly"><LinuxSettings v-if="shoes && active==='linux'" :key="id" :id="id" @busy="uploading=$event"/><component v-else :is="shoes ? ShoesSettings : masque ? MasqueSettings : SettingsEditor" :active="active" :awg="awg" :model="draft" :errors="errors" :disabled="pending || readonly" :attempted="attempted" :custom-endpoint="!!draft.network" @busy="uploading = $event">
       <template v-if="draft.network" #main-endpoint><NetworkFields :hide-port="masque" :model="draft" :choices="ddnsChoices" :loading="ddnsLoading" :load-error="ddnsLoadError" :errors="errors" :attempted="attempted" @reload="loadDDNS"/></template>
     </component></div>
     <section v-if="managedCascade && active === 'routing'" class="managed-cascade">
@@ -200,7 +204,7 @@ onUnmounted(() => { request.abort(); checkRequest.abort(); draft.value = undefin
   <section v-if="!loading && draft && stage === 1">
     <ConfigurationView class="settings-review" v-if="configuration" :view="configuration" />
     <ElAlert v-if="!maintenance && hasChanges && cascadeServers.length" :title="uiText('This server is part of a cascade. Related settings will be updated automatically; connections may briefly be interrupted on: {servers}.', { servers: cascadeServers.join(', ') })" type="warning" :closable="false" show-icon class="settings-apply-notice" />
-    <ElAlert v-if="!maintenance && !awg && hasChanges" :title="masque ? uiText('Applying these settings will restart MASQUE and disconnect current sessions.') : uiText('Applying changes will restart Hysteria2 and interrupt active connections.')" type="warning" :closable="false" show-icon class="settings-apply-notice" />
+    <ElAlert v-if="!maintenance && !awg && hasChanges" :title="shoes ? uiText('Changing the Shoes configuration restarts the server and disconnects active sessions.') : masque ? uiText('Applying these settings will restart MASQUE and disconnect current sessions.') : uiText('Applying changes will restart Hysteria2 and interrupt active connections.')" type="warning" :closable="false" show-icon class="settings-apply-notice" />
     <ElAlert v-if="updateClientProfiles" :title="uiText('After applying changes, device configurations must be updated.')" type="warning" :closable="false" show-icon class="settings-apply-notice" />
     <div class="modal-actions"><ElButton :disabled="pending" :icon="ArrowLeft" @click="backToSettings">{{ uiText("Back") }}</ElButton><ElButton type="primary" :disabled="!hasChanges || readonly" @click="checkSettings">{{ uiText("Run checks") }}</ElButton></div>
   </section>

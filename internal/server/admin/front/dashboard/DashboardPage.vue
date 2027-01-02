@@ -15,7 +15,7 @@ import { ElAlert, ElButton, ElEmpty, ElOption, ElProgress, ElSelect, ElSkeleton,
 import AppTable from '@shared/AppTable';
 import { Warning } from '@element-plus/icons-vue';
 import { adminContext } from '../context';
-import { protocolLabel } from '../models';
+import { nodeProtocolLabel, type Node } from '../models';
 import { publicError } from '@shared/error';
 import { availabilityTone, formatAvailability, formatBytes, serverTone, type DashboardData } from './model';
 const TrafficChart = defineAsyncComponent(() => import('@shared/TrafficChart.vue'));
@@ -114,7 +114,7 @@ onUnmounted(() => { clearTimeout(timer); clearTimeout(debounce); controller?.abo
     <section class="dashboard-section"><ElTabs v-model="serversTab" :aria-busy="groupLoading.servers" :class="{ 'group-loading': initialGroupLoading('servers') }"><ElTabPane name="servers" :label="t('Servers')">
       <AppTable :data="nodeRows" row-key="node_id" :empty-text="t('No servers added')" class="dashboard-table">
         <ElTableColumn :label="t('Server')" min-width="135"><template #default="{ row }"><RouterLink :to="nodeURL(row.node_id)">{{ row.name }}</RouterLink></template></ElTableColumn>
-        <ElTableColumn :label="t('Protocol')" min-width="110"><template #default="{ row }">{{ protocolLabel(row.type === 'native_hysteria' ? 'hysteria2' : 'amneziawg') }}</template></ElTableColumn>
+        <ElTableColumn :label="t('Protocol')" min-width="110"><template #default="{ row }">{{ nodeProtocolLabel(row as Node) }}</template></ElTableColumn>
         <ElTableColumn :label="t('Region')" min-width="80"><template #default="{ row }">{{ formatRegion(row.region, locale) }}</template></ElTableColumn>
         <ElTableColumn :label="t('VPN status')" min-width="125"><template #default="{ row }"><span class="node-state" :class="row.status === 'online' ? 'healthy-text' : 'warning-text'">{{ t(row.status === 'online' ? message('Active', 'vpn') : row.status === 'degraded' ? 'Needs attention' : 'No contact') }}</span></template></ElTableColumn>
         <ElTableColumn :label="t('Availability')" min-width="105"><template #default="{ row }"><span :class="`tone-${availabilityTone(row.availability_percent, 1, row.offline_duration_ms)}`">{{ formatAvailability(row.availability_percent, row.offline_duration_ms, locale) }}</span></template></ElTableColumn>

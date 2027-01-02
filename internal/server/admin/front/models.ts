@@ -30,7 +30,7 @@ export interface Enrollment {
   results: { node_id: string; status: string; error_id?: string }[];
 }
 
-export const protocolForNode = (node: Node) => node.type === 'native_hysteria' ? 'hysteria2' : node.type === 'native_amneziawg' ? 'amneziawg' : node.type === 'native_masque' ? 'masque' : '';
+export const protocolForNode = (node: Node) => node.type === 'native_hysteria' || node.type === 'native_shoes' ? 'hysteria2' : node.type === 'native_amneziawg' ? 'amneziawg' : node.type === 'native_masque' ? 'masque' : '';
 export const protocolLabel = (protocol: string) => ({ hysteria2: 'Hysteria2', amneziawg: 'AmneziaWG', masque: 'MASQUE' })[protocol] || protocol;
 export const userLabel = (user: User) => user.display_name || user.username;
 export const pendingConnection = (connection: Connection) => connection.pending || connection.desired_status !== connection.applied_status;
@@ -39,3 +39,5 @@ export const visibleConnections = (rows: ConnectionRow[], includeDeleted = false
 export function canCreateOnNode(node: Node, rows: ConnectionRow[], name: string) {
   return ['active', 'maintenance'].includes(node.status) && Boolean(protocolForNode(node)) && !rows.some(({ connection }) => connection.node_id === node.id && connection.name === name.trim() && connection.desired_status !== 'deleted');
 }
+
+export const nodeProtocolLabel = (node: Node) => node.type === 'native_shoes' ? 'Shoes (Hysteria2)' : protocolLabel(protocolForNode(node));
