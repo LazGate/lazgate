@@ -11,6 +11,8 @@ import pathlib
 import platform
 import re
 import signal
+import stat
+import tempfile
 import shlex
 import subprocess
 import sys
@@ -18,6 +20,7 @@ import time
 import uuid
 import lifecycle as life
 
+PANEL_VERSION = '/opt/lazgate/version'
 UPDATER_BINARY = '/opt/lazgate/bin/lazgate-updater'
 ROOT = '/var/lib/lazgate'
 WORK = ROOT + '/updates'
@@ -160,7 +163,6 @@ def marks(component):
             raise RuntimeError('unrecognized migration mark')
         label = component + '/' + name[:-5]
         path = mark_path(label)
-        import stat
         life.safe(path, False)
         info = os.lstat(path)
         if info.st_uid != 0 or info.st_gid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or not stat.S_ISREG(info.st_mode):
@@ -1198,6 +1200,37 @@ def execute_plan(directory):
         raise
 
 
+def publish_panel_version(version):
+    # The installer uses a root-owned 0600 file in a 0755 directory.
+    # life.atomic requires a private parent, unlike /opt/lazgate.
+    path = PANEL_VERSION
+    life.safe(path)
+    parent = os.path.dirname(path)
+    info = os.stat(parent)
+    if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise RuntimeError('unsafe panel directory')
+    if os.path.exists(path):
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+            raise RuntimeError('unsafe panel version file')
+    fd, pending = tempfile.mkstemp(prefix='.version-', dir=parent)
+    try:
+        with os.fdopen(fd, 'wb') as out:
+            out.write((version + '\n').encode('ascii'))
+            os.fchmod(out.fileno(), 0o600)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(pending, path)
+        directory_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        if os.path.exists(pending):
+            os.unlink(pending)
+
+
 def confirm(directory):
     state = read(directory + '/state.json')
     if state['state'] == 'success':
@@ -1246,6 +1279,10 @@ def confirm(directory):
         life.remove(ROOT + '/release-baselines/' + name + '.json')
     # Confirm runs under the host lock. Publish generation and success in one atomic save.
     generation = max((receipt.get('release_generation', 0) for _, receipt in successful_updates()), default=0) + 1
+    # The newly installed updater handles confirmation even when the previous
+    # release launched the update. A failed write must remain retryable.
+    if any(c['installed']['component'] == 'lazgate' for c in plan['components']):
+        publish_panel_version(plan['release']['version'])
     state.update(state='success', release=plan['release']['version'], release_generation=generation)
     save(directory + '/state.json', state)
 

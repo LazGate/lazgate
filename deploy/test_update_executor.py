@@ -635,6 +635,75 @@ class PreparationObservation(unittest.TestCase):
             self.assertEqual(ex.observe_executor('/fixture','id')['state'],'interrupted')
             journal.assert_called_once_with('/fixture');save.assert_called_once()
 
+class PanelVersion(unittest.TestCase):
+    setUp = Executor.setUp
+    state = Executor.state
+
+    def prepare(self, component='lazgate'):
+        self.marker = self.root / 'version'
+        self.marker.write_text('v1.0.0\n')
+        p = patch.object(ex, 'PANEL_VERSION', str(self.marker))
+        p.start()
+        self.addCleanup(p.stop)
+        self.plan['components'] = [{'installed': {'component': component}, 'target': {'version': 'v1.1.0'}}]
+        (self.work / 'plan.json').write_text(json.dumps(self.plan))
+        state = {'state': 'awaiting_confirmation', 'components': {component: {}}}
+        (self.work / 'state.json').write_text(json.dumps(state))
+
+    def test_failed_replace_and_repeated_confirmation(self):
+        self.prepare()
+        replace = os.replace
+        def fail_marker(src, dst):
+            if dst == str(self.marker):
+                raise OSError('marker write failed')
+            return replace(src, dst)
+        with patch.object(os, 'replace', side_effect=fail_marker):
+            with self.assertRaisesRegex(OSError, 'marker write failed'):
+                ex.confirm(str(self.work))
+        self.assertEqual(self.state()['state'], 'awaiting_confirmation')
+        self.assertEqual(self.marker.read_text(), 'v1.0.0\n')
+        self.assertFalse(list(self.root.glob('.version-*')))
+        ex.confirm(str(self.work))
+        self.assertEqual(self.state()['state'], 'success')
+        self.assertEqual(self.marker.read_text(), 'v1.1.0\n')
+        self.assertEqual(self.marker.stat().st_mode & 0o777, 0o600)
+        inode = self.marker.stat().st_ino
+        ex.confirm(str(self.work))
+        self.assertEqual(self.marker.stat().st_ino, inode)
+
+    def test_retry_after_version_written_before_success_saved(self):
+        self.prepare()
+        save = ex.save
+        def fail_success(path, state):
+            if state.get('state') == 'success':
+                raise OSError('receipt write failed')
+            return save(path, state)
+        with patch.object(ex, 'save', side_effect=fail_success):
+            with self.assertRaisesRegex(OSError, 'receipt write failed'):
+                ex.confirm(str(self.work))
+        self.assertEqual(self.state()['state'], 'awaiting_confirmation')
+        self.assertEqual(self.marker.read_text(), 'v1.1.0\n')
+        ex.confirm(str(self.work))
+        self.assertEqual(self.state()['state'], 'success')
+        self.assertEqual(self.marker.read_text(), 'v1.1.0\n')
+
+    def test_missing_marker_and_symlink(self):
+        self.prepare()
+        self.marker.unlink()
+        self.marker.symlink_to(self.binary)
+        with self.assertRaisesRegex(RuntimeError, 'symlink'):
+            ex.confirm(str(self.work))
+        self.assertEqual(self.binary.read_bytes(), b'old-binary')
+        self.marker.unlink()
+        ex.confirm(str(self.work))
+        self.assertEqual(self.marker.read_bytes(), b'v1.1.0\n')
+
+    def test_agent_confirmation_does_not_change_panel_version(self):
+        self.prepare('shoes-agent')
+        ex.confirm(str(self.work))
+        self.assertEqual(self.marker.read_text(), 'v1.0.0\n')
+
+
 class UpdaterReplacement(unittest.TestCase):
     setUp = Executor.setUp
     state = Executor.state
