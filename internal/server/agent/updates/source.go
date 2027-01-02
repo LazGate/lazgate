@@ -129,12 +129,21 @@ func (s Source) get(ctx context.Context, address string) ([]byte, error) {
 	}
 	return raw, nil
 }
+
+// Older panels request release.json and reject any new component.
+func manifestName(version string) string {
+	if n, err := Compare(version, "0.1.19"); err == nil && n > 0 {
+		return "release-v2.json"
+	}
+	return "release.json"
+}
+
 func (s Source) Release(ctx context.Context, version string) (Release, error) {
 	base, e := s.URL(version)
 	if e != nil {
 		return Release{}, e
 	}
-	raw, e := s.get(ctx, base+"/release.json")
+	raw, e := s.get(ctx, base+"/"+manifestName(version))
 	if e != nil {
 		return Release{}, e
 	}
@@ -192,7 +201,7 @@ func (s Source) Available(ctx context.Context) ([]string, error) {
 				continue
 			}
 			for _, a := range r.Assets {
-				if a.Name == "release.json" {
+				if a.Name == manifestName(r.Tag) {
 					out = append(out, r.Tag)
 					break
 				}

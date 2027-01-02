@@ -193,6 +193,9 @@ func (a *App) scheduleSettings(w http.ResponseWriter, r *http.Request, node mode
 	principal, _ := adminauth.PrincipalFromContext(r.Context())
 	payload.Initiator = principal.IdentityID
 	kind := "hysteria2.update"
+	if payload.Shoes != nil {
+		kind = "shoes.update"
+	}
 	if payload.Masque != nil {
 		kind = "masque.update"
 	}
@@ -209,6 +212,9 @@ func (a *App) scheduleSettings(w http.ResponseWriter, r *http.Request, node mode
 	}
 	if payload.Network != nil {
 		previousEndpoint := ""
+		if payload.PreviousShoes != nil {
+			previousEndpoint = payload.PreviousShoes.EndpointHost
+		}
 		if payload.PreviousMasque != nil {
 			previousEndpoint = payload.PreviousMasque.EndpointHost
 		}
@@ -225,7 +231,7 @@ func (a *App) scheduleSettings(w http.ResponseWriter, r *http.Request, node mode
 			return
 		}
 		if source, ok := a.store.(provisioning.NetworkSettingsStore); ok {
-			enabled := payload.PreviousMasque != nil && payload.PreviousMasque.OutgoingIPv6 || payload.PreviousAmnezia != nil && payload.PreviousAmnezia.OutgoingIPv6 || payload.PreviousHysteria != nil && hysteriasettings.OutgoingIPv6Enabled(*payload.PreviousHysteria)
+			enabled := payload.PreviousShoes != nil && payload.PreviousShoes.UseIPv6 || payload.PreviousMasque != nil && payload.PreviousMasque.OutgoingIPv6 || payload.PreviousAmnezia != nil && payload.PreviousAmnezia.OutgoingIPv6 || payload.PreviousHysteria != nil && hysteriasettings.OutgoingIPv6Enabled(*payload.PreviousHysteria)
 			payload.PreviousNetwork, err = agentnetwork.View(r.Context(), source, a.networkDNS(), node.ID, previousEndpoint, enabled)
 			if err != nil {
 				httpx.StoreError(w, err)
@@ -233,6 +239,9 @@ func (a *App) scheduleSettings(w http.ResponseWriter, r *http.Request, node mode
 			}
 		}
 		endpoint := ""
+		if payload.Shoes != nil {
+			endpoint = payload.Shoes.EndpointHost
+		}
 		if payload.Masque != nil {
 			endpoint = payload.Masque.EndpointHost
 		}
@@ -290,7 +299,7 @@ func (a *App) allowNodeChange(w http.ResponseWriter, r *http.Request, nodeID uti
 	}
 	active, activeErr := a.operations.ActiveOperation(r.Context(), nodeID)
 	err = activeErr
-	if err == nil && active.Kind == "release.vps" && active.State == "failed" && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/cleanup-vps") {
+	if err == nil && active.Kind == "release.vps" && active.State == "failed" && r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/cleanup-vps") || strings.HasSuffix(r.URL.Path, "/remove-vpn")) {
 		return true
 	}
 	if errors.Is(err, storageerrors.ErrNotFound) {
@@ -383,7 +392,7 @@ func (a *App) getNodeOperation(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if (strings.HasSuffix(op.Kind, ".install") || strings.HasSuffix(op.Kind, ".reinstall") && op.Kind != "cascade.reinstall") && op.Continuation.Available {
-		protocol := map[string]string{"hysteria2.install": "hysteria", "amneziawg.install": "amnezia", "masque.install": "masque"}[strings.Replace(op.Kind, ".reinstall", ".install", 1)]
+		protocol := map[string]string{"hysteria2.install": "hysteria", "amneziawg.install": "amnezia", "masque.install": "masque", "shoes.install": "shoes"}[strings.Replace(op.Kind, ".reinstall", ".install", 1)]
 		if protocol != "" {
 			op.InputSettingsURL = "/nodes/install/" + protocol + "?installation=" + op.ID.String()
 		}
@@ -420,6 +429,15 @@ func (a *App) getOperationDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	if draft.Amnezia != nil {
 		writeNetworkView(w, AmneziaSettingsItem(*draft.Amnezia), draft.Network)
+		return
+	}
+	if draft.Shoes != nil {
+		view, e := shoesSettingsView(*draft.Shoes)
+		if e != nil {
+			httpx.StoreError(w, e)
+			return
+		}
+		writeNetworkView(w, view, draft.Network)
 		return
 	}
 	if draft.Masque != nil {

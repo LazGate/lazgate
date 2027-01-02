@@ -40,7 +40,7 @@ func (a *App) nodeAddresses(w http.ResponseWriter, r *http.Request, id util.UUID
 		httpx.StoreError(w, err)
 		return
 	}
-	if node.Status != model.StatusActive || node.Type != model.NodeTypeNativeHy2 && node.Type != model.NodeTypeNativeAmneziaWG {
+	if node.Status != model.StatusActive || node.Type != model.NodeTypeNativeShoes && node.Type != model.NodeTypeNativeHy2 && node.Type != model.NodeTypeNativeAmneziaWG {
 		httpx.Error(w, 409, "Настройки недоступны для этого сервера")
 		return
 	}
@@ -49,7 +49,19 @@ func (a *App) nodeAddresses(w http.ResponseWriter, r *http.Request, id util.UUID
 	}
 	p := operations.SettingsUpdate{NodeID: id}
 	endpoint, enabled := "", false
-	if node.Type == model.NodeTypeNativeHy2 {
+	if node.Type == model.NodeTypeNativeShoes {
+		c, e := a.store.GetHysteria2NodeConfig(id)
+		if e != nil {
+			httpx.StoreError(w, e)
+			return
+		}
+		prev := c
+		c.ConfigVersionMS = max(time.Now().UnixMilli(), c.ConfigVersionMS+1)
+		c.ConfigErrorID = util.UUID{}
+		c.UpdatedAt = time.Now().UTC()
+		p.Shoes, p.PreviousShoes = &c, &prev
+		endpoint, enabled = c.EndpointHost, c.UseIPv6
+	} else if node.Type == model.NodeTypeNativeHy2 {
 		c, e := a.store.GetHysteria2NodeConfig(id)
 		if e != nil {
 			httpx.StoreError(w, e)

@@ -9,16 +9,18 @@ import (
 
 	hyconfig "laz/internal/common/protocol/hysteria/config"
 	masqueconfig "laz/internal/common/protocol/masque/config"
+	shoesconfig "laz/internal/common/protocol/shoes/config"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/common/cascade"
 	"laz/internal/server/agent/operations"
 	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/common/ddns"
 	"laz/internal/server/common/model"
 	store "laz/internal/server/storage"
 )
 
 func TestPreflightReadOnlyAllProtocols(t *testing.T) {
-	for _, kind := range []model.NodeType{model.NodeTypeNativeHy2, model.NodeTypeNativeAmneziaWG, model.NodeTypeNativeMasque} {
+	for _, kind := range []model.NodeType{model.NodeTypeNativeShoes, model.NodeTypeNativeHy2, model.NodeTypeNativeAmneziaWG, model.NodeTypeNativeMasque} {
 		t.Run(string(kind), func(t *testing.T) {
 			st, err := store.OpenSQLite(t.TempDir() + "/db")
 			if err != nil {
@@ -31,6 +33,11 @@ func TestPreflightReadOnlyAllProtocols(t *testing.T) {
 			}
 			p := operations.SettingsUpdate{NodeID: node.ID, Network: &provisioning.NetworkSettings{OutgoingIPv6: provisioning.IPv6Auto}}
 			switch kind {
+			case model.NodeTypeNativeShoes:
+				cfg := shoesconfig.Defaults()
+				raw, _ := json.Marshal(cfg)
+				p.Shoes = &model.Hysteria2NodeConfig{EndpointHost: "vpn.example.com", EndpointPort: int(cfg.Port), SettingsJSON: string(raw)}
+
 			case model.NodeTypeNativeHy2:
 				raw, _ := json.Marshal(hyconfig.Defaults())
 				p.Hysteria = &model.Hysteria2NodeConfig{EndpointHost: "vpn.example.com", SettingsJSON: string(raw)}
@@ -103,5 +110,54 @@ func TestExitCompatibilityAllowsCoordinatedPortChange(t *testing.T) {
 	after.EndpointPort = 8443
 	if err = s.Compatibility(p, state); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestShoesManualDomainPreflight(t *testing.T) {
+	st, err := store.OpenSQLite(t.TempDir() + "/db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	n, err := st.CreateNode(model.Node{Name: "fixture", Type: model.NodeTypeNativeShoes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.CreateNodeInstance(model.NodeInstance{NodeID: n.ID, Host: "192.0.2.1"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := shoesconfig.Defaults()
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := model.Hysteria2NodeConfig{NodeID: n.ID, EndpointHost: "old.example.org", EndpointPort: int(cfg.Port), SettingsJSON: string(raw)}
+	for _, tc := range []struct {
+		name, answer     string
+		ddns, lookup, ok bool
+	}{
+		{"old.example.org", "", false, false, true},
+		{"new.example.org", "192.0.2.1", false, true, true},
+		{"new.example.org", "192.0.2.2", false, true, false},
+		{"new.example.org", "", true, false, true},
+	} {
+		next := old
+		next.EndpointHost = tc.name
+		p := operations.SettingsUpdate{NodeID: n.ID, Shoes: &next, PreviousShoes: &old}
+		if tc.ddns {
+			p.Network = &provisioning.NetworkSettings{DDNS: &ddns.Installation{}}
+		}
+		called := false
+		svc := Service{Store: st, Inspect: func(context.Context, util.UUID, model.NodeType) error { return nil }, LookupHost: func(_ context.Context, name string) ([]string, error) {
+			if name != tc.name {
+				t.Fatal(name)
+			}
+			called = true
+			return []string{tc.answer}, nil
+		}}
+		r := svc.Execute(t.Context(), p)
+		if r.OK != tc.ok || called != tc.lookup {
+			t.Fatalf("%+v: %v, DNS lookup=%t", tc, r.Checks, called)
+		}
 	}
 }

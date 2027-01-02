@@ -70,6 +70,10 @@ func (h Handler) HandleHeartbeat(id agentprotocol.TelemetryIdentity, heartbeat *
 		ProtocolVersion:           heartbeat.GetProtocolVersion(),
 		ServiceStatus:             heartbeat.GetRuntimeStatus(),
 	}
+	if cert := heartbeat.GetCertificate(); cert != nil {
+		runtime.CertificateExpiresAt = cert.ExpiresAtUnix
+		runtime.CertificateCollectionFailed = cert.CollectionFailed
+	}
 	_ = h.store.UpsertNodeRuntime(runtime)
 	if after != nil {
 		after()

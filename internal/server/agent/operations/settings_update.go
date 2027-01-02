@@ -36,6 +36,8 @@ const (
 var SettingsSteps = []string{SettingsCheck, SettingsNetwork, SettingsDNS, SettingsDNSWait, SettingsCascadePrepare, SettingsFirewall, SettingsApply, SettingsTunnelApply, SettingsTunnelVerify, SettingsRoutingFirewall, SettingsRoutingApply, SettingsRoutingVerify, SettingsCleanup, SettingsPublish, SettingsCascadeCleanup, SettingsRollback}
 
 type SettingsUpdate struct {
+	Shoes                *model.Hysteria2NodeConfig    `json:"shoes,omitempty"`
+	PreviousShoes        *model.Hysteria2NodeConfig    `json:"previous_shoes,omitempty"`
 	FirewallPrepared     bool                          `json:"firewall_prepared,omitempty"`
 	ResolvedOutgoingIPv6 *bool                         `json:"resolved_outgoing_ipv6,omitempty"`
 	PreviousAddresses    *AddressChange                `json:"previous_addresses,omitempty"`
@@ -487,10 +489,10 @@ func (h SettingsUpdateHandler) Handle(ctx context.Context, msg queue.Message) (R
 			}
 		case SettingsApply, SettingsPublish:
 			if next != SettingsApply {
-				result.ConfigurationEvidence = map[string]any{"applied": ProtocolConfiguration(p.Hysteria, p.Amnezia, p.Masque)}
+				result.ConfigurationEvidence = map[string]any{"applied": p.evidence(false)}
 			}
 		case SettingsRollback:
-			result.ConfigurationEvidence = map[string]any{"restored": ProtocolConfiguration(p.PreviousHysteria, p.PreviousAmnezia, p.PreviousMasque)}
+			result.ConfigurationEvidence = map[string]any{"restored": p.evidence(true)}
 		}
 	}
 	result.Events = []model.Event{{

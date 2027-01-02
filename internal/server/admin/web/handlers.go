@@ -12,8 +12,10 @@ import (
 	"time"
 
 	adminauthsvc "laz/internal/server/admin"
+	agentshoes "laz/internal/server/agent/shoes"
 
 	agentprotocol "laz/internal/server/agent/common"
+	"laz/internal/server/agent/common/cascade"
 
 	agenthysteria "laz/internal/server/agent/hysteria"
 
@@ -613,12 +615,32 @@ func (a *App) uninstallHysteria2Node(w http.ResponseWriter, r *http.Request, nod
 	msg := agenthysteria.NewHysteriaUninstallMessage(operationID, state)
 	kind := "vpn.cleanup"
 	scheduled := "Очистка VPS запланирована. Регистрация ноды будет сохранена."
-	if strings.HasSuffix(r.URL.Path, "/adopt-uninstall") {
+	var locks []util.UUID
+	if strings.HasSuffix(r.URL.Path, "/remove-vpn") {
+		st, ok := a.store.(cascade.Store)
+		if !ok {
+			httpx.Error(w, 503, "Cascade storage unavailable")
+			return
+		}
+		topology, e := st.CascadeState(r.Context())
+		if e != nil {
+			httpx.StoreError(w, e)
+			return
+		}
+		plan, e := topology.PlanRemoval(nodeID)
+		if e != nil {
+			httpx.Error(w, http.StatusConflict, e.Error())
+			return
+		}
+		locks = topology.OperationNodes(nodeID)
+		msg = agenthysteria.NewVPNRemovalMessage(operationID, state, plan)
+		scheduled = "Запланировано удаление VPN и сервера из панели."
+	} else if strings.HasSuffix(r.URL.Path, "/adopt-uninstall") {
 		msg = agenthysteria.NewUninstallAdoptionMessage(operationID, state)
 		kind = "vpn.cleanup.adopt"
 		scheduled = "Запланирована проверка происхождения установки. Удаление не выполняется."
 	}
-	if !a.startOperation(w, r, workqueue.Operation{ID: operationID, NodeID: nodeID, NodeName: state.Node.Name, Kind: kind}, "node:"+nodeID.String(), msg) {
+	if !a.startOperation(w, r, workqueue.Operation{ID: operationID, NodeID: nodeID, NodeName: state.Node.Name, Kind: kind, LockNodeIDs: locks}, "node:"+nodeID.String(), msg) {
 		return
 	}
 	a.recordAudit(r, auditsvc.Event{
@@ -675,6 +697,14 @@ func (a *App) nodeSubroutes(w http.ResponseWriter, r *http.Request) {
 		a.hysteriaSettings(w, r, id)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "linux-settings" {
+		a.linuxSettings(w, r, id)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "shoes-settings" {
+		a.shoesSettings(w, r, id)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "masque-settings" {
 		a.masqueSettings(w, r, id)
 		return
@@ -688,7 +718,7 @@ func (a *App) nodeSubroutes(w http.ResponseWriter, r *http.Request) {
 		a.createNodeCommand(w, r, id)
 		return
 	}
-	if len(parts) == 2 && (parts[1] == "uninstall-hysteria2" || parts[1] == "cleanup-vps" || parts[1] == "adopt-uninstall") {
+	if len(parts) == 2 && (parts[1] == "remove-vpn" || parts[1] == "uninstall-hysteria2" || parts[1] == "cleanup-vps" || parts[1] == "adopt-uninstall") {
 		a.uninstallHysteria2Node(w, r, id)
 		return
 	}
@@ -809,6 +839,11 @@ func (a *App) nodeSection(w http.ResponseWriter, r *http.Request, nodeID util.UU
 		"runtime": map[string]any{"agent_status": runtime.AgentStatus, "service_status": runtime.ServiceStatus, "last_heartbeat_at": jsonTime(runtime.LastHeartbeatAt), "agent_version": runtime.AgentVersion, "protocol_version": runtime.ProtocolVersion},
 		"totals":  map[string]any{"tx_bytes": usage.TXBytes, "rx_bytes": usage.RXBytes, "total_bytes": usage.TXBytes + usage.RXBytes, "active_connection_count": len(activeConnections)},
 	}
+	if node.Type == model.NodeTypeNativeShoes {
+		info := response["runtime"].(map[string]any)
+		info["certificate_status"] = runtime.CertificateStatus(time.Now())
+		info["certificate_expires_at"] = runtime.CertificateExpiresAt
+	}
 	if a.operations != nil {
 		op, err := a.operations.ActiveOperation(r.Context(), nodeID)
 		if err == nil {
@@ -847,19 +882,33 @@ func (a *App) createNodeCommand(w http.ResponseWriter, r *http.Request, nodeID u
 		if !a.allowNodeCommand(w, r, nodeID) {
 			return
 		}
-		if node.Type == model.NodeTypeNativeHy2 || (node.Type == model.NodeTypeNativeAmneziaWG || node.Type == model.NodeTypeNativeMasque) && command == protocol.CollectLogs {
+		if node.Type == model.NodeTypeNativeHy2 || (node.Type == model.NodeTypeNativeAmneziaWG || node.Type == model.NodeTypeNativeMasque || node.Type == model.NodeTypeNativeShoes) && command == protocol.CollectLogs {
 			a.serveDiagnostic(w, r, node, command)
 			return
 		}
+	case agentshoes.UpdateFork:
+		if _, ok := adminauthsvc.Authorize(r.Context(), adminauthsvc.PermissionSettingsWrite); !ok {
+			httpx.Error(w, 403, "Forbidden")
+			return
+		}
+		if node.Type != model.NodeTypeNativeShoes || node.Status != model.StatusActive || a.shoesInstall == nil || agentshoes.ValidateSource(a.shoesInstall.ReleaseBase) != nil {
+			httpx.Error(w, 409, "Invalid Shoes release source")
+			return
+		}
+		a.scheduleRestart(w, r, node, agentshoes.UpdateFork, command)
+		return
 	case protocol.RestartVPN:
 		kind := "hysteria2.restart"
+		if node.Type == model.NodeTypeNativeShoes {
+			kind = "shoes.restart"
+		}
 		if node.Type == model.NodeTypeNativeAmneziaWG {
 			kind = "amneziawg.restart"
 		}
 		if node.Type == model.NodeTypeNativeMasque {
 			kind = "masque.restart"
 		}
-		if node.Type == model.NodeTypeNativeHy2 || node.Type == model.NodeTypeNativeAmneziaWG || node.Type == model.NodeTypeNativeMasque {
+		if node.Type == model.NodeTypeNativeHy2 || node.Type == model.NodeTypeNativeAmneziaWG || node.Type == model.NodeTypeNativeMasque || node.Type == model.NodeTypeNativeShoes {
 			a.scheduleRestart(w, r, node, kind, command)
 			return
 		}

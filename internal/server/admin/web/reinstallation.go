@@ -14,6 +14,7 @@ import (
 	"laz/internal/server/agent/masque"
 	"laz/internal/server/agent/operations"
 	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/agent/shoes"
 	auditsvc "laz/internal/server/common/audit"
 	"laz/internal/server/common/model"
 	"laz/internal/server/common/storageerrors"
@@ -39,6 +40,11 @@ func reinstallationMessage(id, initiator util.UUID, kind string, saved queue.Mes
 		target, err = amnezia.InstallationCleanupTarget(seed)
 		if err == nil {
 			replacement, next, err = amnezia.ReinstallationSeed(id, initiator, seed)
+		}
+	case "shoes.install":
+		target, err = shoes.InstallationCleanupTarget(seed)
+		if err == nil {
+			replacement, next, err = shoes.ReinstallationSeed(id, initiator, seed)
 		}
 	case "masque.install":
 		target, err = masque.InstallationCleanupTarget(seed)
@@ -126,6 +132,8 @@ func (a *App) reinstallOperation(w http.ResponseWriter, r *http.Request) {
 				return a.awgInstall.RefreshInstallationSeed(seed)
 			case "masque.install":
 				return a.masqueInstall.RefreshInstallationSeed(seed)
+			case "shoes.install":
+				return a.shoesInstall.RefreshInstallationSeed(seed)
 			}
 			return nil, errors.New("unsupported installation")
 		})

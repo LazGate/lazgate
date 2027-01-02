@@ -49,7 +49,7 @@ func (a *App) amneziaSettings(w http.ResponseWriter, r *http.Request, nodeID uti
 		return
 	}
 	input := request.Input
-	input.EndpointHost, err = a.networkEndpoint(r, request.Network, input.EndpointHost)
+	input.EndpointHost, err = a.networkEndpoint(r, nodeID, request.Network, input.EndpointHost)
 	if err != nil {
 		httpx.Error(w, 400, err.Error())
 		return

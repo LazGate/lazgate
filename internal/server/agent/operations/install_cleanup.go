@@ -29,7 +29,7 @@ type InstallationCleanupControl interface {
 // InstallationCleanupSeed unwraps the existing bootstrap/system stages without
 // executing them. Protocol-specific state decoding remains in its adapter.
 func InstallationCleanupSeed(m queue.Message, kind string) (json.RawMessage, *provisioning.SSHConfig, error) {
-	prefix := map[string]string{"hysteria2.install": "hysteria", "amneziawg.install": "awg", "masque.install": "masque"}[kind]
+	prefix := map[string]string{"hysteria2.install": "hysteria", "amneziawg.install": "awg", "shoes.install": "shoes", "masque.install": "masque"}[kind]
 	if prefix == "" {
 		return nil, nil, errors.New("unsupported installation")
 	}
@@ -52,7 +52,7 @@ func InstallationCleanupSeed(m queue.Message, kind string) (json.RawMessage, *pr
 		job.Access.Trust = nil
 		return job.Seed, &job.Access, nil
 	}
-	if prefix == "masque" {
+	if prefix == "shoes" || prefix == "masque" {
 		return m.Payload, nil, nil
 	}
 	var envelope struct {

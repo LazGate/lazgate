@@ -72,10 +72,9 @@ func (h ReinstallationHandler) run(ctx context.Context, access provisioning.SSHC
 		return err
 	}
 	defer conn.Close()
-	if access.User != "root" {
-		script = "sudo -n sh -s <<'LAZGATE_REINSTALL'\n" + script + "\nLAZGATE_REINSTALL\n"
-	}
-	_, err = provisioning.RunSSH(ctx, conn, script)
+	// Preserve the shared host lock held by RunSSH. A second sudo closes
+	// descriptor 7 and makes OwnBootstrap wait on its own parent.
+	_, err = provisioning.RunPrivilegedSSH(ctx, conn, script)
 	return err
 }
 func (h ReinstallationHandler) Handle(ctx context.Context, m queue.Message) (Result, error) {
@@ -134,7 +133,7 @@ func (h ReinstallationHandler) Handle(ctx context.Context, m queue.Message) (Res
 		if e != nil {
 			return Result{}, e
 		}
-		guards := map[string]string{"hysteria2.install": "test ! -e /etc/hysteria/config.yaml\n! command -v hysteria", "amneziawg.install": "test ! -e /etc/amnezia/amneziawg/awg0.conf\n! ip link show awg0 >/dev/null 2>&1", "masque.install": "test ! -e /etc/masque\n! command -v laz-masque-server"}
+		guards := map[string]string{"shoes.install": "test ! -e /etc/shoes\n! command -v shoes", "hysteria2.install": "test ! -e /etc/hysteria/config.yaml\n! command -v hysteria", "amneziawg.install": "test ! -e /etc/amnezia/amneziawg/awg0.conf\n! ip link show awg0 >/dev/null 2>&1", "masque.install": "test ! -e /etc/masque\n! command -v laz-masque-server"}
 		guard, ok := guards[p.Kind]
 		if !ok {
 			return Result{}, errors.New("unsupported reinstallation protocol")
@@ -146,7 +145,7 @@ func (h ReinstallationHandler) Handle(ctx context.Context, m queue.Message) (Res
 		if p.Restart != nil && p.Restart.AccessPrepared {
 			script = "test \"$(id -u)\" = 0"
 		}
-		err = h.run(ctx, p.Access, script)
+		err = h.run(ctx, p.Access, provisioning.ArchitectureCheck+script)
 		if err == nil {
 			p.Access = provisioning.SSHConfig{Host: p.Target.Instance.Host, Port: p.Target.Instance.SSHPort, User: user, PrivateKey: p.Target.Instance.SSHKey}
 			err = h.run(ctx, p.Access, "test \"$(id -u)\" = 0") // A separate, newly authenticated connection.

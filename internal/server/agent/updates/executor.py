@@ -28,6 +28,7 @@ LAYOUT = {
     'lazgate': ('/opt/lazgate/bin/laz', 'lazgate.service', None),
     'hysteria-agent': ('/usr/local/bin/lazgate-hysteria-agent', 'lazgate-hysteria-agent.service', 'hysteria'),
     'amnezia-agent': ('/usr/local/bin/lazgate-amnezia-agent', 'lazgate-amnezia-agent.service', 'amnezia'),
+    'shoes-agent': ('/usr/local/bin/lazgate-shoes-agent','lazgate-shoes-agent.service','shoes'),
     'masque-agent': ('/usr/local/bin/lazgate-masque-agent', 'lazgate-masque-agent.service', 'masque'),
     'hysteria-cascade': ('/usr/local/bin/lazgate-hysteria-agent', 'hysteria-server.service', 'hysteria'),
     'cascade': ('/usr/local/bin/lazgate-cascade-utils', 'lazgate-cascade-routing.service', 'cascade'),
@@ -376,6 +377,7 @@ def inventory(ignore=None, previous_ufw=None, activation_id=None):
             'hysteria-agent': [HYSTERIA_CONFIG,HYSTERIA_CLIENT,HYSTERIA_DROPIN],
             'hysteria-cascade': [HYSTERIA_CONFIG,HYSTERIA_CLIENT,HYSTERIA_DROPIN],
             'amnezia-agent': ['/etc/amnezia/amneziawg/awg0.conf','/etc/lazgate-amnezia-agent/cascade-routing.json'],
+            'shoes-agent': ['/etc/shoes/config.yaml'],
             'masque-agent': ['/etc/masque/masque.toml','/etc/lazgate-masque-agent/cascade-routing.json'],
         }.get(component,[])
         evidence[component]['vpn_configuration'] = {}
@@ -968,7 +970,9 @@ def validate_binary(directory, artifact, arch, version):
     binary = checked_artifact(directory, artifact)
     with open(binary, 'rb') as stream:
         header = stream.read(20)
-    machine = 62 if arch == 'amd64' else 183
+    if arch != 'amd64':
+        raise RuntimeError('unsupported host architecture')
+    machine = 62  # ELF EM_X86_64
     if len(header) < 20 or header[:5] != b'\x7fELF\x02' or header[5] != 1 or int.from_bytes(header[18:20], 'little') != machine:
         raise RuntimeError('wrong ELF architecture: ' + artifact['name'])
     os.chmod(binary, 0o700)

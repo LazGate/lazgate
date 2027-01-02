@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"laz/internal/common/protocol/masque/config"
+	shoesconfig "laz/internal/common/protocol/shoes/config"
 	awgsettings "laz/internal/server/agent/amnezia/settings"
 	hysettings "laz/internal/server/agent/hysteria/settings"
 	"laz/internal/server/agent/operations"
@@ -19,6 +20,27 @@ func (s Service) ports(ctx context.Context, r *Report, p operations.SettingsUpda
 	}
 	plan := Installation{Name: node.Name, AllowedPorts: map[string]map[int]bool{"tcp": {}, "udp": {}}}
 	switch {
+	case p.Shoes != nil:
+		old, e := s.Store.GetHysteria2NodeConfig(p.NodeID)
+		if e != nil {
+			return
+		}
+		before, e := shoesconfig.Decode([]byte(old.SettingsJSON))
+		if e != nil {
+			return
+		}
+		next, e := shoesconfig.Decode([]byte(p.Shoes.SettingsJSON))
+		if e != nil {
+			return
+		}
+		plan.Ports = ShoesPorts(next, true)
+		for _, port := range ShoesPorts(before, true) {
+			plan.AllowedPorts[port.Protocol][port.Number] = true
+		}
+		plan.ValidatePort = func(index, port int) error {
+			_, e := ShoesPort(next, plan.Ports[index].Field, port)
+			return e
+		}
 	case p.Hysteria != nil:
 		old, e := s.Store.GetHysteria2NodeConfig(p.NodeID)
 		if e != nil {

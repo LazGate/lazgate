@@ -21,6 +21,7 @@ import (
 	amneziaproto "laz/generated/nodeproto/amnezia"
 	hysteriaproto "laz/generated/nodeproto/hysteria"
 	masqueproto "laz/generated/nodeproto/masque"
+	shoesproto "laz/generated/nodeproto/shoes"
 	transportstore "laz/internal/common/queue"
 
 	"laz/internal/common/diagnostics"
@@ -144,7 +145,7 @@ func run(ctx context.Context, cfg config.Config) error {
 	srv, err := server.New(server.Config{
 		SystemInfo:    systemInfo(cfg, startedAt),
 		PublicBaseURL: cfg.PublicBaseURL, AgentGRPCTarget: cfg.AgentGRPCTarget,
-		AgentDownloadBase: cfg.AgentDownloadBase, WebPrefix: cfg.WebPrefix, SecretKey: cfg.SecretKey,
+		AgentDownloadBase: cfg.AgentDownloadBase, ShoesReleaseBase: cfg.ShoesReleaseBase, WebPrefix: cfg.WebPrefix, SecretKey: cfg.SecretKey,
 	}, server.Dependencies{Store: st, Transport: transport, Events: eventStore, Completer: eventStore, Tasks: backgroundTasks})
 	if err != nil {
 		return fmt.Errorf("create server: %w", err)
@@ -419,6 +420,7 @@ func newAgentGRPC(cfg config.Config, srv *server.Server) (*grpc.Server, net.List
 	options := append(agentcommon.GRPCResourceOptions(), grpc.Creds(credentials.NewTLS(tlsConfig)))
 	grpcServer := grpc.NewServer(options...)
 	hysteriaproto.RegisterAgentServer(grpcServer, srv.HysteriaAgent())
+	shoesproto.RegisterAgentServer(grpcServer, srv.ShoesAgent())
 	masqueproto.RegisterAgentServer(grpcServer, srv.MasqueAgent())
 	amneziaproto.RegisterAgentServer(grpcServer, srv.AmneziaAgent())
 	log.Printf("laz agent grpc listening on %s", cfg.AgentGRPCAddr)

@@ -47,12 +47,12 @@ func (s *Service) ReinstallationPlans(ctx context.Context, node, id util.UUID) (
 		if !involved || source.ID.IsZero() {
 			continue
 		}
-		v.Hysteria = source.Type == model.NodeTypeNativeHy2
+		v.Hysteria = source.Type == model.NodeTypeNativeShoes || source.Type == model.NodeTypeNativeHy2
 		raw, e := json.Marshal(v)
 		if e != nil {
 			return nil, e
 		}
-		p := operations.CascadeUpdate{OperationID: id.Derive("reinstall:" + link.ID.String()), NodeID: source.ID, ExecutionNodeID: source.ID, Reapply: true, UpdateTunnel: true, UpdateRouting: true, Plan: domain.Plan{Link: link, Membership: selected}, Previous: &selected, Snapshot: raw, DeadlineMS: time.Now().Add(operations.SettingsStepLifetime).UnixMilli()}
+		p := operations.CascadeUpdate{Shoes: source.Type == model.NodeTypeNativeShoes, OperationID: id.Derive("reinstall:" + link.ID.String()), NodeID: source.ID, ExecutionNodeID: source.ID, Reapply: true, UpdateTunnel: true, UpdateRouting: true, Plan: domain.Plan{Link: link, Membership: selected}, Previous: &selected, Snapshot: raw, DeadlineMS: time.Now().Add(operations.SettingsStepLifetime).UnixMilli()}
 		if err = s.planDelivery(&p, v); err != nil {
 			return nil, err
 		}

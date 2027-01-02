@@ -14,6 +14,7 @@ import (
 	hyconfig "laz/internal/common/protocol/hysteria/config"
 	hyweb "laz/internal/common/protocol/hysteria/web"
 	masqueconfig "laz/internal/common/protocol/masque/config"
+	shoesconfig "laz/internal/common/protocol/shoes/config"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/common/cascade"
 	hysettings "laz/internal/server/agent/hysteria/settings"
@@ -59,6 +60,7 @@ func (r Report) Failure() string {
 }
 
 type Service struct {
+	LookupHost     func(context.Context, string) ([]string, error)
 	Store          Store
 	PrepareNetwork func(context.Context, *operations.SettingsUpdate) (string, error)
 	Inspect        func(context.Context, util.UUID, model.NodeType) error
@@ -163,6 +165,8 @@ func (s Service) Execute(ctx context.Context, p operations.SettingsUpdate) Repor
 		}
 		script := "set -eu\n"
 		switch n.Type {
+		case model.NodeTypeNativeShoes:
+			script += "command -v shoes >/dev/null\ntest -r /etc/shoes/config.yaml\n"
 		case model.NodeTypeNativeHy2:
 			script += "command -v hysteria >/dev/null\ncat /etc/hysteria/config.yaml\n"
 			if id != p.NodeID {
@@ -194,6 +198,13 @@ func (s Service) Execute(ctx context.Context, p operations.SettingsUpdate) Repor
 		}
 	}
 	add("configuration", "Итоговая конфигурация", "", s.configuration(p, state, current))
+	if p.Shoes != nil && p.PreviousShoes != nil && p.Shoes.EndpointHost != p.PreviousShoes.EndpointHost && p.AddressChange == nil && (p.Network == nil || p.Network.DDNS == nil) && util.PublicDomain(p.Shoes.EndpointHost) {
+		instance, e := s.Store.GetActiveNodeInstance(p.NodeID)
+		if e == nil {
+			_, e = provisioning.CheckEndpointDomain(ctx, p.Shoes.EndpointHost, instance.Host, s.LookupHost)
+		}
+		add("domain", "Домен указывает на сервер", "", e)
+	}
 	s.ports(ctx, &r, p)
 	return r
 }
@@ -276,6 +287,16 @@ func (e *subnetOverlap) Error() string {
 }
 
 func (s Service) configuration(p operations.SettingsUpdate, state cascade.State, current string) error {
+	if p.Shoes != nil {
+		v, e := shoesconfig.Decode([]byte(p.Shoes.SettingsJSON))
+		if e != nil {
+			return e
+		}
+		if !util.PublicDomain(p.Shoes.EndpointHost) || int(v.Port) != p.Shoes.EndpointPort {
+			return errors.New("invalid Shoes endpoint")
+		}
+		return nil
+	}
 	if p.Hysteria != nil {
 		var values map[string]any
 		if current == "" {

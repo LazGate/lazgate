@@ -54,7 +54,7 @@ func (s *Store) startInstallationCleanup(ctx context.Context, source, id, initia
 		}
 		kind = strings.TrimSuffix(kind, ".reinstall") + ".install"
 	}
-	if kind != "hysteria2.install" && kind != "amneziawg.install" && kind != "masque.install" {
+	if kind != "hysteria2.install" && kind != "amneziawg.install" && kind != "shoes.install" && kind != "masque.install" {
 		return errors.New("not a VPN installation operation")
 	}
 	if state != "failed" && state != "expired" && state != "cancelled" && !(reinstall && state == "done") {
@@ -168,7 +168,7 @@ func (s *Store) reinstallationCapability(ctx context.Context, tx *sql.Tx, op ope
 	if strings.HasSuffix(kind, ".reinstall") {
 		kind = strings.TrimSuffix(kind, ".reinstall") + ".install"
 	}
-	if kind != "hysteria2.install" && kind != "amneziawg.install" && kind != "masque.install" {
+	if kind != "hysteria2.install" && kind != "amneziawg.install" && kind != "shoes.install" && kind != "masque.install" {
 		return deny
 	}
 	if op.State != "failed" && op.State != "expired" && op.State != "cancelled" && op.State != "done" {

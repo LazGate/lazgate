@@ -29,7 +29,7 @@ func TestLocalLaunchUsesConfiguredMirrorForDescriptorAndArtifacts(t *testing.T) 
 		Components: map[updates.Component]updates.ComponentRelease{updates.LazGate: {Version: "1.1.0", Steps: []updates.Migration{}, Stops: []string{"lazgate.service", "lazgate-updater.service"}, Sources: versions, Migrations: artifact, Binaries: map[string]updates.Artifact{"amd64": artifact}, UpdaterBinaries: map[string]updates.Artifact{"amd64": artifact}, Baselines: map[string][]string{"1.0.0": {}}}},
 		Order:      []updates.Step{{Component: updates.LazGate, Action: "replace-updater"}, {Component: updates.LazGate, Action: "replace"}}}
 	mirror := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/download/v1.1.0/release.json" {
+		if r.URL.Path != "/download/v1.1.0/release-v2.json" {
 			http.NotFound(w, r)
 			return
 		}

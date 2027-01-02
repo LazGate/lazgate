@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"laz/internal/common/util"
 	"laz/internal/server/common/model"
@@ -47,7 +48,12 @@ func (s *SecureStore) EnsureCascadeUser(ctx context.Context, id util.UUID) (mode
 
 // Preserve ownership of historical transit traffic after the last link is gone.
 func (s *SQLStore) RetireCascadeUser(ctx context.Context, id util.UUID) error {
-	_, err := s.db.ExecContext(ctx, s.rebind(`update users set status='deleted',updated_at=? where id=? and "system_user"=1 and not exists(select 1 from cascade_links where user_id=?) and not exists(select 1 from connections where user_id=? and desired_status<>'deleted')`), s.sqlArgs(ts(now()), id, id, id)...)
+	return s.retireCascadeUser(ctx, s.db, id)
+}
+func (s *SQLStore) retireCascadeUser(ctx context.Context, q interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, id util.UUID) error {
+	_, err := q.ExecContext(ctx, s.rebind(`update users set status='deleted',updated_at=? where id=? and "system_user"=1 and not exists(select 1 from cascade_links where user_id=?) and not exists(select 1 from connections where user_id=? and desired_status<>'deleted')`), s.sqlArgs(ts(now()), id, id, id)...)
 	return err
 }
 func (s *SecureStore) RetireCascadeUser(ctx context.Context, id util.UUID) error {

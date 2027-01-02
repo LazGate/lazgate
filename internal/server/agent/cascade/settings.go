@@ -43,8 +43,16 @@ func (s *Service) PrepareSettings(ctx context.Context, p *operations.SettingsUpd
 		if !entryChanged && link.ExitNodeID != p.NodeID {
 			continue
 		}
+		// Shoes renders the active link in the primary YAML update. Re-dispatching
+		// the stored entry here would overwrite that new configuration.
+		if entryChanged && p.Shoes != nil {
+			continue
+		}
 		tunnel, routing := false, entryChanged
 		if link.ExitNodeID == p.NodeID {
+			if a, b := p.Shoes, p.PreviousShoes; a != nil && b != nil {
+				tunnel = a.EndpointHost != b.EndpointHost || a.EndpointPort != b.EndpointPort || a.ObfsEnabled != b.ObfsEnabled || a.ObfsPassword != b.ObfsPassword || a.SettingsJSON != b.SettingsJSON
+			}
 			if p.Hysteria != nil && p.PreviousHysteria != nil {
 				material, e := s.Store.GetHysteria2ConnectionMaterial(link.ConnectionID)
 				if e != nil {
@@ -97,14 +105,17 @@ func (s *Service) PrepareSettings(ctx context.Context, p *operations.SettingsUpd
 		if source.ID.IsZero() {
 			continue
 		}
-		v.Hysteria = source.Type == model.NodeTypeNativeHy2
+		v.Hysteria = source.Type == model.NodeTypeNativeShoes || source.Type == model.NodeTypeNativeHy2
 		raw, e := json.Marshal(v)
 		if e != nil {
 			return e
 		}
-		job := operations.CascadeUpdate{OperationID: p.RecoveryID().Derive("cascade:" + link.ID.String()), SettingsRecovery: p.RecoveryID(), NodeID: source.ID, Initiator: p.Initiator, Reapply: true, UpdateTunnel: tunnel, UpdateRouting: routing, Plan: domain.Plan{Link: link, Membership: selected}, Previous: &selected, Snapshot: raw, DeadlineMS: time.Now().Add(operations.SettingsStepLifetime).UnixMilli()}
+		job := operations.CascadeUpdate{Shoes: source.Type == model.NodeTypeNativeShoes, OperationID: p.RecoveryID().Derive("cascade:" + link.ID.String()), SettingsRecovery: p.RecoveryID(), NodeID: source.ID, Initiator: p.Initiator, Reapply: true, UpdateTunnel: tunnel, UpdateRouting: routing, Plan: domain.Plan{Link: link, Membership: selected}, Previous: &selected, Snapshot: raw, DeadlineMS: time.Now().Add(operations.SettingsStepLifetime).UnixMilli()}
 		if link.ExitNodeID == p.NodeID {
 			job.ExitHysteria = p.Hysteria
+			if job.Shoes {
+				job.ExitHysteria = p.Shoes
+			}
 			job.ExitAmnezia = p.Amnezia
 		}
 		if e = s.planDelivery(&job, v); e != nil {
@@ -144,6 +155,12 @@ func (s *Service) PrepareSettings(ctx context.Context, p *operations.SettingsUpd
 	return nil
 }
 
+func jobComponent(job operations.CascadeUpdate, hy bool) uninstall.Component {
+	if job.Shoes {
+		return uninstall.Shoes
+	}
+	return recoveryComponent(hy)
+}
 func recoveryComponent(hysteria bool) uninstall.Component {
 	if hysteria {
 		return uninstall.Hysteria
@@ -152,7 +169,7 @@ func recoveryComponent(hysteria bool) uninstall.Component {
 }
 
 func cascadeSettingsCommand(job operations.CascadeUpdate, action string, hysteria bool) string {
-	path, _ := uninstall.ProcedureVersion.Path(recoveryComponent(hysteria))
+	path, _ := uninstall.ProcedureVersion.Path(jobComponent(job, hysteria))
 	return "/bin/sh " + util.ShellQuote(path) + " cascade-settings-" + action + " " + job.OperationID.String()
 }
 
@@ -210,7 +227,7 @@ func (s *Service) runCascadeSettingsRecovery(ctx context.Context, job operations
 	command := cascadeSettingsCommand(job, action, hysteria)
 	if action == "arm" {
 		restore := base64.StdEncoding.EncodeToString([]byte(restoreScript(job, hysteria)))
-		prepare := uninstall.PrepareScript(recoveryComponent(hysteria))
+		prepare := uninstall.PrepareScript(jobComponent(job, hysteria))
 		if !hysteria {
 			prepare = "test -x /usr/local/bin/lazgate-cascade-utils\n" + prepare
 		}

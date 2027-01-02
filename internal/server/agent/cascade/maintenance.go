@@ -92,8 +92,8 @@ func (s *Service) reconcile(ctx context.Context, node model.Node, incoming bool)
 		if source.ID.IsZero() {
 			continue
 		}
-		v.Hysteria = source.Type == model.NodeTypeNativeHy2
-		if own && v.Hysteria != (node.Type == model.NodeTypeNativeHy2) {
+		v.Hysteria = source.Type == model.NodeTypeNativeShoes || source.Type == model.NodeTypeNativeHy2
+		if own && (v.Hysteria && source.Type != node.Type || !v.Hysteria && (node.Type == model.NodeTypeNativeHy2 || node.Type == model.NodeTypeNativeShoes)) {
 			continue
 		}
 		raw, e := json.Marshal(v)
@@ -104,7 +104,7 @@ func (s *Service) reconcile(ctx context.Context, node model.Node, incoming bool)
 		if e != nil {
 			return e
 		}
-		p := operations.CascadeUpdate{OperationID: util.New(), NodeID: source.ID, Reapply: true, UpdateTunnel: true, UpdateRouting: true, Plan: domain.Plan{Link: link, Membership: selected}, Snapshot: raw, ExitMaintenance: exit.Status == model.StatusMaintenance}
+		p := operations.CascadeUpdate{Shoes: source.Type == model.NodeTypeNativeShoes, OperationID: util.New(), NodeID: source.ID, Reapply: true, UpdateTunnel: true, UpdateRouting: true, Plan: domain.Plan{Link: link, Membership: selected}, Snapshot: raw, ExitMaintenance: exit.Status == model.StatusMaintenance}
 		if own {
 			p.ExecutionNodeID = node.ID
 			ownApplied = true
@@ -126,6 +126,9 @@ func (s *Service) reconcile(ctx context.Context, node model.Node, incoming bool)
 }
 
 func (s *Service) clearOwnRouting(ctx context.Context, node model.Node) error {
+	if node.Type == model.NodeTypeNativeShoes {
+		return nil
+	}
 	if node.Type == model.NodeTypeNativeHy2 {
 		base, err := s.run(ctx, node.ID, "set -eu\ncat /etc/hysteria/config.yaml\n")
 		if err != nil {

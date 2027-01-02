@@ -52,8 +52,8 @@ func ContinuationReason(kind, step string) string {
 		if step == FirewallTransitReconcile {
 			return ""
 		}
-	case "hysteria2.install", "amneziawg.install", "masque.install":
-		prefix := map[string]string{"hysteria2.install": "hysteria.install.", "amneziawg.install": "awg.install.", "masque.install": "masque.install."}[kind]
+	case "shoes.install", "hysteria2.install", "amneziawg.install", "masque.install":
+		prefix := map[string]string{"shoes.install": "shoes.install.", "hysteria2.install": "hysteria.install.", "amneziawg.install": "awg.install.", "masque.install": "masque.install."}[kind]
 		if IsInstallPreparation(step) || resumableInstallStep(prefix, step) {
 			return ""
 		}
@@ -62,7 +62,7 @@ func ContinuationReason(kind, step string) string {
 		if step == "hysteria.uninstall.cleanup" {
 			return ""
 		}
-	case "hysteria2.update", "amneziawg.update", "masque.update", "hysteria2.addresses.update", "amneziawg.addresses.update":
+	case "shoes.update", "shoes.addresses.update", "hysteria2.update", "amneziawg.update", "masque.update", "hysteria2.addresses.update", "amneziawg.addresses.update":
 		if step != SettingsRollback && containsStep(SettingsSteps, step) {
 			return ""
 		}
@@ -133,6 +133,13 @@ func PrepareContinuation(kind string, m queue.Message, attempt util.UUID, now ti
 		}
 		envelope["retry"], _ = json.Marshal(true)
 	}
+	if m.Type == "shoes.install.certificate" || m.Type == "shoes.install.wait_agent" {
+		wait := 15 * time.Minute
+		if m.Type == "shoes.install.wait_agent" {
+			wait = 90 * time.Second
+		}
+		envelope["deadline_ms"], _ = json.Marshal(now.Add(wait).UnixMilli())
+	}
 	if strings.HasPrefix(m.Type, "awg.install.") && !strings.HasSuffix(m.Type, ".bootstrap") {
 		var state map[string]json.RawMessage
 		if err := json.Unmarshal(envelope["state"], &state); err != nil || state == nil {
@@ -182,6 +189,7 @@ func resumableInstallStep(prefix, step string) bool {
 		return false
 	}
 	steps := map[string]string{
+		"shoes.install.":    "bootstrap addresses dns binary dns_wait ufw_rules config register agent start wait_agent certificate verify linux",
 		"hysteria.install.": "bootstrap addresses dns install_or_detect dns_wait ufw_certificate certificate ufw_rules write_config register_node install_agent start_service verify wait_agent done",
 		"awg.install.":      "bootstrap addresses dns prepare launch poll ufw_rules handoff register agent verify wait_agent apply_settings dns_wait done",
 		"masque.install.":   "bootstrap addresses dns binary dns_wait ufw_certificate certificate ufw_rules config register agent start verify wait_agent",

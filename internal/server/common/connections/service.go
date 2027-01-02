@@ -234,7 +234,7 @@ func EnrollmentProtocolForNode(node model.Node) model.Protocol {
 		return model.ProtocolMasque
 	case model.NodeTypeNativeAmneziaWG:
 		return model.ProtocolAmneziaWG
-	case model.NodeTypeNativeHy2:
+	case model.NodeTypeNativeHy2, model.NodeTypeNativeShoes:
 		return model.ProtocolHysteria2
 	default:
 		return ""

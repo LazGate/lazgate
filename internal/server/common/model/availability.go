@@ -9,17 +9,19 @@ import (
 const NodeHeartbeatFreshness = 60 * time.Second
 
 type NodeRuntime struct {
-	CollectionIntervalSeconds int
-	HeartbeatIntervalSeconds  int
-	AgentInstallationID       util.UUID
-	NodeInstanceID            util.UUID
-	AgentStatus               string
-	LastHeartbeatAt           time.Time
-	AgentVersion              string
-	ProtocolVersion           string
-	ServiceStatus             string
-	RecentMessage             string
-	UpdatedAt                 time.Time
+	CertificateExpiresAt        *int64
+	CertificateCollectionFailed bool
+	CollectionIntervalSeconds   int
+	HeartbeatIntervalSeconds    int
+	AgentInstallationID         util.UUID
+	NodeInstanceID              util.UUID
+	AgentStatus                 string
+	LastHeartbeatAt             time.Time
+	AgentVersion                string
+	ProtocolVersion             string
+	ServiceStatus               string
+	RecentMessage               string
+	UpdatedAt                   time.Time
 }
 
 type NodeStatusInterval struct {
@@ -39,4 +41,22 @@ type NodeOnlineConnection struct {
 	Count          int
 	FirstSeenAt    time.Time
 	LastSeenAt     time.Time
+}
+
+// CertificateStatus is only used for a managed Shoes listener. Missing
+// material during initial issuance has no timestamp.
+func (r NodeRuntime) CertificateStatus(now time.Time) string {
+	if r.CertificateCollectionFailed {
+		return "unavailable"
+	}
+	if r.CertificateExpiresAt == nil {
+		return "pending"
+	}
+	if *r.CertificateExpiresAt <= now.Unix() {
+		return "error"
+	}
+	if *r.CertificateExpiresAt <= now.Add(72*time.Hour).Unix() {
+		return "warning"
+	}
+	return "ok"
 }

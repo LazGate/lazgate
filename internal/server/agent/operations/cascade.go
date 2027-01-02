@@ -35,6 +35,7 @@ var ErrCascadePending = errors.New("waiting for exit server to confirm credentia
 // CascadeUpdate is carried by the encrypted persistent operation queue. Snapshot
 // is protocol-owned restoration data, never a field in a public operation view.
 type CascadeUpdate struct {
+	Shoes               bool                       `json:"shoes,omitempty"`
 	SettingsRecovery    util.UUID                  `json:"settings_recovery,omitempty"`
 	ReplacedUpdates     []util.UUID                `json:"replaced_updates,omitempty"`
 	RetryID             util.UUID                  `json:"retry_id,omitempty"`

@@ -101,7 +101,7 @@ func (r *RemoteMarkers) targets(op MarkerOperation, m queue.Message) ([]provisio
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, err
 		}
-		user := map[string]string{"hysteria2.install": "lazgate-hysteria-agent", "amneziawg.install": "lazgate-amnezia-agent", "masque.install": "lazgate-masque-agent"}[op.Kind]
+		user := map[string]string{"hysteria2.install": "lazgate-hysteria-agent", "amneziawg.install": "lazgate-amnezia-agent", "shoes.install": "lazgate-shoes-agent", "masque.install": "lazgate-masque-agent"}[op.Kind]
 		key := p.Key
 		if key == "" {
 			key = p.SSHKey
@@ -115,6 +115,11 @@ func (r *RemoteMarkers) targets(op MarkerOperation, m queue.Message) ([]provisio
 		}
 	}
 	nodes := append([]util.UUID{op.NodeID}, op.Nodes...)
+	// Related nodes are reserved for topology consistency only. The cleanup
+	// executor finishes its marker locally and cannot release markers elsewhere.
+	if op.Kind == "vpn.cleanup" {
+		nodes = nodes[:1]
+	}
 	seen := map[string]bool{}
 	var targets []provisioning.SSHConfig
 	for _, node := range nodes {

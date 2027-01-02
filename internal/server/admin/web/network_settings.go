@@ -20,7 +20,7 @@ func (a *App) networkDNS() *ddns.Service {
 	return ddns.New(a.store)
 }
 
-func (a *App) networkEndpoint(r *http.Request, v *provisioning.NetworkSettings, endpoint string) (string, error) {
+func (a *App) networkEndpoint(r *http.Request, node util.UUID, v *provisioning.NetworkSettings, endpoint string) (string, error) {
 	if v == nil {
 		return domainname.Host(endpoint)
 	}
@@ -36,7 +36,7 @@ func (a *App) networkEndpoint(r *http.Request, v *provisioning.NetworkSettings, 
 			return "", err
 		}
 		if !v.DDNS.PlanID.IsZero() {
-			if err = a.networkDNS().AcceptPreview(r.Context(), v.DDNS, ""); err != nil {
+			if err = a.networkDNS().AcceptEditPreview(r.Context(), v.DDNS, node); err != nil {
 				return "", err
 			}
 		}

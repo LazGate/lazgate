@@ -60,7 +60,7 @@ func (a *App) masqueSettings(w http.ResponseWriter, r *http.Request, id util.UUI
 		httpx.Error(w, 400, "Некорректные параметры настроек")
 		return
 	}
-	in.Endpoint, err = a.networkEndpoint(r, in.Network, in.Endpoint)
+	in.Endpoint, err = a.networkEndpoint(r, id, in.Network, in.Endpoint)
 	if err != nil {
 		httpx.Error(w, 400, err.Error())
 		return

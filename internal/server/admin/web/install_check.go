@@ -22,6 +22,7 @@ import (
 	masquenative "laz/internal/server/agent/masque/native"
 	"laz/internal/server/agent/preflight"
 	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/agent/shoes"
 	"laz/internal/server/common/ddns"
 	"laz/internal/server/common/model"
 )
@@ -35,6 +36,7 @@ func (a *App) installCheckBase(name, host, user, password string, port int) pref
 	}
 	p := preflight.Installation{Name: name, SSH: provisioning.SSHConfig{Trust: a.store, Host: host, Port: port, User: user, Password: password}}
 	p.Commands = []preflight.Command{
+		{ID: "architecture", Title: "Архитектура процессора", Script: provisioning.ArchitectureCheck, Recommendation: "Для установки нужен сервер Linux amd64."},
 		{ID: "privileges", Title: "Права для установки", Script: `test "$(id -u)" = 0`, Recommendation: "Укажите root с доступом по SSH. Для установки необходимы права root и работающий sudo."},
 		{ID: "systemd", Title: "Система управления службами", Script: "test -d /run/systemd/system && command -v systemctl", Recommendation: "Используйте сервер с запущенным systemd. Обычный контейнер без systemd не подходит."},
 		{ID: "tools", Title: "Необходимые системные команды", Script: "set -eu; for tool in ss ip; do command -v $tool || { echo $tool; exit 1; }; done", Recommendation: "Установите отсутствующие команды, указанные в причине, и повторите проверку."},
@@ -95,7 +97,6 @@ func (a *App) planHysteriaInstallation(in hysteria.Hysteria2Request) preflight.I
 		return validate(copy)
 	}
 	p.Commands = append(p.Commands,
-		preflight.Command{ID: "architecture", Title: "Архитектура процессора", Script: `case "$(uname -m)" in x86_64|amd64|aarch64|arm64) ;; *) uname -m; exit 1;; esac`, Recommendation: "Для Hysteria нужен сервер amd64 или arm64."},
 		preflight.Command{ID: "existing", Title: "Отсутствие предыдущей установки Hysteria", Script: "! command -v hysteria && test ! -e /etc/hysteria/config.yaml && test ! -e /etc/lazgate-hysteria-agent && ! id lazgate-hysteria-agent", Recommendation: "На сервере обнаружена предыдущая установка. Используйте редактирование существующего сервера или другой чистый сервер; не удаляйте файлы действующего VPN."})
 	a.requireInstallationEgress(p.Firewall)
 	return p
@@ -243,7 +244,6 @@ func (a *App) planMasqueInstallation(in masque.InstallRequest) preflight.Install
 	}
 	p.Commands = append(p.Commands,
 		preflight.Command{ID: "masque-system", Title: "Системные зависимости MASQUE", Script: masquenative.SystemRequirements, Recommendation: "Для MASQUE нужны apt-get, sudo, curl, ss и работающий systemd. Установите отсутствующие команды или выберите совместимую систему."},
-		preflight.Command{ID: "masque-architecture", Title: "Архитектура процессора", Script: masquenative.ArchitectureCheck, Recommendation: "Для MASQUE нужен сервер amd64 или arm64."},
 		preflight.Command{ID: "masque-existing", Title: "Отсутствие предыдущей установки MASQUE", Script: masquenative.ExistingInstallationCheck, Recommendation: "На сервере обнаружена предыдущая установка. Используйте редактирование существующего сервера или другой чистый сервер; не удаляйте файлы действующего VPN."})
 	a.requireInstallationEgress(p.Firewall)
 	return p
@@ -315,4 +315,58 @@ func (a *App) writeInstallationCheck(w http.ResponseWriter, r *http.Request, p p
 		report.Add(preflight.Check{ID: "ddns-plan", Title: "План DNS", Recommendation: recommendation}, err)
 	}
 	a.saveInstallationCheck(w, r, report, input)
+}
+
+func (a *App) checkShoesInstallation(w http.ResponseWriter, r *http.Request, in shoes.InstallRequest) {
+	a.writeInstallationCheck(w, r, a.planShoesInstallation(in), in)
+}
+func (a *App) planShoesInstallation(in shoes.InstallRequest) preflight.Installation {
+	p := a.installCheckBase(in.NodeName, in.SSHHost, in.BootstrapUser, in.BootstrapPassword, in.SSHPort)
+	p.EnableUFW = in.EnableUFW
+	p.IPv6, p.DDNS, p.Certificate = in.OutgoingIPv6, in.DDNS, true
+	p.Domain = in.InstallationDomain()
+	p.Dependencies = shoes.Dependencies
+	base := ""
+	if a.shoesInstall != nil {
+		base = a.shoesInstall.ReleaseBase
+	}
+	p.Validate = func() error {
+		if err := in.Validate(); err != nil {
+			return err
+		}
+		return shoes.ValidateSource(base)
+	}
+	p.Commands = append(p.Commands, preflight.Command{ID: "shoes-existing", Title: "Shoes", Script: shoes.ExistingInstallationCheck, Recommendation: "Check for an existing Shoes installation."})
+	if shoes.ValidateSource(base) == nil {
+		p.Commands = append(p.Commands, preflight.Command{ID: "artifacts", Title: "VPN and agent artifacts", Script: shoes.ArtifactCheck(base, a.agentDownloadBase), Recommendation: "Check access to Shoes and agent release files."})
+	}
+	p.Ports = preflight.ShoesPorts(in.Settings, false)
+	p.ValidatePort = func(index, port int) error {
+		v := in
+		var err error
+		v.Settings, err = preflight.ShoesPort(in.Settings, p.Ports[index].Field, port)
+		if err != nil {
+			return err
+		}
+		return v.Validate()
+	}
+	p.Firewall = &preflight.FirewallRequirements{Listeners: []preflight.FirewallListener{{Transport: firewall.TCP, Address: ":80", Reason: "HTTP-01 ACME"}, {Transport: firewall.UDP, Address: fmt.Sprintf(":%d", in.Settings.Port), Reason: "Shoes"}}, ProxyTransports: []firewall.Transport{firewall.TCP}}
+	if in.Settings.UDP {
+		p.Firewall.ProxyTransports = append(p.Firewall.ProxyTransports, firewall.UDP)
+	}
+	if web := in.Settings.Web; web != nil {
+		if web.Mode == "auto" {
+			p.StandaloneHTTPS = true
+			p.Firewall.Listeners = append(p.Firewall.Listeners, preflight.FirewallListener{Transport: firewall.TCP, Address: ":443", Reason: "HTTPS"})
+		}
+		if web.Mode == "manual" {
+			for _, addr := range []string{web.HTTP, web.HTTPS} {
+				if addr != "" {
+					p.Firewall.Listeners = append(p.Firewall.Listeners, preflight.FirewallListener{Transport: firewall.TCP, Address: addr, Reason: "Shoes HTTP"})
+				}
+			}
+		}
+	}
+	a.requireInstallationEgress(p.Firewall)
+	return p
 }

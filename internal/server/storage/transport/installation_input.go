@@ -29,7 +29,7 @@ func (s *Store) EditInstallationInput(ctx context.Context, id, attempt util.UUID
 		return err
 	}
 	defer tx.Rollback()
-	result, err := s.execTx(ctx, tx, s.bind(`update server_operations set state=state where id=? and state in ('failed','expired','cancelled') and kind in ('hysteria2.install','amneziawg.install','masque.install','hysteria2.reinstall','amneziawg.reinstall','masque.reinstall')`), id)
+	result, err := s.execTx(ctx, tx, s.bind(`update server_operations set state=state where id=? and state in ('failed','expired','cancelled') and kind in ('hysteria2.install','amneziawg.install','masque.install','shoes.install','shoes.reinstall','hysteria2.reinstall','amneziawg.reinstall','masque.reinstall')`), id)
 	if err != nil {
 		return err
 	}

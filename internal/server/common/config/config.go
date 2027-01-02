@@ -29,6 +29,7 @@ type Config struct {
 	AgentGRPCAddr           string   `env:"LAZ_AGENT_GRPC_ADDR"`
 	AgentGRPCMaxConnections int      `env:"LAZ_AGENT_GRPC_MAX_CONNECTIONS" envDefault:"1024"`
 	AgentGRPCTarget         string   `env:"LAZ_AGENT_GRPC_TARGET"`
+	ShoesReleaseBase        string   `env:"LAZ_SHOES_RELEASE_BASE"`
 	AgentDownloadBase       string   `env:"LAZ_AGENT_DOWNLOAD_BASE" envDefault:"https://github.com/ro-gri/lazgate/releases/latest/download"`
 	AgentGRPCCAFile         string   `env:"LAZ_AGENT_GRPC_CA_FILE"`
 	AgentGRPCCertFile       string   `env:"LAZ_AGENT_GRPC_CERT_FILE"`

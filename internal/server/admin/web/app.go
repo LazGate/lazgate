@@ -17,6 +17,7 @@ import (
 	agentmasque "laz/internal/server/agent/masque"
 	workqueue "laz/internal/server/agent/operations"
 	"laz/internal/server/agent/preflight"
+	agentshoes "laz/internal/server/agent/shoes"
 	"laz/internal/server/agent/updates"
 	auditsvc "laz/internal/server/common/audit"
 	"laz/internal/server/common/availability"
@@ -52,6 +53,7 @@ type Config struct {
 	Connections            *connections.Service
 	NodeInstall            *agenthysteria.Installer
 	AWGInstall             *agentamnezia.Installer
+	ShoesInstall           *agentshoes.Installer
 	MasqueInstall          *agentmasque.Installer
 	Events                 *eventsvc.Bus
 	Dashboard              *adminauthsvc.Dashboard
@@ -90,6 +92,7 @@ type App struct {
 	connections            *connections.Service
 	nodeInstall            *agenthysteria.Installer
 	awgInstall             *agentamnezia.Installer
+	shoesInstall           *agentshoes.Installer
 	masqueInstall          *agentmasque.Installer
 	events                 *eventsvc.Bus
 	dashboard              *adminauthsvc.Dashboard
@@ -127,6 +130,7 @@ func New(config Config) *App {
 		connections:            config.Connections,
 		nodeInstall:            config.NodeInstall,
 		awgInstall:             config.AWGInstall,
+		shoesInstall:           config.ShoesInstall,
 		masqueInstall:          config.MasqueInstall,
 		events:                 config.Events,
 		dashboard:              config.Dashboard,

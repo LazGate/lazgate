@@ -33,7 +33,7 @@ func (s *SQLStore) UpsertNodeRuntime(v model.NodeRuntime) error {
 	if err := s.updateNodeStatusInterval(tx, v); err != nil {
 		return err
 	}
-	_, err = tx.Exec(s.rebind(`insert into node_runtime(agent_installation_id, node_instance_id, agent_status, last_heartbeat_at, agent_version, protocol_version, service_status, recent_message, updated_at, heartbeat_interval_seconds, collection_interval_seconds) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict(agent_installation_id) do update set node_instance_id = excluded.node_instance_id, agent_status = excluded.agent_status, last_heartbeat_at = excluded.last_heartbeat_at, agent_version = excluded.agent_version, protocol_version = excluded.protocol_version, service_status = excluded.service_status, recent_message = excluded.recent_message, updated_at = excluded.updated_at, heartbeat_interval_seconds = excluded.heartbeat_interval_seconds, collection_interval_seconds=excluded.collection_interval_seconds`), s.sqlArgs(v.AgentInstallationID, v.NodeInstanceID, v.AgentStatus, tsOrNil(v.LastHeartbeatAt), v.AgentVersion, v.ProtocolVersion, v.ServiceStatus, v.RecentMessage, ts(v.UpdatedAt), v.HeartbeatIntervalSeconds, v.CollectionIntervalSeconds)...)
+	_, err = tx.Exec(s.rebind(`insert into node_runtime(agent_installation_id, node_instance_id, agent_status, last_heartbeat_at, agent_version, protocol_version, service_status, recent_message, updated_at, heartbeat_interval_seconds, collection_interval_seconds, certificate_expires_at, certificate_failed) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict(agent_installation_id) do update set node_instance_id = excluded.node_instance_id, agent_status = excluded.agent_status, last_heartbeat_at = excluded.last_heartbeat_at, agent_version = excluded.agent_version, protocol_version = excluded.protocol_version, service_status = excluded.service_status, recent_message = excluded.recent_message, updated_at = excluded.updated_at, heartbeat_interval_seconds = excluded.heartbeat_interval_seconds, collection_interval_seconds=excluded.collection_interval_seconds,certificate_expires_at=excluded.certificate_expires_at,certificate_failed=excluded.certificate_failed`), s.sqlArgs(v.AgentInstallationID, v.NodeInstanceID, v.AgentStatus, tsOrNil(v.LastHeartbeatAt), v.AgentVersion, v.ProtocolVersion, v.ServiceStatus, v.RecentMessage, ts(v.UpdatedAt), v.HeartbeatIntervalSeconds, v.CollectionIntervalSeconds, v.CertificateExpiresAt, v.CertificateCollectionFailed)...)
 	if err != nil {
 		return err
 	}
@@ -75,7 +75,7 @@ func (s *SQLStore) updateNodeStatusInterval(tx *sql.Tx, v model.NodeRuntime) err
 	return err
 }
 
-const nodeRuntimeSelect = `select agent_installation_id, node_instance_id, agent_status, last_heartbeat_at, agent_version, protocol_version, service_status, recent_message, updated_at, heartbeat_interval_seconds, collection_interval_seconds from node_runtime`
+const nodeRuntimeSelect = `select agent_installation_id, node_instance_id, agent_status, last_heartbeat_at, agent_version, protocol_version, service_status, recent_message, updated_at, heartbeat_interval_seconds, collection_interval_seconds, certificate_expires_at, certificate_failed from node_runtime`
 
 func (s *SQLStore) GetNodeRuntime(agentInstallationID util.UUID) (model.NodeRuntime, error) {
 	return scanNodeRuntime(s.queryRow(nodeRuntimeSelect+` where agent_installation_id = ?`, agentInstallationID))
@@ -356,7 +356,7 @@ func scanNodeRuntime(row scanner) (model.NodeRuntime, error) {
 	var v model.NodeRuntime
 	var heartbeat sql.NullString
 	var updated string
-	err := row.Scan(&v.AgentInstallationID, &v.NodeInstanceID, &v.AgentStatus, &heartbeat, &v.AgentVersion, &v.ProtocolVersion, &v.ServiceStatus, &v.RecentMessage, &updated, &v.HeartbeatIntervalSeconds, &v.CollectionIntervalSeconds)
+	err := row.Scan(&v.AgentInstallationID, &v.NodeInstanceID, &v.AgentStatus, &heartbeat, &v.AgentVersion, &v.ProtocolVersion, &v.ServiceStatus, &v.RecentMessage, &updated, &v.HeartbeatIntervalSeconds, &v.CollectionIntervalSeconds, &v.CertificateExpiresAt, &v.CertificateCollectionFailed)
 	v.LastHeartbeatAt = parseNullTS(heartbeat)
 	v.UpdatedAt = parseTS(updated)
 	return v, convertErr(err)

@@ -171,7 +171,7 @@ func (a *App) cascadeOptions(w http.ResponseWriter, r *http.Request) {
 func (a *App) cascadeSources() []map[string]any {
 	items := []map[string]any{}
 	for _, n := range a.store.ListNodes() {
-		if n.Status != model.StatusDeleted && (n.Type == model.NodeTypeNativeHy2 || n.Type == model.NodeTypeNativeAmneziaWG || n.Type == model.NodeTypeNativeMasque) {
+		if n.Status != model.StatusDeleted && (n.Type == model.NodeTypeNativeShoes || n.Type == model.NodeTypeNativeHy2 || n.Type == model.NodeTypeNativeAmneziaWG || n.Type == model.NodeTypeNativeMasque) {
 			items = append(items, operations.PublicNode(n))
 		}
 	}

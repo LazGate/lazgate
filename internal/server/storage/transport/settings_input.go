@@ -42,7 +42,7 @@ func (s *Store) EditSettingsInput(ctx context.Context, id, attempt util.UUID, ca
 	if err = json.Unmarshal(m.Payload, &p); err != nil {
 		return err
 	}
-	if (candidate.Hysteria != nil) != (p.Hysteria != nil) || (candidate.Amnezia != nil) != (p.Amnezia != nil) || (candidate.Masque != nil) != (p.Masque != nil) {
+	if (candidate.Shoes != nil) != (p.Shoes != nil) || (candidate.Hysteria != nil) != (p.Hysteria != nil) || (candidate.Amnezia != nil) != (p.Amnezia != nil) || (candidate.Masque != nil) != (p.Masque != nil) {
 		return errors.New("settings protocol differs")
 	}
 	if (p.AddressChange == nil) != (candidate.AddressChange == nil) {
@@ -75,11 +75,13 @@ func (s *Store) EditSettingsInput(ctx context.Context, id, attempt util.UUID, ca
 		}
 	}
 	draft := p
+	draft.Shoes = candidate.Shoes
 	draft.Hysteria, draft.Amnezia, draft.Masque = candidate.Hysteria, candidate.Amnezia, candidate.Masque
 	draft.Network = candidate.Network
 	draft.AddressChange = candidate.AddressChange
 	switch m.Type {
 	case operations.SettingsCheck, operations.SettingsNetwork, operations.SettingsDNS, operations.SettingsDNSWait, operations.SettingsCascadePrepare, operations.SettingsApply:
+		p.Shoes = candidate.Shoes
 		p.Hysteria, p.Amnezia, p.Masque = candidate.Hysteria, candidate.Amnezia, candidate.Masque
 		if m.Type == operations.SettingsApply {
 			p.RefreshRelated = true

@@ -196,7 +196,7 @@ func newCatalogService() (*Service, *notices, catalogMirror) {
 	c.UpdaterBinaries = c.Binaries
 	inv.Components = []Installed{{Component: LazGate, Version: "1.0.0"}}
 	raw, _ := json.Marshal(inv)
-	mirror := catalogMirror{"/index.json": []byte(`["v1.1.0","v0.9.0","v1.3.0","v1.2.0"]`), "/download/v0.9.0/release.json": []byte("{")}
+	mirror := catalogMirror{"/index.json": []byte(`["v1.1.0","v0.9.0","v1.3.0","v1.2.0"]`), "/download/v0.9.0/release-v2.json": []byte("{")}
 	for _, v := range []string{"v1.1.0", "v1.2.0", "v1.3.0"} {
 		r.Version = v
 		c.Version = v
@@ -206,7 +206,7 @@ func newCatalogService() (*Service, *notices, catalogMirror) {
 		}
 		r.Components = map[Component]ComponentRelease{LazGate: c}
 		r.Order = []Step{{Component: LazGate, Action: "replace-updater"}, {Component: LazGate, Action: "replace"}}
-		mirror["/download/"+v+"/release.json"], _ = json.Marshal(r)
+		mirror["/download/"+v+"/release-v2.json"], _ = json.Marshal(r)
 	}
 	cache := &notices{}
 	svc := &Service{Store: tableStore{}, Catalog: cache, ServerVersion: "1.0.0", Source: Source{Base: "https://mirror.test", Client: &http.Client{Transport: mirror}}, RunRemote: func(context.Context, util.UUID, string) (string, error) { return string(raw), nil }}
@@ -290,7 +290,7 @@ func TestPartialRefreshKeepsListedTemporarilyUnavailableRelease(t *testing.T) {
 	if _, err := svc.refresh(ctx); err != nil {
 		t.Fatal(err)
 	}
-	const path = "/download/v1.2.0/release.json"
+	const path = "/download/v1.2.0/release-v2.json"
 	good := mirror[path]
 	mirror[path] = nil // 503 for the intermediate release.
 	mirror["/index.json"] = []byte(`["1.2.0","v1.1.0"]`)
@@ -342,7 +342,7 @@ func TestSuccessfulIndexWithdrawsUnlistedReleaseEvenIfEveryDescriptorFails(t *te
 		}
 		checked := cache.cat.CheckedMS
 		mirror["/index.json"] = []byte(`["1.1.0"]`)
-		mirror["/download/v1.1.0/release.json"] = nil
+		mirror["/download/v1.1.0/release-v2.json"] = nil
 		if _, err := svc.refresh(ctx); err != nil {
 			t.Fatal(err)
 		}

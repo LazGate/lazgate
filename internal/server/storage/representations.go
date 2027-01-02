@@ -109,7 +109,7 @@ func (s *SQLStore) GetRepresentationSettings(id util.UUID) (model.Representation
 		return v, convertErr(err)
 	}
 	switch kind {
-	case model.NodeTypeNativeHy2:
+	case model.NodeTypeNativeHy2, model.NodeTypeNativeShoes:
 		v.Protocol = model.ProtocolHysteria2
 		var enabled int
 		err = s.queryRow(`select obfs_enabled,obfs_type from hysteria2_node_configs where node_id=?`, id).Scan(&enabled, &v.ObfsType)

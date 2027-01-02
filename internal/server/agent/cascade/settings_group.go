@@ -21,6 +21,8 @@ func (s *Service) settingsGroupCommand(ctx context.Context, node, group util.UUI
 	}
 	var component uninstall.Component
 	switch record.Type {
+	case model.NodeTypeNativeShoes:
+		component = uninstall.Shoes
 	case model.NodeTypeNativeHy2:
 		component = uninstall.Hysteria
 	case model.NodeTypeNativeAmneziaWG:

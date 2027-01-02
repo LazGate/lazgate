@@ -205,7 +205,7 @@ func (s *Service) VerifyCurrentHost(ctx context.Context, node util.UUID, p Plan)
 	if err != nil {
 		return err
 	}
-	if err := hostfirewall.VerifyActivationEgress(ctx, run, base+"/release.json"); err != nil {
+	if err := hostfirewall.VerifyActivationEgress(ctx, run, base+"/"+manifestName(p.Release.Version)); err != nil {
 		return err
 	}
 	return provisioning.VerifyAgentEgress(ctx, run, s.AgentExchange)
@@ -214,7 +214,7 @@ func (s *Service) VerifyCurrentHost(ctx context.Context, node util.UUID, p Plan)
 func updatedVPNComponents(p Plan) []string {
 	var names []string
 	add := func(c Component) {
-		name := map[Component]string{Amnezia: "amnezia", Masque: "masque", Hysteria: "hysteria", HysteriaCascade: "hysteria"}[c]
+		name := map[Component]string{Amnezia: "amnezia", Masque: "masque", Shoes: "shoes", Hysteria: "hysteria", HysteriaCascade: "hysteria"}[c]
 		if name != "" && !slices.Contains(names, name) {
 			names = append(names, name)
 		}

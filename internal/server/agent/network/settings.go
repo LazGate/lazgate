@@ -63,6 +63,9 @@ func (s Settings) Prepare(ctx context.Context, p *operations.SettingsUpdate) (st
 	}
 	if mode == "" || mode == provisioning.IPv6Auto || addresses != nil && (addresses.IPv4 == "auto" || addresses.IPv6 == "auto") {
 		kind := model.NodeTypeNativeHy2
+		if p.Shoes != nil {
+			kind = model.NodeTypeNativeShoes
+		}
 		if p.Amnezia != nil {
 			kind = model.NodeTypeNativeAmneziaWG
 		}
@@ -91,6 +94,9 @@ func (s Settings) Prepare(ctx context.Context, p *operations.SettingsUpdate) (st
 			resolved.IPv4, resolved.IPv6 = addresses.IPv4, addresses.IPv6
 		} else {
 			endpoint := addressEndpoint(p.AddressChange, addresses)
+			if p.Shoes != nil {
+				p.Shoes.EndpointHost = endpoint
+			}
 			if p.Amnezia != nil {
 				p.Amnezia.EndpointHost = endpoint
 			}

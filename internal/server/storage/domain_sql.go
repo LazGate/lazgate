@@ -70,20 +70,32 @@ func (s *SQLStore) GetNode(id util.UUID) (model.Node, error) {
 }
 
 func (s *SQLStore) SoftDeleteNode(id util.UUID) (model.Node, error) {
+	return s.deleteNode(context.Background(), id, util.UUID{}, nil)
+}
+
+func (s *SQLStore) deleteNode(ctx context.Context, id, installation util.UUID, finish func(*sql.Tx) error) (model.Node, error) {
 	ids, err := s.activeInstallationIDs(id)
 	if err != nil {
 		return model.Node{}, err
 	}
+	if finish != nil && (len(ids) != 1 || ids[0] != installation || installation.IsZero()) {
+		return model.Node{}, storageerrors.ErrConflict
+	}
 	err = s.installationStreams.Disable(ids, func() error {
 		t := now()
 		version := t.UnixMilli()
-		tx, err := s.db.Begin()
+		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback()
 		if _, err = tx.Exec(s.rebind(`update connections set desired_status = ?, desired_version_ms = case when desired_version_ms >= ? then desired_version_ms + 1 else ? end, updated_at = ? where node_id = ? and desired_status != ?`), s.sqlArgs(model.StatusDeleted, version, version, ts(t), id, model.StatusDeleted)...); err != nil {
 			return err
+		}
+		if finish != nil {
+			if err = finish(tx); err != nil {
+				return err
+			}
 		}
 		if err = s.disableInstallationRecords(tx, ids); err != nil {
 			return err
@@ -412,7 +424,7 @@ func validateConnectionBundle(node model.Node, bundle model.ConnectionBundle) er
 		if (m.PasswordHash != "" && strings.TrimSpace(m.Password) == "") || (len(m.PublicKeySPKI) > 0 && m.Password != "") {
 			return errors.New("MASQUE password must match credential mode")
 		}
-	case model.NodeTypeNativeHy2:
+	case model.NodeTypeNativeHy2, model.NodeTypeNativeShoes:
 		if connection.Protocol != model.ProtocolHysteria2 || bundle.Hysteria2Material == nil || bundle.AmneziaWGMaterial != nil || bundle.MasqueMaterial != nil {
 			return errors.New("native Hysteria2 connection requires only Hysteria2 material")
 		}

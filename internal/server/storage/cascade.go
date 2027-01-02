@@ -155,7 +155,7 @@ func (s *SQLStore) PublishCascade(ctx context.Context, p cascade.Plan) error {
 	if check.CreateLink {
 		protocol := "amneziawg"
 		for _, n := range state.Nodes {
-			if n.ID == p.Link.ExitNodeID && n.Type == model.NodeTypeNativeHy2 {
+			if n.ID == p.Link.ExitNodeID && (n.Type == model.NodeTypeNativeHy2 || n.Type == model.NodeTypeNativeShoes) {
 				protocol = "hysteria2"
 			}
 		}
@@ -200,8 +200,14 @@ func (s *SQLStore) RemoveCascade(ctx context.Context, nodeID util.UUID) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err = s.removeCascade(ctx, tx, nodeID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func (s *SQLStore) removeCascade(ctx context.Context, tx *sql.Tx, nodeID util.UUID) error {
 	var id util.UUID
-	err = tx.QueryRowContext(ctx, s.rebind(`select link_id from cascades where node_id=?`), s.sqlArgs(nodeID)...).Scan(&id)
+	err := tx.QueryRowContext(ctx, s.rebind(`select link_id from cascades where node_id=?`), s.sqlArgs(nodeID)...).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -214,7 +220,7 @@ func (s *SQLStore) RemoveCascade(ctx context.Context, nodeID util.UUID) error {
 	if _, err = tx.ExecContext(ctx, s.rebind(`delete from cascade_links where id=? and not exists(select 1 from cascades where link_id=?)`), s.sqlArgs(id, id)...); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *SecureStore) CascadeState(ctx context.Context) (cascade.State, error) {

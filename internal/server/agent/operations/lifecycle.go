@@ -77,7 +77,7 @@ func (l *Lifecycle) Guard(ctx context.Context, msg queue.Message) (*Result, erro
 	}
 	node, err := l.Store.GetNode(payload.NodeID)
 	// Installation reserves an identity before registering the new node.
-	if errors.Is(err, storageerrors.ErrNotFound) && (strings.HasPrefix(msg.Type, "reinstall.") || strings.HasPrefix(msg.Type, "masque.install.") || strings.HasPrefix(msg.Type, "awg.install.") || strings.HasPrefix(msg.Type, "hysteria.install.")) {
+	if errors.Is(err, storageerrors.ErrNotFound) && (strings.HasPrefix(msg.Type, "reinstall.") || strings.HasPrefix(msg.Type, "shoes.install.") || strings.HasPrefix(msg.Type, "masque.install.") || strings.HasPrefix(msg.Type, "awg.install.") || strings.HasPrefix(msg.Type, "hysteria.install.")) {
 		return nil, nil
 	}
 	if err != nil {
@@ -253,7 +253,7 @@ func (l *Lifecycle) Handle(ctx context.Context, msg queue.Message) (Result, erro
 	}
 	r := Result{Status: queue.StatusApplied}
 	if msg.Type == ResumeApply {
-		r.ConfigurationEvidence = map[string]any{"applied": ProtocolConfiguration(p.Hysteria, p.Amnezia, p.Masque)}
+		r.ConfigurationEvidence = map[string]any{"applied": p.evidence(false)}
 	}
 	if next != "" {
 		r.Next = []queue.Message{p.Message(next)}

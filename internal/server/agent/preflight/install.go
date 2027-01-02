@@ -38,6 +38,7 @@ type Installation struct {
 	Domain             string
 	LookupHost         func(context.Context, string) ([]string, error)
 	Certificate        bool
+	StandaloneHTTPS    bool
 	Dependencies       []provisioning.Dependency
 	Commands           []Command
 	Firewall           *FirewallRequirements
@@ -103,23 +104,7 @@ func CheckInstallation(ctx context.Context, p Installation, run func(context.Con
 	add(Check{ID: "configuration", Title: "Параметры конфигурации", Recommendation: advice("configuration")}, err)
 	valid := err == nil
 	if valid && p.Domain != "" && p.DDNS == nil {
-		lookup := p.LookupHost
-		if lookup == nil {
-			lookup = net.DefaultResolver.LookupHost
-		}
-		addresses, dnsErr := lookup(ctx, p.Domain)
-		if dnsErr == nil {
-			target := net.ParseIP(p.SSH.Host)
-			matches := false
-			for _, address := range addresses {
-				if target != nil && target.Equal(net.ParseIP(address)) {
-					matches = true
-				}
-			}
-			if !matches {
-				dnsErr = fmt.Errorf("public domain resolves to %s, not %s", strings.Join(addresses, ", "), p.SSH.Host)
-			}
-		}
+		addresses, dnsErr := provisioning.CheckEndpointDomain(ctx, p.Domain, p.SSH.Host, p.LookupHost)
 		add(Check{ID: "domain", Title: "Домен указывает на сервер", Recommendation: "Настройте DNS домена на IP сервера и повторите проверку перед установкой."}, dnsErr)
 		observe("domain_addresses", "Panel DNS resolver", addresses, dnsErr)
 		if dnsErr != nil {
@@ -274,6 +259,9 @@ func CheckInstallation(ctx context.Context, p Installation, run func(context.Con
 		}
 		add(Check{ID: "web", Title: "Совместимость HTTP и выпуска сертификата", Recommendation: "Освободите TCP 80 для выпуска сертификата или восстановите управляемую конфигурацию веб-сервера сервиса."}, e)
 		if e == nil && !shared && portsKnown {
+			if _, taken := occupied["tcp"][443]; taken && p.StandaloneHTTPS {
+				add(Check{ID: "https", Title: "TCP 443 для HTTPS", Recommendation: "Освободите TCP 443 или измените настройки сайта Shoes."}, errors.New("TCP 443"))
+			}
 			if _, taken := occupied["tcp"][80]; taken {
 				add(Check{ID: "acme", Title: "TCP 80 для выпуска сертификата", Recommendation: "TCP 80 занят сторонней службой. Освободите порт или настройте поддерживаемый совместный веб-сервер перед установкой."}, errors.New("TCP 80"))
 			}
@@ -348,7 +336,7 @@ func checkPorts(ctx context.Context, r *Report, p Installation, run func(context
 		}
 		if taken || duplicate {
 			c.Recommendation = "Измените порт в настройках или освободите его, если занимающая его служба больше не нужна. Не останавливайте незнакомую службу."
-			if valid && p.ValidatePort != nil {
+			if valid && p.ValidatePort != nil && v.Field != "" {
 				for port := 1024; port <= 65535; port++ {
 					if reserved[port] {
 						continue

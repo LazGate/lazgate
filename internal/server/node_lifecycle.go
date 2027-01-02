@@ -13,14 +13,19 @@ import (
 	domain "laz/internal/server/agent/common/cascade"
 	"laz/internal/server/agent/operations"
 	"laz/internal/server/agent/provisioning"
+	agentshoes "laz/internal/server/agent/shoes"
 	"laz/internal/server/common/ddns"
 	"laz/internal/server/common/model"
 )
 
 func (s *Server) configureLifecycle(settings operations.SettingsUpdateHandler, cancel func(context.Context, util.UUID) error) {
 	status := func(id util.UUID) (string, error) { n, e := s.store.GetNode(id); return string(n.Status), e }
+	s.shoesAgent.NodeStatus = status
 	s.hysteriaAgent.NodeStatus, s.amneziaAgent.NodeStatus, s.masqueAgent.NodeStatus = status, status, status
 	disconnect := func(id util.UUID) {
+		if n := s.shoesAgent.Get(id); n != nil {
+			n.Close()
+		}
 		if n := s.hysteriaAgent.Get(id); n != nil {
 			n.Close()
 		}
@@ -31,8 +36,8 @@ func (s *Server) configureLifecycle(settings operations.SettingsUpdateHandler, c
 			n.Close()
 		}
 	}
-	requesters := map[model.NodeType]agentcommon.RuntimeRequester{model.NodeTypeNativeHy2: s.hysteriaAgent, model.NodeTypeNativeAmneziaWG: s.amneziaAgent, model.NodeTypeNativeMasque: s.masqueAgent}
-	cascades := &agentcascade.Service{Store: s.store, Connections: s.connections, DownloadBase: s.agentDownloadBase}
+	requesters := map[model.NodeType]agentcommon.RuntimeRequester{model.NodeTypeNativeHy2: s.hysteriaAgent, model.NodeTypeNativeAmneziaWG: s.amneziaAgent, model.NodeTypeNativeShoes: s.shoesAgent, model.NodeTypeNativeMasque: s.masqueAgent}
+	cascades := &agentcascade.Service{ApplyShoes: (agentshoes.SettingsOperation{Store: s.store, Hub: s.shoesAgent}).ApplyCascade, Store: s.store, Connections: s.connections, DownloadBase: s.agentDownloadBase}
 	s.lifecycle = &operations.Lifecycle{Store: s.store, Journal: s.operations, Settings: settings, Disconnect: disconnect, CancelPending: cancel,
 		Cascade:        cascades.Reapply,
 		PrepareCascade: cascades.PrepareResume,
@@ -91,6 +96,8 @@ func (s *Server) configureLifecycle(settings operations.SettingsUpdateHandler, c
 				cursor, err = s.hysteriaAgent.RefreshAuthApplied(ctx, n.ID, user)
 			case model.NodeTypeNativeAmneziaWG:
 				cursor, err = s.amneziaAgent.RefreshAuthApplied(ctx, n.ID, user)
+			case model.NodeTypeNativeShoes:
+				cursor, err = s.shoesAgent.RefreshAuthApplied(ctx, n.ID, user)
 			case model.NodeTypeNativeMasque:
 				cursor, err = s.masqueAgent.RefreshAuthApplied(ctx, n.ID, user)
 			}
@@ -140,7 +147,7 @@ func (s *Server) resumeAgentSettings(ctx context.Context, id util.UUID, n model.
 	if installation.IsZero() {
 		return errors.New("active installation not found")
 	}
-	requesters := map[model.NodeType]agentcommon.AgentSettingsRequester{model.NodeTypeNativeHy2: s.hysteriaAgent, model.NodeTypeNativeAmneziaWG: s.amneziaAgent, model.NodeTypeNativeMasque: s.masqueAgent}
+	requesters := map[model.NodeType]agentcommon.AgentSettingsRequester{model.NodeTypeNativeHy2: s.hysteriaAgent, model.NodeTypeNativeAmneziaWG: s.amneziaAgent, model.NodeTypeNativeShoes: s.shoesAgent, model.NodeTypeNativeMasque: s.masqueAgent}
 	response, err := requesters[n.Type].RequestAgentSettings(ctx, n.ID, id, &cp.ApplyAgentSettings{InstallationId: protocol.ToProtoUUID(installation), Settings: settings, ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli()})
 	if err != nil {
 		return err
@@ -163,6 +170,15 @@ func (s *Server) loadResumeSettings(ctx context.Context, id util.UUID) (operatio
 	}
 	var endpoint string
 	switch n.Type {
+	case model.NodeTypeNativeShoes:
+		c, e := s.store.GetHysteria2NodeConfig(id)
+		if e != nil {
+			return p, e
+		}
+		previous := c
+		c.ConfigVersionMS = max(time.Now().UnixMilli(), c.ConfigVersionMS+1)
+		p.Shoes, p.PreviousShoes = &c, &previous
+		endpoint = c.EndpointHost
 	case model.NodeTypeNativeHy2:
 		c, e := s.store.GetHysteria2NodeConfig(id)
 		if e != nil {

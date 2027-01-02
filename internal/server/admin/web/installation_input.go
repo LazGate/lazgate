@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	hyconfig "laz/internal/common/protocol/hysteria/config"
 	masqueconfig "laz/internal/common/protocol/masque/config"
+	shoesconfig "laz/internal/common/protocol/shoes/config"
 	"laz/internal/common/queue"
 	"laz/internal/common/util"
 	adminauth "laz/internal/server/admin"
@@ -18,6 +19,7 @@ import (
 	"laz/internal/server/agent/operations"
 	"laz/internal/server/agent/preflight"
 	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/agent/shoes"
 	auditsvc "laz/internal/server/common/audit"
 	"laz/internal/server/common/model"
 	"laz/internal/server/common/storageerrors"
@@ -35,7 +37,7 @@ var editableInstallationFields = map[string]bool{"node_name": true, "region": tr
 
 func secretInputKey(key string) bool {
 	key = strings.ToLower(key)
-	return strings.Contains(key, "password") || strings.Contains(key, "private_key") || key == "header_protection_key" || strings.Contains(key, "token") || strings.Contains(key, "authorization") || strings.Contains(key, "cookie") || strings.Contains(key, "secret") || strings.Contains(key, "api_key")
+	return key == "salamander" || key == "outbound_yaml" || key == "acl_yaml" || strings.Contains(key, "password") || strings.Contains(key, "private_key") || key == "header_protection_key" || strings.Contains(key, "token") || strings.Contains(key, "authorization") || strings.Contains(key, "cookie") || strings.Contains(key, "secret") || strings.Contains(key, "api_key")
 }
 func publicInstallationInput(value any) any {
 	switch v := value.(type) {
@@ -111,6 +113,9 @@ func validateInstallationInput(kind string, in map[string]any) error {
 			return err
 		}
 		return hyconfig.Validate(c)
+	case "shoes.install":
+		_, err := shoesconfig.Decode(settings)
+		return err
 	case "masque.install":
 		var c masqueconfig.Config
 		if err := json.Unmarshal(settings, &c); err != nil {
@@ -141,6 +146,12 @@ func (a *App) editedPreflight(kind string, raw []byte) (preflight.Installation, 
 			return preflight.Installation{}, err
 		}
 		return a.planAWGInstallation(in), nil
+	case "shoes.install":
+		var in shoes.InstallRequest
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return preflight.Installation{}, err
+		}
+		return a.planShoesInstallation(in), nil
 	case "masque.install":
 		var in masque.InstallRequest
 		if err := json.Unmarshal(raw, &in); err != nil {
@@ -214,6 +225,14 @@ func (a *App) installationInput(w http.ResponseWriter, r *http.Request) {
 			if e != nil {
 				httpx.Error(w, 409, e.Error())
 				return
+			}
+		}
+		if strings.HasPrefix(op.Kind, "shoes.") {
+			if settings, ok := input["settings"].(map[string]any); ok {
+				password, _ := settings["salamander"].(string)
+				input["obfs_enabled"] = password != ""
+				delete(settings, "local_http")
+				delete(settings, "bind_ipv4_only")
 			}
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -305,6 +324,17 @@ func (a *App) installationInput(w http.ResponseWriter, r *http.Request) {
 				}
 				if region, ok := request.Input["region"]; ok && region != registered.Region {
 					return nil, errors.New("Регион зарегистрированной ноды изменяется отдельно от установки")
+				}
+			}
+			if kind == "shoes.install" {
+				prev, _ := input["settings"].(map[string]any)
+				if next, ok := request.Input["settings"].(map[string]any); ok {
+					for _, key := range []string{"local_http", "bind_ipv4_only"} {
+						delete(next, key)
+						if val, ok := prev[key]; ok {
+							next[key] = val
+						}
+					}
 				}
 			}
 			for key, value := range request.Input {

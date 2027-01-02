@@ -64,7 +64,7 @@ func (a *App) hysteriaSettings(w http.ResponseWriter, r *http.Request, id util.U
 		return
 	}
 	in := request.Input
-	in.EndpointHost, err = a.networkEndpoint(r, request.Network, in.EndpointHost)
+	in.EndpointHost, err = a.networkEndpoint(r, id, request.Network, in.EndpointHost)
 	if err != nil {
 		httpx.Error(w, 400, err.Error())
 		return

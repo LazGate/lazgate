@@ -1,4 +1,56 @@
 {
+  "shoes": {
+    "log_level": "value",
+    "acl_yaml": "presence",
+    "outbound_yaml": "presence",
+    "blocked_countries": ["value"],
+    "dns": [{"url":"value","server_name":"value","bootstrap_url":"value","ip_strategy":"value","native_cache_secs":"value","timeout_secs":"value","connect_timeout_secs":"value","attempts":"value"}],
+    "client": {"quic_send_window":"value","quic_receive_window":"value","quic_stream_window":"value","datagram_tx_queue":"value","datagram_rx_queue":"value"},
+    "port": "value",
+    "workers": "value",
+    "endpoints": "value",
+    "algorithm": "value",
+    "stream_policy": "value",
+    "speed_test": "value",
+    "sniff": "value",
+    "udp_enabled": "value",
+    "udp_idle_seconds": "value",
+    "path_mtu_discovery": "value",
+    "max_udp_payload": "value",
+    "datagram_tx_queue": "value",
+    "datagram_rx_queue": "value",
+    "salamander": "presence",
+    "masquerade": {
+      "mode": "value",
+      "html": "value",
+      "status": "value",
+      "listen_http": "value",
+      "listen_https": "value",
+      "force_https": "value",
+      "headers": "presence",
+      "content": "presence"
+    },
+    "windows": {
+      "quic_send_window": "value",
+      "quic_stream_window": "value",
+      "quic_receive_window": "value"
+    },
+    "global": {
+      "hy2_quic_idle_seconds": "value",
+      "quic_send_window": "value",
+      "quic_stream_window": "value",
+      "quic_receive_window": "value",
+      "max_connections": "value",
+      "max_connections_per_ip": "value",
+      "max_streams": "value",
+      "max_udp_destinations": "value",
+      "quic_memory_bytes": "value",
+      "max_streams_per_connection": "value",
+      "quic_socket_buffer": "value",
+      "quic_dns_memory_bytes": "value",
+      "hy2_fragment_ttl_ms": "value"
+    }
+  },
   "hysteria2": {
     "listen_port": "value",
     "obfs": {

@@ -128,6 +128,12 @@ func (s *Service) ApplyRouting(ctx context.Context, p operations.CascadeUpdate) 
 	if err != nil {
 		return err
 	}
+	if p.Shoes {
+		if p.UpdateTunnel && !p.Detach {
+			return nil
+		}
+		return s.applyShoes(ctx, p)
+	}
 	if v.Hysteria {
 		return s.applyHysteria(ctx, p)
 	}
@@ -259,7 +265,34 @@ systemctl is-active --quiet hysteria-server
 	return err
 }
 
+func (s *Service) applyShoes(ctx context.Context, p operations.CascadeUpdate) error {
+	if p.Deferred {
+		return nil
+	}
+	if s.ApplyShoes == nil {
+		return fmt.Errorf("Shoes management unavailable")
+	}
+	if !p.Detach {
+		c, e := s.Store.GetHysteria2NodeConfig(p.Plan.Link.ExitNodeID)
+		if e != nil {
+			return e
+		}
+		if p.ExitHysteria != nil {
+			c = *p.ExitHysteria
+		}
+		if e = s.checkTunnelEgress(ctx, p, c.EndpointHost, c.EndpointPort); e != nil {
+			return e
+		}
+	}
+	return s.ApplyShoes(ctx, p)
+}
 func (s *Service) ApplyTunnel(ctx context.Context, p operations.CascadeUpdate) error {
+	if p.Shoes {
+		if p.Detach {
+			return nil
+		}
+		return s.applyShoes(ctx, p)
+	}
 	v, err := decode(p)
 	if err != nil {
 		return err
@@ -461,6 +494,10 @@ func (s *Service) verifyRouting(ctx context.Context, p operations.CascadeUpdate,
 	}
 	script := "set -eu\n"
 	if v.Hysteria {
+		if p.Shoes {
+			_, err = s.runOperation(ctx, p, checkShoes)
+			return err
+		}
 		script += "# Verify cascade routing\nsystemctl is-active --quiet hysteria-server\n"
 	} else if !p.Detach || !p.RemoveLink {
 		active := false

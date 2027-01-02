@@ -48,6 +48,9 @@ func ExpirationPolicy() queue.ExpirationPolicy {
 		lifetimes["awg.install."+step] = AWGQueueLifetime
 	}
 	lifetimes["hysteria.install.install_or_detect"] = 6*time.Hour + 5*time.Minute
+	for _, step := range []string{"bootstrap", "addresses", "dns", "binary", "dns_wait", "ufw_rules", "config", "register", "agent", "start", "wait_agent", "certificate", "verify", "linux"} {
+		lifetimes["shoes.install."+step] = HysteriaStepLifetime
+	}
 	lifetimes["masque.install.binary"] = 6*time.Hour + 5*time.Minute
 	for typ, lifetime := range lifetimes {
 		if !strings.HasPrefix(typ, ReinstallPrefix) && (IsInstallPreparation(typ) || strings.Contains(typ, ".install.")) {

@@ -13,10 +13,10 @@ func (s *SQLStore) NodePublicAddresses(ctx context.Context, id util.UUID) (map[u
 	query := `with endpoints as (
 		select n.id, coalesce(h.endpoint_host, a.endpoint_host, m.endpoint_host) as host
 		from nodes n
-		left join hysteria2_node_configs h on h.node_id = n.id and n.type = ?
+		left join hysteria2_node_configs h on h.node_id = n.id and n.type in (?,?)
 		left join amneziawg_node_configs a on a.node_id = n.id and n.type = ?
 		left join masque_node_configs m on m.node_id = n.id and n.type = ?`
-	args := []any{model.NodeTypeNativeHy2, model.NodeTypeNativeAmneziaWG, model.NodeTypeNativeMasque}
+	args := []any{model.NodeTypeNativeHy2, model.NodeTypeNativeShoes, model.NodeTypeNativeAmneziaWG, model.NodeTypeNativeMasque}
 	if !id.IsZero() {
 		query += ` where n.id = ?`
 		args = append(args, id)

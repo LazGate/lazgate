@@ -24,12 +24,13 @@ const (
 	LazGate         Component = "lazgate"
 	Hysteria        Component = "hysteria-agent"
 	Amnezia         Component = "amnezia-agent"
+	Shoes           Component = "shoes-agent"
 	Masque          Component = "masque-agent"
 	Cascade         Component = "cascade"
 	HysteriaCascade Component = "hysteria-cascade"
 )
 
-var Components = []Component{LazGate, Hysteria, Amnezia, Masque, Cascade, HysteriaCascade}
+var Components = []Component{LazGate, Hysteria, Amnezia, Masque, Shoes, Cascade, HysteriaCascade}
 
 func (c Component) Valid() bool {
 	for _, v := range Components {
@@ -45,6 +46,8 @@ func (c Component) Provenance() string {
 		return "hysteria"
 	case Amnezia:
 		return "amnezia"
+	case Shoes:
+		return "shoes"
 	case Masque:
 		return "masque"
 	case Cascade:
@@ -136,7 +139,7 @@ var serviceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9@_.-]*\.(service|tim
 
 var primaryUnit = map[Component]string{
 	LazGate: "lazgate.service", Hysteria: "lazgate-hysteria-agent.service", Amnezia: "lazgate-amnezia-agent.service",
-	Masque: "lazgate-masque-agent.service", Cascade: "lazgate-cascade-routing.service", HysteriaCascade: "hysteria-server.service",
+	Shoes: "lazgate-shoes-agent.service", Masque: "lazgate-masque-agent.service", Cascade: "lazgate-cascade-routing.service", HysteriaCascade: "hysteria-server.service",
 }
 
 func validArtifact(a Artifact) bool {
@@ -361,6 +364,9 @@ func Prepare(inv Inventory, r Release, serverVersion string, self bool) (Plan, e
 	p := Plan{ID: util.New(), Inventory: inv, Release: r}
 	if e := r.Validate(); e != nil {
 		return p, e
+	}
+	if inv.Architecture != "amd64" {
+		return p, errors.New("unsupported architecture")
 	}
 	if inv.Blocked != "" {
 		return p, errors.New(inv.Blocked)

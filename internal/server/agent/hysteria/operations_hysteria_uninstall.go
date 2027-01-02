@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"laz/internal/server/agent/common/cascade"
 	"laz/internal/server/agent/provisioning"
 	"strings"
 	"time"
@@ -24,25 +25,33 @@ type HysteriaUninstaller interface {
 }
 
 type HysteriaUninstallHandler struct {
-	Uninstaller HysteriaUninstaller
-	ReleaseDDNS func(context.Context, util.UUID) error
+	Uninstaller   HysteriaUninstaller
+	CheckRemoval  func(context.Context, util.UUID, util.UUID, cascade.Removal) error
+	FinishRemoval func(context.Context, util.UUID, util.UUID, cascade.Removal) error
+	ReleaseDDNS   func(context.Context, util.UUID) error
 }
 
 type HysteriaUninstallPayload struct {
-	OperationID util.UUID      `json:"operation_id"`
-	State       UninstallState `json:"state"`
+	Removal     *cascade.Removal `json:"removal,omitempty"`
+	OperationID util.UUID        `json:"operation_id"`
+	State       UninstallState   `json:"state"`
 }
 
 func NewHysteriaUninstallMessage(operationID util.UUID, state UninstallState) transportstore.Message {
-	return newHysteriaRemovalMessage(operationID, state, TypeHysteriaUninstallCleanup, "hy2uninst")
+	return newHysteriaRemovalMessage(operationID, state, TypeHysteriaUninstallCleanup, "hy2uninst", nil)
+}
+
+// Only a confirmed removal from the server card authorizes de-registration.
+func NewVPNRemovalMessage(operationID util.UUID, state UninstallState, plan cascade.Removal) transportstore.Message {
+	return newHysteriaRemovalMessage(operationID, state, TypeHysteriaUninstallCleanup, "remove", &plan)
 }
 
 func NewUninstallAdoptionMessage(operationID util.UUID, state UninstallState) transportstore.Message {
-	return newHysteriaRemovalMessage(operationID, state, StepTypeUninstallAdopt, "adopt")
+	return newHysteriaRemovalMessage(operationID, state, StepTypeUninstallAdopt, "adopt", nil)
 }
 
-func newHysteriaRemovalMessage(operationID util.UUID, state UninstallState, typ string, prefix string) transportstore.Message {
-	raw, _ := json.Marshal(HysteriaUninstallPayload{OperationID: operationID, State: state})
+func newHysteriaRemovalMessage(operationID util.UUID, state UninstallState, typ string, prefix string, removal *cascade.Removal) transportstore.Message {
+	raw, _ := json.Marshal(HysteriaUninstallPayload{Removal: removal, OperationID: operationID, State: state})
 	return transportstore.Message{
 		ID:             agentoperations.NewMessageID(prefix),
 		ActorID:        transportstore.ServerActorID,
@@ -65,6 +74,14 @@ func (h HysteriaUninstallHandler) Handle(ctx context.Context, msg transportstore
 		failure = "Не удалось подтвердить происхождение установки. Удаление не выполнялось."
 	}
 
+	if payload.Removal != nil {
+		if msg.Type != StepTypeUninstallCleanup || h.CheckRemoval == nil || h.FinishRemoval == nil || payload.State.InstallationID.IsZero() || payload.State.NodeID.IsZero() {
+			return agentoperations.Result{Status: transportstore.StatusFailed}, errors.New("invalid VPN removal request")
+		}
+		if err := h.CheckRemoval(ctx, payload.State.NodeID, payload.State.InstallationID, *payload.Removal); err != nil {
+			return agentoperations.Result{Status: transportstore.StatusFailed, PublicReason: err.Error()}, nil
+		}
+	}
 	if err := h.Uninstaller.ExecuteHysteriaUninstallStep(ctx, msg.Type, payload.State); err != nil {
 		if errors.Is(err, provisioning.ErrCleanupIntervention) {
 			return agentoperations.Result{Status: transportstore.StatusFailed, PublicReason: err.Error(), KeepOperationLock: true}, nil
@@ -80,13 +97,22 @@ func (h HysteriaUninstallHandler) Handle(ctx context.Context, msg transportstore
 	if msg.Type == StepTypeUninstallAdopt {
 		return agentoperations.Result{Status: transportstore.StatusApplied, Events: []model.Event{hysteriaUninstallEvent(payload.OperationID, payload.State, eventPrefix+".done", "Установка принята в механизм очистки. Удаление не выполнялось.")}}, nil
 	}
-	if err := h.releaseReservation(ctx, msg.Type, payload.State.NodeID); err != nil {
+	success := hysteriaRemovalMessage(true)
+	if payload.Removal != nil {
+		if err := h.FinishRemoval(ctx, payload.State.NodeID, payload.State.InstallationID, *payload.Removal); err != nil {
+			if errors.Is(err, agentoperations.ErrCascadePending) {
+				return agentoperations.Result{Status: transportstore.StatusPending, RetryAt: time.Now().Add(5 * time.Second), PublicReason: "Ожидание подтверждения отзыва подключения на выходном сервере."}, nil
+			}
+			return agentoperations.Result{}, err
+		}
+		success = "VPN удалён. Сервер снят с регистрации в панели."
+	} else if err := h.releaseReservation(ctx, msg.Type, payload.State.NodeID); err != nil {
 		return agentoperations.Result{}, err
 	}
 	return agentoperations.Result{
 		Status:                transportstore.StatusApplied,
-		ConfigurationEvidence: map[string]any{"vps_cleanup": payload.State.InstallationID, "remove_registration": false},
-		Events:                []model.Event{hysteriaUninstallEvent(payload.OperationID, payload.State, eventPrefix+".done", hysteriaRemovalMessage(true))},
+		ConfigurationEvidence: map[string]any{"vps_cleanup": payload.State.InstallationID, "remove_registration": payload.Removal != nil},
+		Events:                []model.Event{hysteriaUninstallEvent(payload.OperationID, payload.State, eventPrefix+".done", success)},
 	}, nil
 }
 

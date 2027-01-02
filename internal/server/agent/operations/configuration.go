@@ -9,6 +9,7 @@ import (
 
 	hy "laz/internal/common/protocol/hysteria/config"
 	mq "laz/internal/common/protocol/masque/config"
+	sh "laz/internal/common/protocol/shoes/config"
 	"laz/internal/common/queue"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/common/cascade"
@@ -59,6 +60,11 @@ func DNSConfiguration(d *ddns.Installation) any {
 
 func protocolSettings(proto string, raw json.RawMessage) any {
 	switch proto {
+	case "shoes":
+		c := sh.Defaults()
+		if len(raw) == 0 || json.Unmarshal(raw, &c) == nil {
+			return configview.Protocol(proto, object(c))
+		}
 	case "hysteria2":
 		c, err := hy.Decode(string(raw))
 		if err == nil {
@@ -314,6 +320,16 @@ func readInstallInput(v *Configuration, proto string, input json.RawMessage) err
 		r["endpoint_host"] = in.Domain
 		v.Defaults["settings"] = protocolSettings(proto, nil)
 	}
+	if proto == "shoes" {
+		settings := sh.Defaults()
+		if len(in.Settings) > 0 {
+			if err := json.Unmarshal(in.Settings, &settings); err != nil {
+				return err
+			}
+		}
+		r["endpoint_port"] = settings.Port
+		v.Defaults["endpoint_port"] = sh.Defaults().Port
+	}
 	if proto == "hysteria2" {
 		if in.Version != "" {
 			r["install_version"] = in.Version
@@ -390,11 +406,17 @@ func ConfigurationForMessage(kind, name string, m queue.Message) (*Configuration
 				v.ChangedPrivate = configview.ChangedPrivate("hysteria2", object(previous), object(current))
 			}
 		}
+		if p.Shoes != nil && p.PreviousShoes != nil {
+			var before, after sh.Settings
+			if json.Unmarshal([]byte(p.PreviousShoes.SettingsJSON), &before) == nil && json.Unmarshal([]byte(p.Shoes.SettingsJSON), &after) == nil {
+				v.ChangedPrivate = configview.ChangedPrivate("shoes", object(before), object(after))
+			}
+		}
 		if p.Amnezia != nil && p.PreviousAmnezia != nil {
 			v.ChangedPrivate = configview.ChangedPrivate("amneziawg", awgPrivateValues(p.PreviousAmnezia), awgPrivateValues(p.Amnezia))
 		}
-		v.Before = ProtocolConfiguration(p.PreviousHysteria, p.PreviousAmnezia, p.PreviousMasque)
-		r = ProtocolConfiguration(p.Hysteria, p.Amnezia, p.Masque)
+		v.Before = p.evidence(true)
+		r = p.evidence(false)
 		v.Requested = r
 		if p.TemporarySSHIP != "" {
 			r["ssh_host"] = p.TemporarySSHIP
@@ -447,7 +469,8 @@ func ConfigurationForMessage(kind, name string, m queue.Message) (*Configuration
 		r["order"] = p.Plan.Order
 	case kind == "vpn.cleanup" || kind == "hysteria2.uninstall" || kind == "vpn.cleanup.adopt":
 		var p struct {
-			State struct {
+			Removal json.RawMessage `json:"removal"`
+			State   struct {
 				Node           model.Node
 				Instance       model.NodeInstance
 				InstallationID util.UUID `json:"installation_id"`
@@ -460,7 +483,7 @@ func ConfigurationForMessage(kind, name string, m queue.Message) (*Configuration
 		r["target"], r["service_name"], r["installation_id"] = "VPS", p.State.ServiceName, p.State.InstallationID
 		if kind != "vpn.cleanup.adopt" {
 			r["cleanup_stages"] = []string{"resources", "shared", "account"}
-			r["remove_registration"] = false
+			r["remove_registration"] = len(p.Removal) > 0 && string(p.Removal) != "null"
 		}
 		v.Before = map[string]any{"node_name": p.State.Node.Name, "protocol": p.State.Node.Type, "ssh_host": p.State.Instance.Host, "ssh_port": p.State.Instance.SSHPort, "region": p.State.Node.Region}
 	default:
@@ -587,6 +610,10 @@ func (v *Configuration) ResolveReferences(ctx context.Context, st ConfigurationS
 			}
 			var config map[string]any
 			switch node.Type {
+			case model.NodeTypeNativeShoes:
+				c, e := st.GetHysteria2NodeConfig(id)
+				err = e
+				config = ShoesConfiguration(c)
 			case model.NodeTypeNativeHy2:
 				c, e := st.GetHysteria2NodeConfig(id)
 				err = e
@@ -631,4 +658,26 @@ func addressRecords(input []ddns.Record) []map[string]string {
 		}
 	}
 	return records
+}
+
+// Use an explicit allowlist here. Native ACL, outbound definitions, website
+// content, headers and credentials must never be copied into the journal.
+func (p SettingsUpdate) evidence(before bool) map[string]any {
+	c := p.Shoes
+	if before {
+		c = p.PreviousShoes
+	}
+	if c == nil {
+		if before {
+			return ProtocolConfiguration(p.PreviousHysteria, p.PreviousAmnezia, p.PreviousMasque)
+		}
+		return ProtocolConfiguration(p.Hysteria, p.Amnezia, p.Masque)
+	}
+	return ShoesConfiguration(*c)
+}
+
+func ShoesConfiguration(c model.Hysteria2NodeConfig) map[string]any {
+	out := map[string]any{"endpoint_host": c.EndpointHost, "endpoint_port": c.EndpointPort, "obfs_enabled": c.ObfsEnabled, "outgoing_ipv6": c.UseIPv6}
+	out["settings"] = protocolSettings("shoes", []byte(c.SettingsJSON))
+	return out
 }

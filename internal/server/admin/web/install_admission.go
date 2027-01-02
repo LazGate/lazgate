@@ -7,6 +7,7 @@ import (
 	"laz/internal/server/agent/hysteria"
 	"laz/internal/server/agent/masque"
 	"laz/internal/server/agent/operations"
+	"laz/internal/server/agent/shoes"
 	"net/http"
 	"sync"
 	"time"
@@ -43,6 +44,8 @@ func installationReview(input any) (*operations.Configuration, error) {
 	switch v := input.(type) {
 	case hysteria.Hysteria2Request:
 		return operations.InstallationConfiguration("hysteria2.install", v.NodeName, v.EffectiveInstallationRequest())
+	case shoes.InstallRequest:
+		return operations.InstallationConfiguration("shoes.install", v.NodeName, v)
 	case masque.InstallRequest:
 		return operations.InstallationConfiguration("masque.install", v.NodeName, v)
 	case amnezia.AWGRequest:

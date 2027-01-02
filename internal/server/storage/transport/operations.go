@@ -158,6 +158,26 @@ values(?,?,?,?,?,'running',?,?,?,?,?,?) on conflict(lock_key) do nothing`),
 			return err
 		}
 	}
+	// A previous cleanup may already have removed the SSH account. Only
+	// reuse a confirmed receipt for this exact node and agent installation.
+	if op.Kind == "vpn.cleanup" && first.Type == "hysteria.uninstall.cleanup" {
+		var p struct {
+			Removal json.RawMessage `json:"removal"`
+			State   struct {
+				InstallationID util.UUID `json:"installation_id"`
+			} `json:"state"`
+		}
+		if err := json.Unmarshal(first.Payload, &p); err != nil {
+			return err
+		}
+		if len(p.Removal) > 0 && !p.State.InstallationID.IsZero() {
+			if _, err := s.execTx(ctx, tx, s.bind(`insert into server_operation_cleanup_receipts(operation_id,installation_id,observed_at_ms)
+    select ?,r.installation_id,r.observed_at_ms from server_operation_cleanup_receipts r join server_operations o on r.operation_id=o.id
+    where o.node_id=? and o.kind='vpn.cleanup' and o.state='done' and r.installation_id=? order by r.observed_at_ms desc limit 1`), op.ID, op.NodeID, p.State.InstallationID); err != nil {
+				return err
+			}
+		}
+	}
 	if err := s.saveContinuationCheckpoint(ctx, tx, op.ID, first); err != nil {
 		return err
 	}

@@ -144,6 +144,8 @@ func cleanupComponent(typ model.NodeType) (uninstall.Component, error) {
 		return uninstall.Hysteria, nil
 	case model.NodeTypeNativeAmneziaWG:
 		return uninstall.Amnezia, nil
+	case model.NodeTypeNativeShoes:
+		return uninstall.Shoes, nil
 	case model.NodeTypeNativeMasque:
 		return uninstall.Masque, nil
 	}

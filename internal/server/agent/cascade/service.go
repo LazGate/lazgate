@@ -30,6 +30,7 @@ type persistence interface {
 	RetireCascadeUser(context.Context, util.UUID) error
 }
 type Service struct {
+	ApplyShoes   func(context.Context, operations.CascadeUpdate) error
 	DownloadBase string
 	Store        Store
 	Connections  *connections.Service
@@ -198,7 +199,8 @@ func (s *Service) Prepare(ctx context.Context, p *operations.CascadeUpdate) erro
 			return errors.New("Новый каскад требует проверки серверов. Верните сервер в работу")
 		}
 	}
-	next := snapshot{State: state, PreviousLink: previous, Hysteria: source.Type == model.NodeTypeNativeHy2, Sources: []util.UUID{p.NodeID}}
+	p.Shoes = source.Type == model.NodeTypeNativeShoes
+	next := snapshot{State: state, PreviousLink: previous, Hysteria: p.Shoes || source.Type == model.NodeTypeNativeHy2, Sources: []util.UUID{p.NodeID}}
 	for _, m := range state.Memberships {
 		if m.LinkID == p.Plan.Link.ID && m.NodeID != p.NodeID {
 			next.Sources = append(next.Sources, m.NodeID)
@@ -454,6 +456,10 @@ func (s *Service) Verify(ctx context.Context, p operations.CascadeUpdate) error 
 	}
 	if p.Deferred {
 		return nil
+	}
+	if p.Shoes {
+		_, err = s.runOperation(ctx, p, checkShoes)
+		return err
 	}
 	if p.ExitMaintenance {
 		script := "set -eu\nip link show lz-awg-out >/dev/null\n"

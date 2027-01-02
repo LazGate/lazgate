@@ -161,6 +161,10 @@ var ErrInstallationNameReserved = errors.New("DDNS: имя уже зарезер
 
 // InstallationPreview checks local ownership before offering a new installation plan.
 func (s *Service) InstallationPreview(ctx context.Context, in *Installation) (Plan, error) {
+	return s.previewForOwner(ctx, in, util.UUID{})
+}
+
+func (s *Service) previewForOwner(ctx context.Context, in *Installation, owner util.UUID) (Plan, error) {
 	name, err := s.InstallationName(ctx, in)
 	if err != nil {
 		return Plan{}, err
@@ -170,7 +174,7 @@ func (s *Service) InstallationPreview(ctx context.Context, in *Installation) (Pl
 		if err != nil {
 			return Plan{}, err
 		}
-		if host != nil {
+		if host != nil && (owner.IsZero() || host.NodeID != owner || host.EntryID != in.EntryID || !host.Ready) {
 			return Plan{}, fmt.Errorf("%w: %s", ErrInstallationNameReserved, name)
 		}
 	}
@@ -369,6 +373,9 @@ func (s *Service) change(ctx context.Context, node util.UUID, in, previous *Inst
 				return e2
 			}
 			p = &v
+			if !p.NodeID.IsZero() && p.NodeID != node {
+				return ErrOccupied
+			}
 			if (p.Started && !(p.Done && p.Next == 0 && !p.Pending && p.NodeID == node)) || (!p.Accepted && time.Since(p.ObservedAt) > 180*time.Second) || p.Name != name || p.EntryID != in.EntryID || !sameRecords(p.Desired, wanted) || !in.AdoptExisting {
 				return ErrPlanChanged
 			}
@@ -486,6 +493,22 @@ func (s *Service) change(ctx context.Context, node util.UUID, in, previous *Inst
 // AcceptPreview pins a confirmed preview at installation admission. The general
 // installation check binds the complete request to the principal for 180 seconds.
 func (s *Service) AcceptPreview(ctx context.Context, in *Installation, target string) error {
+	return s.acceptPreview(ctx, in, target, util.UUID{})
+}
+
+// AcceptEditPreview permits reuse of a ready binding only for its current node.
+// The owner comes from the authenticated settings route, never the DNS form.
+func (s *Service) AcceptEditPreview(ctx context.Context, in *Installation, node util.UUID) error {
+	if node.IsZero() {
+		return ErrOccupied
+	}
+	if _, ok := s.store.(EditableHostStore); !ok {
+		return ErrOccupied
+	}
+	return s.acceptPreview(ctx, in, "", node)
+}
+
+func (s *Service) acceptPreview(ctx context.Context, in *Installation, target string, owner util.UUID) error {
 	if in == nil || in.PlanID.IsZero() {
 		return nil
 	}
@@ -495,11 +518,12 @@ func (s *Service) AcceptPreview(ctx context.Context, in *Installation, target st
 	if !ok {
 		return ErrPlanChanged
 	}
-	p, err := s.refreshPreview(ctx, in, target)
+	p, err := s.refreshPreview(ctx, in, target, owner)
 	if err != nil {
 		return err
 	}
 	p.Accepted = true
+	p.NodeID = owner
 	return ps.SaveDDNSPlan(ctx, p)
 }
 
@@ -557,13 +581,13 @@ func (s *Service) CheckPreview(ctx context.Context, in *Installation, target str
 	}
 	mutations.Lock()
 	defer mutations.Unlock()
-	_, err := s.refreshPreview(ctx, in, target)
+	_, err := s.refreshPreview(ctx, in, target, util.UUID{})
 	return err
 }
 
 // refreshPreview re-observes the provider without replacing the user's consent.
 // Callers hold mutations so a started plan cannot be overwritten by a refresh.
-func (s *Service) refreshPreview(ctx context.Context, in *Installation, target string) (Plan, error) {
+func (s *Service) refreshPreview(ctx context.Context, in *Installation, target string, owner util.UUID) (Plan, error) {
 	ps, ok := s.store.(PlanStore)
 	if !ok {
 		return Plan{}, errors.New("DDNS: хранилище планов недоступно")
@@ -575,6 +599,9 @@ func (s *Service) refreshPreview(ctx context.Context, in *Installation, target s
 		if err != nil {
 			return Plan{}, err
 		}
+		if !old.NodeID.IsZero() && old.NodeID != owner {
+			return Plan{}, ErrOccupied
+		}
 		if old.Started || old.Done || old.Pending || old.Next != 0 {
 			return Plan{}, fmt.Errorf("%w: план уже начат или завершён", ErrPlanChanged)
 		}
@@ -585,7 +612,7 @@ func (s *Service) refreshPreview(ctx context.Context, in *Installation, target s
 			return Plan{}, fmt.Errorf("%w: изменился целевой сервер", ErrPlanChanged)
 		}
 	}
-	current, err := s.InstallationPreview(ctx, in)
+	current, err := s.previewForOwner(ctx, in, owner)
 	if err != nil {
 		return Plan{}, err
 	}

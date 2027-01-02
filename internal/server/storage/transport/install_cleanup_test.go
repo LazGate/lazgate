@@ -6,6 +6,7 @@ import (
 	"laz/internal/common/queue"
 	"laz/internal/common/util"
 	"laz/internal/server/agent/amnezia"
+	"laz/internal/server/agent/common/cascade"
 	"laz/internal/server/agent/hysteria"
 	"laz/internal/server/agent/operations"
 	"laz/internal/server/agent/provisioning"
@@ -251,6 +252,48 @@ func TestCleanupOnlyOfStoppedReinstallationPreservesLineage(t *testing.T) {
 		op, _ := st.GetOperation(ctx, p.OperationID)
 		if op.CleanupOperationID.IsZero() || op.Continuation.Available {
 			t.Fatal("source can continue after cleanup request")
+		}
+	}
+}
+
+func TestRemovalReusesOnlyMatchingCleanupReceipt(t *testing.T) {
+	for _, same := range []bool{false, true} {
+		_, st := continuationStores(t)
+		ctx := t.Context()
+		node, installation := util.New(), util.New()
+		seed := hysteria.UninstallState{NodeID: node, InstallationID: installation}
+		op := operations.Operation{ID: util.New(), NodeID: node, Kind: "vpn.cleanup", Initiator: util.New()}
+		msg := hysteria.NewHysteriaUninstallMessage(op.ID, seed)
+		if err := st.StartOperation(ctx, op, "node:"+node.String(), msg); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.RecordCleanupReceipt(ctx, msg.ID, installation); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Complete(ctx, msg, operations.Result{Status: queue.StatusApplied}); err != nil {
+			t.Fatal(err)
+		}
+		if !same {
+			seed.InstallationID = util.New()
+		}
+		op.ID = util.New()
+		op.LockNodeIDs = []util.UUID{node, util.New()}
+		msg = hysteria.NewVPNRemovalMessage(op.ID, seed, cascade.Removal{})
+		if err := st.StartOperation(ctx, op, "node:"+node.String(), msg); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := st.CleanupReceipt(ctx, msg.ID, seed.InstallationID); err != nil || ok != same {
+			t.Fatalf("receipt match=%v want %v err=%v", ok, same, err)
+		}
+		if ok, err := st.OperationCleanupObserved(ctx, msg.ID); err != nil || ok != same {
+			t.Fatalf("marker skip=%v want %v err=%v", ok, same, err)
+		}
+		got, err := st.GetOperation(ctx, op.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Attempts[0].Configuration.Requested["remove_registration"] != true {
+			t.Fatal("missing removal intent")
 		}
 	}
 }

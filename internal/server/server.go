@@ -23,6 +23,7 @@ import (
 	workqueue "laz/internal/server/agent/operations"
 	"laz/internal/server/agent/preflight"
 	"laz/internal/server/agent/provisioning"
+	agentshoes "laz/internal/server/agent/shoes"
 	"laz/internal/server/agent/updates"
 	clientselfservice "laz/internal/server/client"
 	auditsvc "laz/internal/server/common/audit"
@@ -56,10 +57,12 @@ type Server struct {
 	clientTokens        *clienttokens.Service
 	nodeInstall         *agenthysteria.Installer
 	awgInstall          *agentamnezia.Installer
+	shoesInstall        *agentshoes.Installer
 	masqueInstall       *agentmasque.Installer
 	events              *eventsvc.Bus
 	operations          workqueue.OperationJournal
 	hysteriaAgent       *agenthysteria.Hub
+	shoesAgent          *agentshoes.Hub
 	masqueAgent         *agentmasque.Hub
 	amneziaAgent        *agentamnezia.Hub
 	worker              *workqueue.Worker
@@ -80,6 +83,7 @@ type Config struct {
 	PublicBaseURL     string
 	WebPrefix         string
 	AgentGRPCTarget   string
+	ShoesReleaseBase  string
 	AgentDownloadBase string
 	SecretKey         string
 }
@@ -112,6 +116,7 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 	}))
 	hysteriaAgent := agenthysteria.NewHub(st, "hysteria2", transport)
 	problemStore, _ := eventStore.(problems.Store)
+	shoesAgent := agentshoes.NewHub(st, transport)
 	masqueAgent := agentmasque.NewHub(st, transport)
 	amneziaAgent := agentamnezia.NewHub(st, "amneziawg", transport)
 	eventBus := eventsvc.New(eventStore)
@@ -154,14 +159,20 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 	nodeInstall.ReceiptDelivery = receiptDelivery(cfg.PublicBaseURL, cfg.SecretKey)
 	nodeInstall.ConfirmConfiguration = (agenthysteria.SettingsOperation{Store: st, Hub: hysteriaAgent}).ConfirmConfiguration
 	awgInstall := agentamnezia.NewInstaller(st)
+	shoesInstall := agentshoes.NewInstaller(st)
+	if cfg.ShoesReleaseBase != "" {
+		shoesInstall.ReleaseBase = cfg.ShoesReleaseBase
+	}
+	shoesInstall.Hub = shoesAgent
 	masqueInstall := agentmasque.NewInstaller(st)
+	shoesInstall.ConfirmConfiguration = (agentshoes.SettingsOperation{Store: st, Hub: shoesAgent}).ConfirmInstalled
 	masqueInstall.ConfirmConfiguration = (agentmasque.SettingsOperation{Store: st, Hub: masqueAgent}).ConfirmInstalled
 	connectionService.SetTransport(transport)
 	worker, err := workqueue.New(transport, completer, transportstore.ServerActorID, slog.Default())
 	if err != nil {
 		return nil, err
 	}
-	cascadeService := &agentcascade.Service{Store: st, Connections: connectionService, DownloadBase: cfg.AgentDownloadBase}
+	cascadeService := &agentcascade.Service{ApplyShoes: (agentshoes.SettingsOperation{Store: st, Hub: shoesAgent}).ApplyCascade, Store: st, Connections: connectionService, DownloadBase: cfg.AgentDownloadBase}
 	resources, ok := completer.(interface {
 		ReserveOperationNodes(context.Context, util.UUID, []util.UUID) error
 	})
@@ -192,6 +203,8 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 		switch node.Type {
 		case model.NodeTypeNativeHy2:
 			return hysteriaAgent.RefreshAuthApplied(ctx, nodeID, userID)
+		case model.NodeTypeNativeShoes:
+			return shoesAgent.RefreshAuthApplied(ctx, nodeID, userID)
 		case model.NodeTypeNativeMasque:
 			return masqueAgent.RefreshAuthApplied(ctx, nodeID, userID)
 		case model.NodeTypeNativeAmneziaWG:
@@ -204,15 +217,19 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 	if !ok {
 		return nil, errors.New("agent settings operation journal is required")
 	}
-	agentSettingsHandler := workqueue.AgentSettingsHandler{Store: st, Queue: transport, Journal: settingsJournal, Requesters: map[model.NodeType]agentcommon.AgentSettingsRequester{model.NodeTypeNativeHy2: hysteriaAgent, model.NodeTypeNativeAmneziaWG: amneziaAgent, model.NodeTypeNativeMasque: masqueAgent}}
+	agentSettingsHandler := workqueue.AgentSettingsHandler{Store: st, Queue: transport, Journal: settingsJournal, Requesters: map[model.NodeType]agentcommon.AgentSettingsRequester{model.NodeTypeNativeHy2: hysteriaAgent, model.NodeTypeNativeAmneziaWG: amneziaAgent, model.NodeTypeNativeShoes: shoesAgent, model.NodeTypeNativeMasque: masqueAgent}}
 	worker.Register(workqueue.ApplyAgentSettings, agentSettingsHandler)
+	for _, step := range agentshoes.InstallSteps {
+		worker.Register(step, shoesInstall)
+	}
 	for _, step := range agentmasque.InstallSteps {
 		worker.Register(step, masqueInstall)
 	}
 	worker.Register("hysteria.install.bootstrap", workqueue.BootstrapHandlerFunc(nodeInstall.HandleBootstrap))
 	worker.Register("awg.install.bootstrap", workqueue.BootstrapHandlerFunc(awgInstall.HandleBootstrap))
+	worker.Register("shoes.install.bootstrap", workqueue.BootstrapHandlerFunc(shoesInstall.HandleBootstrap))
 	worker.Register("masque.install.bootstrap", workqueue.BootstrapHandlerFunc(masqueInstall.HandleBootstrap))
-	controlHubs := map[string]agentcommon.RuntimeRequester{"hysteria": hysteriaAgent, "amnezia": amneziaAgent, "masque": masqueAgent}
+	controlHubs := map[string]agentcommon.RuntimeRequester{"hysteria": hysteriaAgent, "amnezia": amneziaAgent, "masque": masqueAgent, "shoes": shoesAgent}
 	agentExchange := func(ctx context.Context, profile string, node, installation util.UUID) error {
 		instance, err := st.GetActiveNodeInstance(node)
 		if err != nil {
@@ -230,7 +247,7 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 	}
 	worker.Register(workqueue.InstallSystem, workqueue.InstallSystemHandler{Trust: st, AgentExchange: agentExchange})
 	worker.Register(workqueue.InstallFirewall, workqueue.InstallSystemHandler{Trust: st, AgentExchange: agentExchange})
-	releaseService := &updates.Service{AgentExchange: agentExchange, ReleaseCompleted: make(chan struct{}, 1), Store: st, Source: updates.Source{Base: cfg.AgentDownloadBase}, ServerVersion: cfg.SystemInfo.Version, ConfirmMasque: masqueInstall.ConfirmConfiguration, ConfirmHysteria: (agenthysteria.SettingsOperation{Store: st, Hub: hysteriaAgent}).ConfirmInstalled, ConfirmAmnezia: (agentamnezia.SettingsOperation{Store: st, Hub: amneziaAgent}).ConfirmInstalled}
+	releaseService := &updates.Service{AgentExchange: agentExchange, ReleaseCompleted: make(chan struct{}, 1), Store: st, Source: updates.Source{Base: cfg.AgentDownloadBase}, ServerVersion: cfg.SystemInfo.Version, ConfirmShoes: shoesInstall.ConfirmConfiguration, ConfirmMasque: masqueInstall.ConfirmConfiguration, ConfirmHysteria: (agenthysteria.SettingsOperation{Store: st, Hub: hysteriaAgent}).ConfirmInstalled, ConfirmAmnezia: (agentamnezia.SettingsOperation{Store: st, Hub: amneziaAgent}).ConfirmInstalled}
 	releaseService.Catalog, _ = completer.(updates.CatalogStore)
 	releaseJournal, _ := completer.(provisioning.ActionRecorder)
 	for _, step := range []string{workqueue.ReleaseAdmission, workqueue.ReleaseNotStarted, workqueue.ReleaseResume, workqueue.ReleaseFirewall, workqueue.ReleaseLaunch, workqueue.ReleaseObserve, workqueue.ReleaseConfirm, workqueue.ReleaseAck} {
@@ -257,14 +274,14 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 			model.NodeTypeNativeMasque:    (agentmasque.SettingsOperation{Store: st, Hub: masqueAgent}).ReconcileUFWTransit,
 		}}
 	worker.Register(workqueue.FirewallTransitReconcile, firewallTransit)
-	updateSettings := workqueue.NewSettingsUpdateHandler(agenthysteria.SettingsOperation{Store: st, Hub: hysteriaAgent}, agentamnezia.SettingsOperation{Store: st, Hub: amneziaAgent}, agentmasque.SettingsOperation{Store: st, Hub: masqueAgent, CertificateFirewall: masqueInstall.PrepareCertificateFirewall, Certificate: masqueInstall.EnsureCertificate})
+	updateSettings := workqueue.NewSettingsUpdateHandler(agentshoes.SettingsOperation{Store: st, Hub: shoesAgent}, agenthysteria.SettingsOperation{Store: st, Hub: hysteriaAgent}, agentamnezia.SettingsOperation{Store: st, Hub: amneziaAgent}, agentmasque.SettingsOperation{Store: st, Hub: masqueAgent, CertificateFirewall: masqueInstall.PrepareCertificateFirewall, Certificate: masqueInstall.EnsureCertificate})
 	updateSettings.PrepareRelated = cascadeService.PrepareSettings
 	updateSettings.RelatedStep = cascadeService.RelatedSettings
 	updateSettings.RelatedRecovery = cascadeService.RelatedSettingsRecovery
 	updateSettings.GroupRecovery = cascadeService.SettingsGroup
-	agentnetwork.Bind(&updateSettings, ddns.New(st), map[model.NodeType]agentcommon.RuntimeRequester{model.NodeTypeNativeHy2: hysteriaAgent, model.NodeTypeNativeAmneziaWG: amneziaAgent, model.NodeTypeNativeMasque: masqueAgent})
+	agentnetwork.Bind(&updateSettings, ddns.New(st), map[model.NodeType]agentcommon.RuntimeRequester{model.NodeTypeNativeHy2: hysteriaAgent, model.NodeTypeNativeAmneziaWG: amneziaAgent, model.NodeTypeNativeShoes: shoesAgent, model.NodeTypeNativeMasque: masqueAgent})
 	settingsCheck := &preflight.Service{Store: st, PrepareNetwork: updateSettings.Prepare, Inspect: func(ctx context.Context, id util.UUID, kind model.NodeType) error {
-		requester := map[model.NodeType]agentcommon.RuntimeRequester{model.NodeTypeNativeHy2: hysteriaAgent, model.NodeTypeNativeAmneziaWG: amneziaAgent, model.NodeTypeNativeMasque: masqueAgent}[kind]
+		requester := map[model.NodeType]agentcommon.RuntimeRequester{model.NodeTypeNativeHy2: hysteriaAgent, model.NodeTypeNativeAmneziaWG: amneziaAgent, model.NodeTypeNativeShoes: shoesAgent, model.NodeTypeNativeMasque: masqueAgent}[kind]
 		if requester == nil {
 			return agentcommon.ErrNetworkInspection
 		}
@@ -278,7 +295,13 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 		}
 		return settingsCheck.CheckOperation(ctx, p, journal)
 	}
-	worker.Register(workqueue.RestartVPN, workqueue.NewRestartHandler(map[model.NodeType]agentcommon.RuntimeRequester{model.NodeTypeNativeHy2: hysteriaAgent, model.NodeTypeNativeAmneziaWG: amneziaAgent, model.NodeTypeNativeMasque: masqueAgent}))
+	restart := workqueue.NewRestartHandler(map[model.NodeType]agentcommon.RuntimeRequester{model.NodeTypeNativeHy2: hysteriaAgent, model.NodeTypeNativeAmneziaWG: amneziaAgent, model.NodeTypeNativeShoes: shoesAgent, model.NodeTypeNativeMasque: masqueAgent})
+	worker.Register(workqueue.RestartVPN, workqueue.RestartHandler(func(ctx context.Context, p workqueue.RestartPayload) (string, error) {
+		if p.Command == agentshoes.UpdateFork {
+			return shoesInstall.Upgrade(ctx, p)
+		}
+		return restart(ctx, p)
+	}))
 	for _, typ := range workqueue.SettingsSteps {
 		worker.Register(typ, updateSettings)
 	}
@@ -316,7 +339,7 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 	} {
 		worker.Register(typ, hysteriaInstallHandler)
 	}
-	hysteriaUninstallHandler := agenthysteria.HysteriaUninstallHandler{Uninstaller: nodeInstall}
+	hysteriaUninstallHandler := agenthysteria.HysteriaUninstallHandler{Uninstaller: nodeInstall, CheckRemoval: cascadeService.CheckRemoval, FinishRemoval: cascadeService.FinishRemoval}
 	if st != nil {
 		hysteriaUninstallHandler.ReleaseDDNS = st.ReleaseUnregisteredDDNS
 	}
@@ -344,10 +367,12 @@ func New(cfg Config, deps Dependencies) (*Server, error) {
 		clientTokens:      clienttokens.New(st),
 		nodeInstall:       nodeInstall,
 		awgInstall:        awgInstall,
+		shoesInstall:      shoesInstall,
 		masqueInstall:     masqueInstall,
 		events:            eventBus,
 		operations:        operations,
 		hysteriaAgent:     hysteriaAgent,
+		shoesAgent:        shoesAgent,
 		masqueAgent:       masqueAgent,
 		amneziaAgent:      amneziaAgent,
 		worker:            worker,
@@ -405,6 +430,7 @@ func (s *Server) HysteriaAgent() *agenthysteria.Hub {
 	return s.hysteriaAgent
 }
 
+func (s *Server) ShoesAgent() *agentshoes.Hub   { return s.shoesAgent }
 func (s *Server) MasqueAgent() *agentmasque.Hub { return s.masqueAgent }
 
 func (s *Server) AmneziaAgent() *agentamnezia.Hub {
@@ -418,6 +444,7 @@ func (s *Server) AgentInstallationStore() AgentInstallationStore {
 func (s *Server) SetProvisioningAgentServerCertPEM(pem string) {
 	s.nodeInstall.SetAgentServerCertPEM(pem)
 	s.awgInstall.SetAgentServerCertPEM(pem)
+	s.shoesInstall.SetAgentServerCertPEM(pem)
 	s.masqueInstall.SetAgentServerCertPEM(pem)
 }
 

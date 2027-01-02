@@ -442,3 +442,31 @@ func TestInstallationPreviewRejectsReservedNameBeforeAndAfterConfirmation(t *tes
 		t.Fatalf("check after confirmation: %v", err)
 	}
 }
+
+func TestAcceptedEditStaysWithNode(t *testing.T) {
+	ctx := t.Context()
+	s, st, r, in := planFixture()
+	confirm(t, s, in)
+	owner, other := util.New(), util.New()
+	if err := s.AcceptEditPreview(ctx, in, owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AcceptEditPreview(ctx, in, owner); err != nil {
+		t.Fatal("owner cannot repeat preview", err)
+	}
+	if err := s.AcceptEditPreview(ctx, in, other); !errors.Is(err, ErrOccupied) {
+		t.Fatal("accepted for another node", err)
+	}
+	if err := s.Publish(ctx, other, in); !errors.Is(err, ErrOccupied) {
+		t.Fatal("published for another node", err)
+	}
+	if st.host != nil || r.calls != 0 {
+		t.Fatal("foreign edit reserved or changed the name")
+	}
+	if err := s.Publish(ctx, owner, in); err != nil {
+		t.Fatal(err)
+	}
+	if st.host == nil || st.host.NodeID != owner || r.calls != 2 {
+		t.Fatal("wrong owner or record count")
+	}
+}

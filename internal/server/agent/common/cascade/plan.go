@@ -109,7 +109,7 @@ type Plan struct {
 }
 
 func Compatible(source, exit model.NodeType) bool {
-	return source == model.NodeTypeNativeHy2 && exit == model.NodeTypeNativeHy2 ||
+	return source == model.NodeTypeNativeShoes && exit == model.NodeTypeNativeShoes || source == model.NodeTypeNativeHy2 && exit == model.NodeTypeNativeHy2 ||
 		(source == model.NodeTypeNativeAmneziaWG || source == model.NodeTypeNativeMasque) && exit == model.NodeTypeNativeAmneziaWG
 }
 
@@ -148,8 +148,8 @@ func Normalize(p Policy, source model.NodeType, countries map[string]bool) (Poli
 					return Policy{}, fmt.Errorf("invalid country in rule %d", i+1)
 				}
 			case Domain:
-				if source != model.NodeTypeNativeHy2 {
-					return Policy{}, errors.New("domain rules require Hysteria")
+				if source != model.NodeTypeNativeShoes && source != model.NodeTypeNativeHy2 {
+					return Policy{}, errors.New("domain rules require Hysteria or Shoes")
 				}
 				var err error
 				v, err = domainname.Suffix(v)
@@ -306,4 +306,26 @@ func (s State) Detach(nodeID util.UUID) (link Link, removeLink bool, err error) 
 		}
 	}
 	return Link{}, false, errors.New("cascade link is missing")
+}
+
+// Removal records the exact outgoing link authorized for removal. A shared
+// credential belongs to all remaining participants until the last one leaves.
+type Removal struct {
+	Link Link `json:"link"`
+	Last bool `json:"last"`
+}
+
+func (s State) PlanRemoval(node util.UUID) (Removal, error) {
+	for _, l := range s.Links {
+		if l.ExitNodeID == node {
+			return Removal{}, errors.New("Сначала отключите или перенесите каскады, использующие этот сервер как выход.")
+		}
+	}
+	for _, m := range s.Memberships {
+		if m.NodeID == node {
+			l, last, err := s.Detach(node)
+			return Removal{Link: l, Last: last}, err
+		}
+	}
+	return Removal{}, nil
 }

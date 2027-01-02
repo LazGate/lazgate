@@ -33,7 +33,7 @@ func (s subscriptionStateStore) GetConnectionSubscriptionTokenByHash(hash digest
 }
 
 func TestRepresentationSubscriptionFreshnessAndAccess(t *testing.T) {
-	for _, mode := range []string{"fresh", "gecko", "expired", "revoked", "held-connection", "deleted-connection", "held-user", "deleted-user"} {
+	for _, mode := range []string{"fresh", "shoes", "gecko", "expired", "revoked", "held-connection", "deleted-connection", "held-user", "deleted-user"} {
 		t.Run(mode, func(t *testing.T) {
 			raw, err := storage.OpenSQLite(t.TempDir() + "/test.db")
 			if err != nil {
@@ -48,11 +48,17 @@ func TestRepresentationSubscriptionFreshnessAndAccess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			node, err := st.CreateNode(model.Node{Name: "Test", Type: model.NodeTypeNativeHy2})
+			kind := model.NodeTypeNativeHy2
+			obfs := "gecko"
+			if mode == "shoes" {
+				kind = model.NodeTypeNativeShoes
+				obfs = "salamander"
+			}
+			node, err := st.CreateNode(model.Node{Name: "Test", Type: kind})
 			if err != nil {
 				t.Fatal(err)
 			}
-			config, err := st.CreateHysteria2NodeConfig(model.Hysteria2NodeConfig{NodeID: node.ID, EndpointHost: "old.example", EndpointPort: 443, ObfsEnabled: mode == "gecko", ObfsType: "gecko", ObfsPassword: "test-obfs"})
+			config, err := st.CreateHysteria2NodeConfig(model.Hysteria2NodeConfig{NodeID: node.ID, EndpointHost: "old.example", EndpointPort: 443, ObfsEnabled: mode == "gecko" || mode == "shoes", ObfsType: obfs, ObfsPassword: "test-obfs"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -87,7 +93,7 @@ func TestRepresentationSubscriptionFreshnessAndAccess(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if mode != "fresh" && mode != "gecko" {
+			if mode != "fresh" && mode != "shoes" && mode != "gecko" {
 				router := chi.NewRouter()
 				New(Config{Store: subscriptionStateStore{st, mode}}).Mount(router)
 				w := httptest.NewRecorder()
@@ -123,7 +129,7 @@ func TestRepresentationSubscriptionFreshnessAndAccess(t *testing.T) {
 					}
 					continue
 				}
-				if mode != "fresh" {
+				if mode != "fresh" && mode != "shoes" {
 					if w.Code != http.StatusForbidden {
 						t.Fatalf("access status %d", w.Code)
 					}

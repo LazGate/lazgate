@@ -36,6 +36,7 @@ type Service struct {
 	Source            Source
 	ServerVersion     string
 	RunRemote         func(context.Context, util.UUID, string) (string, error)
+	ConfirmShoes      func(context.Context, util.UUID, util.UUID) error
 	ConfirmMasque     func(context.Context, util.UUID, util.UUID) error
 	ConfirmHysteria   func(context.Context, util.UUID, util.UUID) error
 	ConfirmAmnezia    func(context.Context, util.UUID, util.UUID) error
@@ -320,8 +321,11 @@ func (s *Service) ReadyWithVersions(ctx context.Context, p Plan, since time.Time
 				if e := s.ConfirmMasque(ctx, node, p.ID); e != nil {
 					return e
 				}
-			case Hysteria, Amnezia:
+			case Hysteria, Amnezia, Shoes:
 				confirm := s.ConfirmHysteria
+				if c.Installed.Component == Shoes {
+					confirm = s.ConfirmShoes
+				}
 				if c.Installed.Component == Amnezia {
 					confirm = s.ConfirmAmnezia
 				}

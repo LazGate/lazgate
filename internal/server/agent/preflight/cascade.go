@@ -34,7 +34,7 @@ func (s Service) CheckCascade(ctx context.Context, source, exit util.UUID, polic
 		countries[c] = true
 	}
 	normalized, err := domain.Normalize(policy, node.Type, countries)
-	r.Add(Check{ID: "rules", Title: "Правила маршрутизации", Recommendation: "Исправьте указанное правило: для сети нужен IP или CIDR, для страны выберите значение из списка. Доменные правила поддерживаются только для Hysteria."}, err)
+	r.Add(Check{ID: "rules", Title: "Правила маршрутизации", Recommendation: "Исправьте указанное правило: для сети нужен IP или CIDR, для страны выберите значение из списка. Доменные правила доступны для Hysteria и Shoes."}, err)
 	if err != nil {
 		return r
 	}
@@ -121,6 +121,10 @@ func (s Service) CheckCascade(ctx context.Context, source, exit util.UUID, polic
 		state.Memberships = append(state.Memberships, plan.Membership)
 	}
 	r.Add(Check{ID: "subnets", Title: "Подсети участников каскада", Recommendation: "Измените пересекающиеся подсети в настройках указанных серверов. Выбранная сеть также не должна пересекаться с локальными сетями хоста."}, s.Compatibility(operations.SettingsUpdate{NodeID: source}, state))
-	r.Checks = append(r.Checks, Check{ID: "tunnel-test", Title: "Работа нового туннеля", Status: "deferred", Detail: "Соединение через туннель проверяется после применения. Предварительная проверка не создаёт туннель и не меняет маршруты."})
+	detail := "Соединение через туннель проверяется после применения. Предварительная проверка не создаёт туннель и не меняет маршруты."
+	if node.Type == model.NodeTypeNativeShoes {
+		detail = "После применения проверяется готовность службы Shoes. Для проверки самого туннеля нужен клиентский трафик через выход."
+	}
+	r.Checks = append(r.Checks, Check{ID: "tunnel-test", Title: "Работа нового туннеля", Status: "deferred", Detail: detail})
 	return r
 }

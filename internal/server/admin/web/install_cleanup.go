@@ -12,6 +12,7 @@ import (
 	"laz/internal/server/agent/masque"
 	"laz/internal/server/agent/operations"
 	"laz/internal/server/agent/provisioning"
+	"laz/internal/server/agent/shoes"
 	auditsvc "laz/internal/server/common/audit"
 	httpx "laz/internal/server/common/web"
 	"net/http"
@@ -49,6 +50,8 @@ func installationCleanupMessage(id, initiator util.UUID, kind string, saved queu
 		target, err = hysteria.InstallationCleanupTarget(seed)
 	case "amneziawg.install":
 		target, err = amnezia.InstallationCleanupTarget(seed)
+	case "shoes.install":
+		target, err = shoes.InstallationCleanupTarget(seed)
 	case "masque.install":
 		target, err = masque.InstallationCleanupTarget(seed)
 	default:

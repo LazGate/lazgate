@@ -68,6 +68,9 @@ func ReadNodes(ctx context.Context, st NodeStore, journal operations.OperationJo
 		return nil, err
 	}
 	for _, node := range st.ListNodes() {
+		if node.Status == model.StatusDeleted {
+			continue
+		}
 		item := NodeOverview{Node: node, Runtime: model.NodeRuntime{AgentStatus: "offline", ServiceStatus: "unknown"}}
 		if instance, ok := byNode[node.ID]; ok {
 			item.Instance = &instance
@@ -90,6 +93,9 @@ func ReadNodes(ctx context.Context, st NodeStore, journal operations.OperationJo
 			continue
 		}
 		typ := model.NodeTypeNativeHy2
+		if strings.HasPrefix(op.Kind, "shoes.") {
+			typ = model.NodeTypeNativeShoes
+		}
 		if strings.HasPrefix(op.Kind, "amneziawg.") {
 			typ = model.NodeTypeNativeAmneziaWG
 		}

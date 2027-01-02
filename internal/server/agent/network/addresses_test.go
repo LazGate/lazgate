@@ -122,9 +122,19 @@ func TestAddressChangeDDNSAndFailedInspection(t *testing.T) {
 }
 
 func TestAutomaticDomainOnlyInstallerNames(t *testing.T) {
-	for host, want := range map[string]bool{"h2.8-8-8-8.sslip.io": true, "vpn.example.com": false, "h2.999-1-1-1.sslip.io": false, "custom.8-8-8-8.sslip.io": false} {
+	for host, want := range map[string]bool{"sh2.8-8-8-8.sslip.io": true, "sh2.8.8.8.8.sslip.io": false, "sh2.8-8-8-8.sslip.io.example.org": false, "h2.8-8-8-8.sslip.io": true, "vpn.example.com": false, "h2.999-1-1-1.sslip.io": false, "custom.8-8-8-8.sslip.io": false} {
 		if AutomaticDomain(host) != want {
 			t.Fatal(host)
+		}
+	}
+}
+
+func TestShoesAutomaticAddressChange(t *testing.T) {
+	for endpoint, want := range map[string]string{"sh2.8-8-8-8.sslip.io": "sh2.1-1-1-1.sslip.io", "vpn.example.org": "vpn.example.org"} {
+		p := operations.SettingsUpdate{Shoes: &model.Hysteria2NodeConfig{EndpointHost: endpoint}, Network: &provisioning.NetworkSettings{OutgoingIPv6: provisioning.IPv6Off}, AddressChange: &operations.AddressChange{Endpoint: endpoint, IPMode: "v4", IPv4: "1.1.1.1"}}
+		s := Settings{ConfigureNetwork: func(*operations.SettingsUpdate, bool) (string, error) { return "", nil }}
+		if reason, err := s.Prepare(t.Context(), &p); err != nil || reason != "" || p.Shoes.EndpointHost != want {
+			t.Fatal(endpoint, p.Shoes.EndpointHost, reason, err)
 		}
 	}
 }

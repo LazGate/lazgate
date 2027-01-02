@@ -87,6 +87,7 @@ func (a *App) mountAPI(router chi.Router, prefix string) {
 		r.Post("/nodes/operations/{id}/dns-plan", a.installationDNSPlan)
 		r.Post("/nodes/operations/{id}/cancel-install", a.cancelInstallation)
 		r.HandleFunc("/nodes/install-hysteria2", a.installHysteria2Node)
+		r.HandleFunc("/nodes/install-shoes", a.installShoesNode)
 		r.HandleFunc("/nodes/install-masque", a.installMasqueNode)
 		r.HandleFunc("/nodes/install-amneziawg", a.installAWGNode)
 		r.With(a.rateLimits.LimitByIP(10)).Post("/nodes/ssh-key", func(w http.ResponseWriter, r *http.Request) { a.sshTrust(w, r, false) })

@@ -77,6 +77,20 @@ func TestBaselineAndMarks(t *testing.T) {
 		t.Fatalf("baseline not preserved: %+v %v", p, e)
 	}
 }
+func TestLegacyDualArchitectureRelease(t *testing.T) {
+	r, inv := fixture()
+	for _, component := range r.Components {
+		component.Binaries["arm64"] = Artifact{"legacy-arm64", digest.Sum256([]byte("legacy"))}
+	}
+	if _, err := Prepare(inv, r, "1.10.0", false); err != nil {
+		t.Fatal(err)
+	}
+	inv.Architecture = "arm64"
+	if _, err := Prepare(inv, r, "1.10.0", false); err == nil || !strings.Contains(err.Error(), "unsupported architecture") {
+		t.Fatalf("unexpected result for ARM host: %v", err)
+	}
+}
+
 func TestPlanningRejectsUnsafeTransitions(t *testing.T) {
 	for _, name := range []string{"blocked", "unknown", "unsupported", "arch", "downgrade", "dependency", "phase", "duplicate"} {
 		t.Run(name, func(t *testing.T) {

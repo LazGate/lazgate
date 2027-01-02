@@ -10,6 +10,7 @@ import (
 type NodeType string
 
 const (
+	NodeTypeNativeShoes     NodeType = "native_shoes"
 	NodeTypeNativeHy2       NodeType = "native_hysteria"
 	NodeTypeNativeMasque    NodeType = "native_masque"
 	NodeTypeNativeAmneziaWG NodeType = "native_amneziawg"

@@ -68,3 +68,20 @@ func TestConfigurationRelatedCascadePreviousExit(t *testing.T) {
 		}
 	}
 }
+
+func TestShoesConfigurationEvidence(t *testing.T) {
+	before := model.Hysteria2NodeConfig{SettingsJSON: `{"port":443,"salamander":"first-private"}`}
+	after := model.Hysteria2NodeConfig{SettingsJSON: `{"port":24443,"salamander":"second-private"}`, EndpointPort: 24443, ObfsEnabled: true}
+	p := SettingsUpdate{Shoes: &after, PreviousShoes: &before}
+	view, err := ConfigurationForMessage("shoes.update", "test", p.Message(SettingsApply))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(view.ChangedPrivate, []string{"settings.salamander"}) || view.Requested["endpoint_port"] != 24443 {
+		t.Fatal(view.ChangedPrivate)
+	}
+	raw, err := json.Marshal(view)
+	if err != nil || strings.Contains(string(raw), "-private") {
+		t.Fatal("private value escaped projection", err)
+	}
+}

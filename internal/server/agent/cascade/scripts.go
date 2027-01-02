@@ -22,7 +22,7 @@ var managedFiles = []string{
 	"/etc/systemd/system/lazgate-cascade-utils.timer",
 	restartDropInPath("lazgate-cascade-routing"),
 	restartDropInPath("awg-quick@awg0"),
-	restartDropInPath("laz-masque"),
+	restartDropInPath("laz-masque"), "/etc/shoes/config.yaml",
 }
 
 func restartDropInPath(service string) string {
@@ -144,6 +144,9 @@ done
 const linuxTeardown = linuxRoutingTeardown + linuxGuardTeardown
 
 func ownsFile(p operations.CascadeUpdate, hy bool, path string) bool {
+	if path == "/etc/shoes/config.yaml" || p.Shoes {
+		return p.Shoes && path == "/etc/shoes/config.yaml" && (p.UpdateTunnel || p.UpdateRouting)
+	}
 	if hy != strings.Contains(path, "hysteria") {
 		return false
 	}
@@ -191,6 +194,9 @@ fi
 		b += fmt.Sprintf("rm -f %s\nif test -e \"$backup/%d\" || test -L \"$backup/%d\"; then mkdir -p %s; cp -Pp \"$backup/%d\" %s; fi\n", util.ShellQuote(path), i, i, util.ShellQuote(path[:strings.LastIndex(path, "/")]), i, util.ShellQuote(path))
 	}
 	b += "systemctl daemon-reload\n"
+	if p.Shoes {
+		return b + "systemctl restart shoes.service\n" + checkShoes + "touch \"$backup/restored\"\n"
+	}
 	if hy {
 		return b + "systemctl restart hysteria-server\nsystemctl is-active --quiet hysteria-server\ntouch \"$backup/restored\"\n"
 	}
@@ -268,3 +274,12 @@ func extendedBackupScript(p operations.CascadeUpdate, hy bool, tunnel bool) stri
 	}
 	return strings.ReplaceAll(backupScript(p, hy), "$backup/ready", "$backup/ready-edit-"+suffix)
 }
+
+// A running systemd process can still be waiting for its QUIC listener or certificate.
+const checkShoes = `set -eu
+for i in $(seq 1 15); do
+ if systemctl is-active --quiet shoes.service && curl --unix-socket /run/shoes/management.sock --max-time 1 -fsS http://localhost/health >/dev/null 2>&1; then break; fi
+ test "$i" -lt 15 || exit 1
+ sleep 1
+done
+`
