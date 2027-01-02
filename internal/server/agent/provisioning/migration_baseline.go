@@ -21,6 +21,8 @@ func AgentBaselineScript(binary string) string {
 		component = "hysteria-agent"
 	case "lazgate-amnezia-agent":
 		component = "amnezia-agent"
+	case "lazgate-shoes-agent":
+		component = "shoes-agent"
 	case "lazgate-masque-agent":
 		component = "masque-agent"
 	default:

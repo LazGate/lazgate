@@ -77,14 +77,17 @@ type AgentInstallScriptInput struct {
 
 func RenderAgentInstallScript(input AgentInstallScriptInput, user string, binary string, unit string) string {
 	layout := agentlayout.Layout(binary)
-	if layout != agentlayout.Hysteria && layout != agentlayout.Amnezia && layout != agentlayout.Masque || user != binary {
+	if layout != agentlayout.Shoes && layout != agentlayout.Hysteria && layout != agentlayout.Amnezia && layout != agentlayout.Masque || user != binary {
 		panic("invalid agent installation namespace")
+	}
+	manifest := "release.json"
+	if layout == agentlayout.Shoes {
+		manifest = "release-v2.json"
 	}
 	return fmt.Sprintf(`set -eu
 arch="$(uname -m)"
 case "$arch" in
   x86_64|amd64) asset_arch="amd64" ;;
-  aarch64|arm64) asset_arch="arm64" ;;
   *) echo "неподдерживаемая архитектура: $arch" >&2; exit 33 ;;
 esac
 sudo install -d -m 700 -o %[1]s -g %[1]s /etc/%[9]s /var/lib/%[9]s
@@ -95,21 +98,21 @@ curl -fsSL -o "$tmp/checksums.txt" %[2]s/checksums.txt
 (cd "$tmp" && grep " $agent_asset$" checksums.txt | sed "s/$agent_asset/%[9]s/" | sha256sum -c -)
 sudo test ! -L /usr/local/bin/%[9]s
 if sudo test -e /usr/local/bin/%[9]s; then sudo cmp -s "$tmp/%[9]s" /usr/local/bin/%[9]s || { echo 'Existing agent binary differs from this installation' >&2; exit 1; }; fi
-curl -fsSL -o "$tmp/release.json" %[2]s/release.json
-(cd "$tmp" && grep ' release.json$' checksums.txt | sha256sum -c -)
+curl -fsSL -o "$tmp/release.json" %[2]s/%[4]s
+(cd "$tmp" && grep ' %[4]s$' checksums.txt | sed 's/%[4]s$/release.json/' | sha256sum -c -)
 sudo install -d -m 700 /var/lib/lazgate/release-baselines
 sudo test ! -L /var/lib/lazgate/release-baselines/%[10]s.json
 sudo install -m 600 "$tmp/release.json" /var/lib/lazgate/release-baselines/%[10]s.json
 sudo install -m 755 "$tmp/%[9]s" /usr/local/bin/%[9]s
 %[3]s
 sudo chown -R %[1]s:%[1]s /var/lib/%[9]s
-`, user, util.ShellQuote(input.AgentDownloadBase), initialAgentFiles(input, user, binary, unit), "", "", "", "", "", binary, strings.TrimPrefix(binary, "lazgate-"))
+`, user, util.ShellQuote(input.AgentDownloadBase), initialAgentFiles(input, user, binary, unit), manifest, "", "", "", "", binary, strings.TrimPrefix(binary, "lazgate-"))
 }
 
 // Activation contains no secret material and is executed as a separate action.
 func AgentActivationScript(binary string) string {
 	switch binary {
-	case "lazgate-hysteria-agent", "lazgate-amnezia-agent", "lazgate-masque-agent":
+	case "lazgate-shoes-agent", "lazgate-hysteria-agent", "lazgate-amnezia-agent", "lazgate-masque-agent":
 	default:
 		panic("invalid agent namespace")
 	}

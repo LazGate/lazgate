@@ -20,7 +20,6 @@ test ! -L /usr/local/bin/lazgate-cascade-utils
 if ! test -x /usr/local/bin/lazgate-cascade-utils; then
 case "$(uname -m)" in
  x86_64) cascade_arch=amd64 ;;
- aarch64|arm64) cascade_arch=arm64 ;;
  *) echo 'Unsupported cascade architecture' >&2; exit 1 ;;
 esac
 cascade_asset="lazgate-cascade-utils-linux-$cascade_arch"

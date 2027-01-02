@@ -5,12 +5,16 @@ import (
 	"strings"
 )
 
+// ArchitectureCheck must run before modifying a remote host.
+const ArchitectureCheck = `case "$(uname -m)" in x86_64|amd64) ;; *) echo "LazGate requires Linux amd64" >&2; exit 23;; esac
+`
+
 // ArtifactSources checks HTTPS availability without installing or downloading
 // scripts. {arch} is the Go release architecture; {machine} is the Rust target.
 func ArtifactSources(urls ...string) string {
 	script := `set -eu
-command -v curl >/dev/null
-case "$(uname -m)" in x86_64|amd64) arch=amd64; machine=x86_64;; aarch64|arm64) arch=arm64; machine=aarch64;; *) exit 23;; esac
+` + ArchitectureCheck + `command -v curl >/dev/null
+arch=amd64; machine=x86_64
 `
 	for _, url := range urls {
 		value := util.ShellQuote(url)

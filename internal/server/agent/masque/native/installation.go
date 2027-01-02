@@ -29,9 +29,7 @@ test ! -e /etc/systemd/system/lazgate-masque-agent.service
 test ! -e /usr/local/bin/laz-masque-server
 ! id lazgate-masque-agent >/dev/null 2>&1
 `
-const ArchitectureCheck = `set -eu
-case "$(uname -m)" in x86_64|aarch64|arm64) ;; *) exit 23;; esac
-`
+const ArchitectureCheck = provisioning.ArchitectureCheck
 const Preflight = SystemRequirements + ExistingInstallationCheck + ArchitectureCheck
 
 func CheckPorts(c masqueconfig.Config, shared bool) string {
@@ -52,7 +50,7 @@ func CheckPorts(c masqueconfig.Config, shared bool) string {
 
 var Dependencies = append(append([]provisioning.Dependency{}, provisioning.CertificateDependencies...), provisioning.Dependency{Package: "iptables", Commands: []string{"iptables"}})
 
-var InstallBinary = `set -eu
+var InstallBinary = ArchitectureCheck + `set -eu
 export DEBIAN_FRONTEND=noninteractive
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

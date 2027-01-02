@@ -12,6 +12,17 @@ import (
 )
 
 func TestSettingsGroupWatchdogsAgreeAfterPartialDeliveryDocker(t *testing.T) {
+	testSettingsGroup(t, Hysteria, "hysteria-server")
+}
+
+func TestShoesSettingsGroupAfterPartialDeliveryDocker(t *testing.T) {
+	testSettingsGroup(t, Shoes, "shoes")
+}
+
+func testSettingsGroup(t *testing.T, component Component, service string) {
+	name := string(component)
+	agent := "lazgate-" + name + "-agent"
+	configuration := "/etc/" + name + "/config.yaml"
 	image := os.Getenv("LAZGATE_UFW_SYSTEMD_TEST_IMAGE")
 	if image == "" {
 		t.Skip("set LAZGATE_UFW_SYSTEMD_TEST_IMAGE to a disposable systemd image")
@@ -38,10 +49,9 @@ state=$(systemctl is-system-running --wait || :)
 case "$state" in running|degraded) ;; *) exit 1 ;; esac
 `
 	owner := util.New()
-	vpnPath, _ := ProcedureVersion.Path(Hysteria)
+	vpnPath, _ := ProcedureVersion.Path(component)
 	cascadePath, _ := ProcedureVersion.Path(Cascade)
-	run(vpn, ready+PrepareInstallationScript(Hysteria, owner)+`
-user=lazgate-hysteria-agent
+	run(vpn, ready+PrepareInstallationScript(component, owner)+"user="+agent+"\nservice="+service+"\nconfig="+configuration+"\n"+`
 id -u "$user" >/dev/null 2>&1 || useradd --system --create-home --home-dir "/home/$user" --shell /bin/bash "$user"
 install -d -m 700 -o "$user" -g "$user" "/home/$user/.ssh"
 ssh-keygen -q -t ed25519 -N '' -f /tmp/group-admin-key
@@ -50,12 +60,12 @@ printf '%s ALL=(root) NOPASSWD:ALL\n' "$user" >"/etc/sudoers.d/$user"
 chmod 440 "/etc/sudoers.d/$user"
 ssh-keygen -A
 systemctl start ssh
-install -d /etc/hysteria
-for unit in hysteria-server lazgate-hysteria-agent; do
+install -d "$(dirname "$config")"
+for unit in "$service" "$user"; do
  printf '[Service]\nExecStart=/bin/sleep infinity\n' >"/etc/systemd/system/$unit.service"
 done
 systemctl daemon-reload
-systemctl start hysteria-server lazgate-hysteria-agent
+systemctl start "$service" "$user"
 `)
 	run(cascade, ready+PrepareScript(Cascade))
 	rawIP, err := exec.CommandContext(ctx, "docker", "inspect", "-f",
@@ -80,14 +90,14 @@ systemctl restart "$timer.timer"
 		run(vpn, vpnGroup+"init "+group+" | grep -Fx 'LAZGATE_DECISION pending'\n")
 		public := strings.Split(run(cascade, peerGroup+"key "+group+"\n"), "\n")
 		readerKey := strings.TrimPrefix(public[len(public)-1], "LAZGATE_GROUP_KEY ")
-		run(vpn, vpnGroup+"authorize "+group+" lazgate-hysteria-agent "+util.ShellQuote(readerKey)+"\n")
-		run(cascade, peerGroup+"endpoint "+group+" "+util.ShellQuote(address)+" 22 lazgate-hysteria-agent "+util.ShellQuote(hostKey)+" | grep -Fx 'LAZGATE_DECISION pending'\n")
+		run(vpn, vpnGroup+"authorize "+group+" "+agent+" "+util.ShellQuote(readerKey)+"\n")
+		run(cascade, peerGroup+"endpoint "+group+" "+util.ShellQuote(address)+" 22 "+agent+" "+util.ShellQuote(hostKey)+" | grep -Fx 'LAZGATE_DECISION pending'\n")
 		peerFiles := "/var/lib/lazgate/settings-groups/" + group
 		run(cascade, "ssh -F /dev/null -n -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "+
 			"-o HostKeyAlias=lazgate-settings-authority -o UserKnownHostsFile="+util.ShellQuote(peerFiles+"/known-hosts")+" -i "+util.ShellQuote(peerFiles+"/read-key")+
-			" "+util.ShellQuote("lazgate-hysteria-agent@"+address)+" 'printf unexpected-command' | grep -Fx 'LAZGATE_DECISION pending'\n")
-		run(vpn, "printf 'old VPN port\n' >/etc/hysteria/config.yaml\nexport LAZGATE_SETTINGS_GROUP="+group+"\n"+
-			vpnSettings+"begin-group "+installation+"\nprintf 'new VPN port\n' >/etc/hysteria/config.yaml\n")
+			" "+util.ShellQuote(agent+"@"+address)+" 'printf unexpected-command' | grep -Fx 'LAZGATE_DECISION pending'\n")
+		run(vpn, "printf 'old VPN port\n' >"+configuration+"\nexport LAZGATE_SETTINGS_GROUP="+group+"\n"+
+			vpnSettings+"begin-group "+installation+"\nprintf 'new VPN port\n' >"+configuration+"\n")
 		run(cascade, "export LAZGATE_SETTINGS_GROUP="+group+"\ninstall -d -m 700 /var/lib/lazgate-cascade/operations/"+link+"\n"+
 			"touch /var/lib/lazgate-cascade/operations/"+link+"/ready\nprintf 'new cascade endpoint\n' >/tmp/group-endpoint\n"+
 			"printf '%s\n' "+util.ShellQuote("printf 'old cascade endpoint\n' >/tmp/group-endpoint")+" | "+cascadeSettings+"arm "+link+"\n"+
@@ -114,12 +124,12 @@ systemctl restart "$timer.timer"
 			run(vpn, "sed -i 's/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9:]* UTC/2000-01-01 00:00:00 UTC/' /var/lib/lazgate/settings-groups/"+group+"/decision.json\n")
 			run(cascade, "timer=lazgate-settings-cascade-"+link+"\n"+startTimer)
 		}
-		run(vpn, "timer=lazgate-settings-hysteria-"+group+"\n"+startTimer)
+		run(vpn, "timer=lazgate-settings-"+name+"-"+group+"\n"+startTimer)
 		run(vpn, "for i in $(seq 1 60); do if "+vpnSettings+"status "+installation+" | grep -Fx 'LAZGATE_SETTINGS "+expected+"'; then break; fi; sleep .2; done\n"+
-			vpnSettings+"status "+installation+" | grep -Fx 'LAZGATE_SETTINGS "+expected+"'\ngrep -Fx "+util.ShellQuote(vpnContent)+" /etc/hysteria/config.yaml\n")
+			vpnSettings+"status "+installation+" | grep -Fx 'LAZGATE_SETTINGS "+expected+"'\ngrep -Fx "+util.ShellQuote(vpnContent)+" "+configuration+"\n")
 		run(cascade, "for i in $(seq 1 110); do if "+cascadeSettings+"check "+link+" | grep -Fx 'LAZGATE_SETTINGS "+expected+"'; then break; fi; sleep .2; done\n"+
 			cascadeSettings+"check "+link+" | grep -Fx 'LAZGATE_SETTINGS "+expected+"'\ngrep -Fx "+util.ShellQuote(cascadeContent)+" /tmp/group-endpoint\n")
-		run(vpn, vpnGroup+"revoke "+group+" lazgate-hysteria-agent\ncmp /tmp/group-admin-key.pub /home/lazgate-hysteria-agent/.ssh/authorized_keys\n")
+		run(vpn, vpnGroup+"revoke "+group+" "+agent+"\ncmp /tmp/group-admin-key.pub /home/"+agent+"/.ssh/authorized_keys\n")
 		t.Logf("%s — %s: VPN %q and cascade %q", scenario, expected, vpnContent, cascadeContent)
 	}
 }

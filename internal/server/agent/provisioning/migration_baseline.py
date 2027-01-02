@@ -14,7 +14,7 @@ def release_version(value):
 
 
 def baseline(component, manifest, binary):
-    if component not in ('lazgate', 'hysteria-agent', 'amnezia-agent', 'masque-agent', 'cascade', 'hysteria-cascade'):
+    if component not in ('lazgate', 'hysteria-agent', 'amnezia-agent', 'masque-agent', 'shoes-agent', 'cascade', 'hysteria-cascade'):
         raise RuntimeError('invalid migration component')
     lifecycle.safe(manifest, False)
     lifecycle.safe(binary, False)

@@ -41,7 +41,7 @@ func OwnBootstrap(owner util.UUID, namespace, guard, body string) (string, error
 		return "", errors.New("invalid bootstrap owner")
 	}
 	component := uninstall.Component(strings.TrimSuffix(strings.TrimPrefix(namespace, "lazgate-"), "-agent"))
-	if component != uninstall.Hysteria && component != uninstall.Amnezia && component != uninstall.Masque {
+	if component != uninstall.Shoes && component != uninstall.Hysteria && component != uninstall.Amnezia && component != uninstall.Masque {
 		return "", errors.New("unsupported installation namespace")
 	}
 	guard += "\n" + uninstall.PrepareInstallationScript(component, owner)

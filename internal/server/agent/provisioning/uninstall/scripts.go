@@ -13,7 +13,7 @@ import (
 
 // ProcedureVersion is the version of the installation/removal contract, not
 // the upstream VPN release. Changing any embedded procedure requires a bump.
-const ProcedureVersion Version = "1.3.29"
+const ProcedureVersion Version = "1.3.33"
 
 //go:embed host.py
 var embeddedHostSource string
@@ -61,7 +61,7 @@ func PrepareScript(component Component) string { return prepareScript(component,
 // PrepareInstallationScript durably binds the protocol's intent to its owner
 // before OwnBootstrap publishes the separate owner marker or creates accounts.
 func PrepareInstallationScript(component Component, owner util.UUID) string {
-	if owner.IsZero() || (component != Hysteria && component != Amnezia && component != Masque) {
+	if owner.IsZero() || (component != Hysteria && component != Amnezia && component != Masque && component != Shoes) {
 		panic("invalid installation owner")
 	}
 	return prepareScript(component, owner.String())

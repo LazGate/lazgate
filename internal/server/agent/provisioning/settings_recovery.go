@@ -78,7 +78,13 @@ func ApplyRecoverableVPNSettings(ctx context.Context, source any, component unin
 	if _, ok := source.(NodeSSHStore); !ok {
 		return apply(ctx)
 	}
-	ctx, stop := context.WithTimeout(ctx, 6*time.Minute)
+	// A Shoes domain change may wait up to 15 minutes for ACME. Leave time
+	// for the agent response and final SSH checks before host recovery at 20m.
+	timeout := 6 * time.Minute
+	if component == uninstall.Shoes {
+		timeout = 18 * time.Minute
+	}
+	ctx, stop := context.WithTimeout(ctx, timeout)
 	defer stop()
 	invoke := func(ctx context.Context, action string, id util.UUID) (string, error) {
 		return RunVPNSettingsRecovery(ctx, source, component, node, id, action)

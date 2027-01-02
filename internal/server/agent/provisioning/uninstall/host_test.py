@@ -13,6 +13,26 @@ host = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(host)
 
 class HostTests(unittest.TestCase):
+    def test_shoes_socket_ownership(self):
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(host, 'safe'))
+            stack.enter_context(patch.object(host.os, 'readlink', return_value='/usr/local/bin/shoes'))
+            stack.enter_context(patch.object(pathlib.Path, 'read_bytes', return_value=b'/usr/local/bin/shoes\x00--no-reload\x00/etc/shoes/config.yaml\x00'))
+            for sockets, overrides, expected in [('pid=7,fd=5\npid=7,fd=6', '', True),
+                                                ('pid=7,fd=5\npid=8,fd=6', '', False),
+                                                ('pid=7,fd=5', 'custom.conf', False),
+                                                ('no process details', '', False)]:
+                with self.subTest(sockets=sockets, overrides=overrides), patch.object(host, 'run', side_effect=['/etc/systemd/system/shoes.service', overrides, '7']):
+                    self.assertEqual(host.managed_settings_listener('shoes', 443, 'udp', sockets), expected)
+
+    def test_group_deadline_allows_shoes_acme(self):
+        for component, minutes in [('shoes', 20), ('hysteria', 7), ('masque', 7), ('amnezia', 7)]:
+            with self.subTest(component=component), patch.object(host, 'group_directory', return_value='/fixture'), \
+                    patch.object(host, 'group_json', return_value=None), patch.object(host, 'atomic'), \
+                    patch.object(host, 'settings_clock', side_effect=['later', 'earlier']) as clock:
+                self.assertEqual(host.group_authority('group', 'init', component), 'pending')
+                self.assertEqual(clock.call_args_list[0].args, (host.timedelta(minutes=minutes),))
+
     def test_module_list_alias(self):
         path = '/etc/modules-load.d/modules.conf'
         with patch.object(host, 'safe') as check, patch.object(os.path, 'islink', return_value=True), patch.object(os, 'readlink', return_value='../modules'), patch.object(os, 'lstat') as info:
@@ -421,6 +441,25 @@ class HostTests(unittest.TestCase):
             execute.assert_not_called()
         self.assertTrue(errors)
         self.assertIn('caddy', host.registry()['components'])
+
+    def test_unregistered_amnezia_requires_positive_consumer_evidence(self):
+        for reason, expected in [('remaining tunnel configuration', []),
+                                 ('', ['unknown provenance: amnezia-tools']),
+                                 (PermissionError('inventory denied'), ['inventory denied'])]:
+            with self.subTest(reason=reason), contextlib.ExitStack() as stack:
+                stack.enter_context(patch.object(host, 'exists_before', side_effect=lambda c: c == 'amnezia-tools'))
+                stack.enter_context(patch.object(host, 'amnezia_consumers', side_effect=[reason]))
+                clean = stack.enter_context(patch.object(host, 'clean_update_data'))
+                remove = stack.enter_context(patch.object(host, 'remove'))
+                execute = stack.enter_context(patch.object(host, 'invoke_saved'))
+                errors = []
+                state = {'components': {}}
+                host.clean_shared(state, errors)
+                self.assertEqual(errors, expected)
+                self.assertEqual(state['components'], {})
+                execute.assert_not_called()
+                self.assertNotIn(('amnezia-tools',), [call.args for call in clean.call_args_list])
+                self.assertFalse(any('amnezia-tools' in call.args[0] for call in remove.call_args_list))
 
     def test_disabled_config_retains_amnezia(self):
         with patch.object(host, 'inventory_files', return_value=['/etc/amnezia/amneziawg/lz-awg-out.conf']), patch.object(host, 'run') as command:

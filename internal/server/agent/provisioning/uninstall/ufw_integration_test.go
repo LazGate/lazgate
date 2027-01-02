@@ -718,16 +718,19 @@ echo 'AmneziaWG local rollback restored listen port, UFW routes and IPv4/IPv6 pa
 
 func testSharedCaddyUFW(t *testing.T, ctx context.Context, container string) {
 	t.Helper()
+	const shoesOwner = "a747f166-db29-4022-a5fc-9923be681c3c"
 	const masqueOwner = "8a4351d4-0b38-465e-8785-99ad542351b3"
 	script := "set -eu\n" + PrepareScript(Caddy) + FinishScript(Caddy) + PrepareScript(Cascade) + FinishScript(Cascade) +
-		PrepareInstallationScript(Masque, util.MustParse(masqueOwner)) + FinishScript(Masque) + FinishScript(Hysteria) +
+		PrepareInstallationScript(Shoes, util.MustParse(shoesOwner)) + FinishScript(Shoes) + PrepareInstallationScript(Masque, util.MustParse(masqueOwner)) + FinishScript(Masque) + FinishScript(Hysteria) +
 		`set -x
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq caddy >/tmp/ufw-test-caddy.log 2>&1 || { tail -n 40 /tmp/ufw-test-caddy.log; exit 1; }
 systemctl stop caddy.service
 hysteria=7d673a85-aa39-4394-8909-1aa36b2e8c34
+shoes=` + shoesOwner + `
 masque=` + masqueOwner + `
 procedures=/var/lib/lazgate/uninstallers
 hysteria_script="$procedures/hysteria/` + string(ProcedureVersion) + `.sh"
+shoes_script="$procedures/shoes/` + string(ProcedureVersion) + `.sh"
 masque_script="$procedures/masque/` + string(ProcedureVersion) + `.sh"
 before=$(sha256sum /etc/ufw/user.rules | awk '{print $1}')
 receipt=$(/bin/sh "$hysteria_script" ufw-open "$hysteria" 4 80 "$before" tcp active)
@@ -748,7 +751,7 @@ cat > /etc/systemd/system/lazgate-caddy.service <<'EOF'
 ExecStart=/opt/lazgate/bin/caddy run --config /opt/lazgate/Caddyfile --adapter caddyfile
 ExecReload=/opt/lazgate/bin/caddy reload --config /opt/lazgate/Caddyfile --adapter caddyfile
 EOF
-for profile in hysteria masque; do
+for profile in hysteria masque shoes; do
     cat > "/opt/lazgate/caddy-sites/$profile.caddy" <<EOF
 # LazGate route owner: $profile
 http://$profile.localhost {
@@ -767,13 +770,32 @@ https://panel.localhost {
   respond "secure-panel"
 }
 EOF
+cat >> /opt/lazgate/caddy-sites/shoes.caddy <<'EOF'
+https://shoes.localhost {
+  tls internal
+  respond "secure-shoes"
+}
+EOF
 systemctl daemon-reload
+mv /opt/lazgate/caddy-sites/shoes.caddy /run/shoes.pending
 systemctl start lazgate-caddy.service
 challenge() { curl --fail --silent --retry 5 --retry-connrefused -H "Host: $1.localhost" http://127.0.0.1/.well-known/acme-challenge/test; }
 test "$(challenge hysteria)" = hysteria
 test "$(challenge masque)" = masque
 secure() { curl --fail --silent --insecure --retry 5 --retry-connrefused --resolve "$1.localhost:443:127.0.0.1" "https://$1.localhost/"; }
 test "$(secure panel)" = secure-panel
+# The new website isn't published yet. Only the verified Caddy listener
+# can share either socket. IPv4 below tests transfer in the other direction.
+for port in 80 443; do
+    digest=$(sha256sum /etc/ufw/user6.rules | awk '{print $1}')
+    if /bin/sh "$shoes_script" ufw-open "$shoes" 6 "$port" "$digest" tcp active; then exit 1; fi
+    receipt=$(/bin/sh "$shoes_script" ufw-open "$shoes" 6 "$port" "$digest" tcp active shared-caddy)
+    marker=$(printf '%s\n' "$receipt" | sed -n 's/^LAZGATE_UFW_APPLIED //p')
+    /bin/sh "$shoes_script" ufw-confirm "$shoes" 6 "$port" "$marker" tcp
+    ip6tables -C ufw6-user-input -p tcp --dport "$port" -j ACCEPT
+done
+mv /run/shoes.pending /opt/lazgate/caddy-sites/shoes.caddy
+systemctl reload lazgate-caddy.service
 # Automatic shared HTTPS is staged while the panel already owns the socket
 # and before the Hysteria HTTPS fragment is published.
 digest=$(sha256sum /etc/ufw/user.rules | awk '{print $1}')
@@ -790,7 +812,8 @@ systemctl reload lazgate-caddy.service
 test "$(secure hysteria)" = secure-hysteria
 /bin/sh "$hysteria_script" resources
 test "$(secure panel)" = secure-panel
-test -f /var/lib/lazgate/ufw-caddy/4-443.json
+test -f "/var/lib/lazgate/ufw/$shoes-4-443-tcp.json"
+test "$(secure shoes)" = secure-shoes
 iptables -C ufw-user-input -p tcp --dport 443 -j ACCEPT
 test ! -e "/var/lib/lazgate/ufw/$hysteria-4-80-tcp.json"
 test -f "/var/lib/lazgate/ufw/$masque-4-80-tcp.json"
@@ -798,6 +821,14 @@ iptables -C ufw-user-input -p tcp --dport 80 -j ACCEPT
 test "$(challenge masque)" = masque
 /bin/sh "$masque_script" resources
 test ! -e "/var/lib/lazgate/ufw/$masque-4-80-tcp.json"
+test -f "/var/lib/lazgate/ufw/$shoes-4-80-tcp.json"
+test "$(challenge shoes)" = shoes
+test "$(secure shoes)" = secure-shoes
+/bin/sh "$shoes_script" resources
+test ! -e "/var/lib/lazgate/ufw/$shoes-4-80-tcp.json"
+test ! -e "/var/lib/lazgate/ufw/$shoes-4-443-tcp.json"
+test -f /var/lib/lazgate/ufw-caddy/4-443.json
+test "$(secure panel)" = secure-panel
 test -f /var/lib/lazgate/ufw-caddy/4.json
 iptables -C ufw-user-input -p tcp --dport 80 -j ACCEPT
 test "$(challenge panel)" = panel
@@ -811,7 +842,7 @@ iptables -C ufw-user-input -s 192.0.2.0/29 -p tcp --dport 2222 -j ACCEPT
 	cmd := exec.CommandContext(ctx, "docker", "exec", "-i", container, "/bin/bash", "-s")
 	cmd.Stdin = strings.NewReader(script)
 	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("shared Hysteria, MASQUE and Caddy UFW lifecycle: %v\n%s", err, output)
+		t.Fatalf("shared Hysteria, MASQUE, Shoes and Caddy UFW lifecycle: %v\n%s", err, output)
 	} else {
 		t.Logf("%s", output)
 	}
@@ -979,5 +1010,33 @@ ip netns del hy-web
 		t.Fatalf("clean native Hysteria UFW settings lifecycle: %v\n%s", err, output)
 	} else {
 		t.Logf("%s", output)
+	}
+}
+
+func TestShoesSharedCaddyUFWAdmission(t *testing.T) {
+	id := util.New()
+	for _, tc := range []struct {
+		component Component
+		port      uint16
+		transport firewall.Transport
+		scope     string
+		valid     bool
+	}{
+		{Shoes, 80, firewall.TCP, "shared-caddy", true},
+		{Shoes, 443, firewall.TCP, "shared-caddy", true},
+		{Shoes, 8443, firewall.TCP, "shared-caddy", false},
+		{Shoes, 443, firewall.UDP, "shared-caddy", false},
+		{Shoes, 443, firewall.TCP, "rebind", false},
+		{Masque, 443, firewall.TCP, "shared-caddy", false},
+		{Hysteria, 443, firewall.TCP, "shared-https", true},
+	} {
+		flow := firewall.Flow{Direction: firewall.Incoming, Family: firewall.IPv4, Transport: tc.transport, Port: tc.port}
+		line, err := OpenWebUFW(tc.component, id, flow, [32]byte{1}, firewall.UFWActive, tc.scope)
+		if (err == nil) != tc.valid {
+			t.Errorf("%+v: %v", tc, err)
+		}
+		if tc.valid && (!strings.Contains(line, "/"+string(tc.component)+"/") || !strings.Contains(line, tc.scope)) {
+			t.Errorf("wrong procedure or scope for %+v", tc)
+		}
 	}
 }

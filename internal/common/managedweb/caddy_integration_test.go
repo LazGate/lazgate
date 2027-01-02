@@ -49,12 +49,22 @@ func TestCaddyIntegration(t *testing.T) {
 	if got := strings.TrimSpace(mustRun(ProbeScript)); got != "standalone" {
 		t.Fatalf("initial probe: %s", got)
 	}
-	for port, body := range map[int]string{8088: "panel", 28263: "challenge-token", 28264: "masquerade"} {
+	for port, body := range map[int]string{8088: "panel", 28263: "challenge-token", 28264: "masquerade", 28267: "shoes-site"} {
 		listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 		if err != nil {
 			t.Fatal(err)
 		}
 		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if port == 28267 {
+				if r.Host != "shoes.localhost" {
+					http.Error(w, "wrong Shoes host", 400)
+					return
+				}
+				if r.URL.Path == "/.well-known/acme-challenge/shoes-test" {
+					_, _ = io.WriteString(w, "shoes-token")
+					return
+				}
+			}
 			if port == 28263 && (r.Host != "vpn.localhost" || r.URL.Path != "/.well-known/acme-challenge/token") {
 				http.Error(w, "wrong ACME host/path", http.StatusBadRequest)
 				return
@@ -164,6 +174,30 @@ exit 1
 	request("http", "vpn.localhost", "/", 301, "")
 	request("https", "vpn.localhost", "/", 200, "masquerade")
 	request("https", "panel.localhost", "/", 200, "panel")
+	shoes, err := ShoesRouteScript("shoes.localhost", "127.0.0.1:28267", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustRun(shoes)
+	request("http", "shoes.localhost", "/.well-known/acme-challenge/shoes-test", 200, "shoes-token")
+	request("http", "shoes.localhost", "/", 301, "")
+	request("https", "shoes.localhost", "/", 200, "shoes-site")
+	collision, err := ShoesRouteScript("vpn.localhost", "127.0.0.1:28267", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = run(collision); err == nil {
+		t.Fatal("Shoes replaced a Hysteria route")
+	}
+	request("https", "shoes.localhost", "/", 200, "shoes-site")
+	request("https", "vpn.localhost", "/", 200, "masquerade")
+	disabled, err := ShoesRouteScript("shoes.localhost", "127.0.0.1:28267", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustRun(disabled)
+	request("http", "shoes.localhost", "/", 404, "")
+	request("http", "shoes.localhost", "/.well-known/acme-challenge/shoes-test", 200, "shoes-token")
 	snapshot := mustRun(SnapshotScript)
 	conflict, _ := ApplyScript("panel.localhost", true)
 	if out, err := run(conflict); err == nil {
@@ -180,4 +214,24 @@ exit 1
 	mustRun(RemoveScript)
 	mustRun(RemoveScript)
 	request("https", "panel.localhost", "/", 200, "panel")
+}
+
+// Export only launch scripts. The isolated test host runs a Pebble directory
+// for Shoes and uses a separate local issuer on the browser-facing Caddy route.
+func TestExportShoesCaddyFixture(t *testing.T) {
+	dir := os.Getenv("LAZ_SHOES_CADDY_FIXTURE")
+	if dir == "" {
+		t.Skip("requires disposable Caddy fixture")
+	}
+	route, err := ShoesRouteScript("next.example.org", "127.0.0.1:28267", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route = strings.Replace(route, "https://next.example.org {\n", "https://next.example.org {\n  tls internal\n", 1)
+	guard := "set -eu\ntest -f /run/shoes-disposable-fixture\n"
+	for name, script := range map[string]string{"root.caddy": rootContents, "shoes-web.sh": guard + route} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

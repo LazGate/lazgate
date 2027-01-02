@@ -41,7 +41,7 @@ with os.fdopen(fd,'rb') as f:
 // agents. An update of one agent must also preserve the others' connectivity.
 func InstalledAgentEndpoints(ctx context.Context, run RunCommand) ([]FirewallEndpoint, error) {
 	var result []FirewallEndpoint
-	for _, profile := range []string{"hysteria", "amnezia", "masque"} {
+	for _, profile := range []string{"hysteria", "amnezia", "masque", "shoes"} {
 		dir := "lazgate-" + profile + "-agent"
 		raw, err := ReadInstalledNetworkConfig(ctx, run, dir, "config.yaml", dir)
 		if err != nil {

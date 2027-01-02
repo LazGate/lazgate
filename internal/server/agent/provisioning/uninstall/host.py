@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 ROOT = '/var/lib/lazgate'
 LOCK = '/run/lazgate-host.lock'
-VERSION = '1.3.29'
+VERSION = '1.3.33'
 CADDY_SITES = '/opt/lazgate/caddy-sites'
 CLEANUP_ROOT = '/var/lib/lazgate-cleanup'
 PROVISIONING_ROOT = '/var/lib/lazgate-provisioning'
@@ -28,6 +28,9 @@ OWNERS = PROVISIONING_ROOT + '/owners'
 SYSTEMD_DIRS = ('/etc/systemd/system', '/run/systemd/system', '/usr/lib/systemd/system', '/lib/systemd/system')
 NETWORK_INTEGRATION_DIRS = ('/etc/network/interfaces.d', '/etc/NetworkManager/system-connections', '/etc/modules-load.d')
 PROFILES = {
+    # Never remove the ACME account, orders, keys, or the identity owning them.
+    'shoes': ('shoes', 'lazgate-shoes-agent', '/etc/shoes',
+              ['/usr/local/bin/shoes'], [], None),
     'hysteria': ('hysteria-server', 'lazgate-hysteria-agent', '/etc/hysteria',
                  ['/usr/local/bin/hysteria'], ['/var/lib/hysteria', '/var/lib/lazgate-hysteria-files'], 'hysteria'),
     'amnezia': ('awg-quick@awg0', 'lazgate-amnezia-agent', '/etc/amnezia/amneziawg/awg0.conf',
@@ -132,10 +135,15 @@ def locked(blocking=True):
         fd = 7
     else:
         opened = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        os.dup2(opened, 7)
-        if opened != 7:
-            os.close(opened)
-        fd = 7
+        # Observers never pass the lock to a child. FD 7 can already be
+        # a pipe or another unrelated descriptor in the observing process.
+        fd = opened
+        if blocking and opened != 7:
+            try:
+                os.dup2(opened, 7)
+            finally:
+                os.close(opened)
+            fd = 7
     try:
         s = os.fstat(fd)
         if s.st_uid != 0 or not stat.S_ISREG(s.st_mode) or s.st_mode & 0o077:
@@ -625,11 +633,19 @@ def clean_shared(r, errors):
         print('Preserved shared dependencies: an installation is unfinished', flush=True)
         return
     awg_reason = None
+    awg_error = None
     for component in ('cascade', 'caddy', 'amnezia-module', 'amnezia-tools'):
         item = r['components'].get(component)
         if item is None:
             try:
                 if exists_before(component):
+                    # An existing AWG tunnel can use tools that LazGate never installed.
+                    # Never adopt or collect them on behalf of another VPN.
+                    if component in ('amnezia-module', 'amnezia-tools'):
+                        reason = amnezia_consumers()
+                        if reason:
+                            print('Preserved unregistered %s: %s' % (component, reason), flush=True)
+                            continue
                     errors.append('unknown provenance: ' + component)
                     print('Incomplete %s: provenance not recorded' % component, flush=True)
                 else:
@@ -642,11 +658,15 @@ def clean_shared(r, errors):
             continue
         try:
             if component in ('amnezia-module', 'amnezia-tools'):
+                if awg_error is not None:
+                    raise RuntimeError(awg_error)
                 if awg_reason is None:
                     try:
                         awg_reason = consumers(component)
-                    except Exception:
-                        awg_reason = 'AmneziaWG consumer check failed'
+                    except Exception as error:
+                        # Both components depend on the same inventory. Report a
+                        # failed probe for each without repeating the inventory.
+                        awg_error = str(error)
                         raise
                 reason = awg_reason
             else:
@@ -673,6 +693,9 @@ def clean_shared(r, errors):
 
 
 def detach_local(component, retire_firewall=True):
+    if component == 'shoes':
+        # The cascade is part of config.yaml, with no external transport.
+        return
     if component == 'hysteria':
         # The source configuration is removed with the selected installation;
         # no API request is made to the exit node.
@@ -1235,6 +1258,7 @@ def remove_recovery_units(unit, directory, units):
 
 def settings_files(component):
     return {
+        'shoes': ('/etc/shoes/config.yaml', CADDY_SITES + '/shoes.caddy'),
         'hysteria': ('/etc/hysteria/config.yaml', CADDY_SITES + '/hysteria.caddy'),
         'amnezia': ('/etc/amnezia/amneziawg/awg0.conf', '/etc/amnezia/amneziawg/awg0.conf.geoip.json',
                     '/var/lib/lazgate-amnezia-agent/awg/awg0.conf'),
@@ -1464,14 +1488,19 @@ def group_json(path):
     return json.loads(pathlib.Path(path).read_bytes())
 
 
-def group_authority(operation, action):
+def settings_lifetime(component):
+    # The Shoes agent can wait for HTTP-01 for 15 minutes during an edit.
+    return timedelta(minutes=20 if component == 'shoes' else 7)
+
+
+def group_authority(operation, action, component=None):
     directory = group_directory(operation)
     path = directory + '/decision.json'
     state = group_json(path)
     if state is None:
         if action != 'init':
             return 'absent'
-        state = dict(decision='pending', deadline=settings_clock(timedelta(minutes=7)))
+        state = dict(decision='pending', deadline=settings_clock(settings_lifetime(component)))
         atomic(path, json.dumps(state).encode())
     if state['decision'] == 'pending':
         selected = 'abort' if settings_clock() >= state['deadline'] else action
@@ -1649,7 +1678,7 @@ def settings_transaction(component, action, installation, operation):
             ufw_change_listener(record, 'verify')
         state = dict(phase='pending', installation=installation, operation=operation, version=VERSION, changed={},
                      firewall_only=firewall_only, retain=action != 'begin', group=group,
-                     deadline=settings_clock(timedelta(minutes=7)),
+                     deadline=settings_clock(settings_lifetime(component)),
                      files=files, rules=ufw_settings_snapshot(records), records=records)
         settings_save(component, state)
         install_recovery_units(*settings_recovery_units(component, state))
@@ -1730,7 +1759,7 @@ def settings_transaction(component, action, installation, operation):
         for file in different:
             restore_settings_file(file, state['files'][file])
         config = settings_files(component)[0]
-        if not state.get('firewall_only') and component in ('hysteria', 'masque') and present(config + '.lazgate-settings-previous'):
+        if not state.get('firewall_only') and component in ('hysteria', 'masque', 'shoes') and present(config + '.lazgate-settings-previous'):
             remove(config + '.lazgate-settings-previous')
         if not state.get('firewall_only') and component == 'hysteria' and present(caddy_backup):
             remove(caddy_backup)
@@ -1796,7 +1825,7 @@ def cascade_settings_recovery(operation, action, procedure_component):
                 return 'expired'
             atomic(script, content, 0o700)
             state = dict(phase='pending', installation=operation, operation=operation, version=VERSION, group=group,
-                         deadline=settings_clock(timedelta(minutes=7)))
+                         deadline=settings_clock(settings_lifetime(procedure_component)))
             atomic(receipt, json.dumps(state).encode())
         else:
             if group != state.get('group'):
@@ -1967,7 +1996,47 @@ def ufw_retire_rebound_web(component, installation, family, port, transport, dig
                         check_consumers=True, ignore_socket=True, digest=digest, mode=mode)
 
 
+def shoes_listener_inventory(installation):
+    ufw_installation_owner('shoes', installation)
+    flows = []
+    for record in settings_ufw_records(installation).values():
+        transport = record.get('transport', 'udp')
+        protocol, destination = ufw_bind_scope(transport, record['family']) or (transport, None)
+        if protocol not in ('tcp', 'udp') or record['phase'] != 'confirmed':
+            raise RuntimeError('unexpected or unfinished Shoes listener rule')
+        flow = dict(direction='incoming', family=int(record['family']), port=record['port'], transport=protocol)
+        if destination:
+            flow['destination'] = destination
+        flows.append(flow)
+    print('LAZGATE_SHOES_LISTENERS ' + json.dumps(flows), flush=True)
+
+
+def managed_shoes_sockets(sockets):
+    unit = 'shoes.service'
+    expected = '/etc/systemd/system/' + unit
+    if run('systemctl', 'show', '-p', 'FragmentPath', '--value', unit, purpose='Verify Shoes unit').strip() != expected:
+        return False
+    safe(expected, False)
+    if run('systemctl', 'show', '-p', 'DropInPaths', '--value', unit, purpose='Check Shoes overrides').strip():
+        return False
+    pid = run('systemctl', 'show', '-p', 'MainPID', '--value', unit, purpose='Identify Shoes process').strip()
+    if not re.fullmatch(r'[1-9][0-9]*', pid):
+        return False
+    binary = '/usr/local/bin/shoes'
+    try:
+        if os.readlink('/proc/' + pid + '/exe') != binary:
+            return False
+        argv = pathlib.Path('/proc', pid, 'cmdline').read_bytes().rstrip(b'\0').decode().split('\0')
+        if argv != [binary, '--no-reload', '/etc/shoes/config.yaml']:
+            return False
+    except (FileNotFoundError, UnicodeError):
+        return False
+    return bool(sockets) and all(set(re.findall(r'pid=([0-9]+)', line)) == {pid} for line in sockets.splitlines())
+
+
 def managed_settings_listener(component, port, transport, sockets):
+    if component == 'shoes':
+        return managed_shoes_sockets(sockets)
     if component == 'hysteria':
         return managed_hysteria_sockets(port, transport=transport)
     if component == 'masque':
@@ -2014,7 +2083,10 @@ def ufw_retire_switch_listener(component, installation, family, port, transport)
 
 
 def ufw_open_listener(component, installation, family, port, digest, transport='udp', mode='', web_scope=''):
-    if web_scope not in ('', 'settings') and (component != 'hysteria' or web_scope not in ('shared-https', 'rebind')):
+    if web_scope == 'shared-caddy':
+        if component != 'shoes' or port not in (80, 443) or transport != 'tcp':
+            raise RuntimeError('invalid Shoes Caddy admission scope')
+    elif web_scope not in ('', 'settings') and (component != 'hysteria' or web_scope not in ('shared-https', 'rebind')):
         raise RuntimeError('invalid Hysteria web admission scope')
     ufw_installation_owner(component, installation)
     record = ufw_record(installation, family, port, transport)
@@ -2041,7 +2113,7 @@ def ufw_open_listener(component, installation, family, port, digest, transport='
                 or web_scope == 'shared-https' and (port != 443 or destination is not None)):
             raise RuntimeError('invalid Hysteria web listener')
         shared_web = (protocol == 'tcp' and destination is None
-                      and (web_scope == 'shared-https' or managed_caddy_port(component, port)))
+                      and (web_scope in ('shared-https', 'shared-caddy') or managed_caddy_port(component, port)))
         route = ufw_route_scope(transport, family)
         if route and route[0] != {'amnezia': 'awg0', 'masque': 'masque0'}.get(component):
             raise RuntimeError('UFW route source does not belong to this component')
@@ -2118,7 +2190,7 @@ def ufw_remove_listener(component, installation, family, rollback_marker=None, p
 
 
 def managed_acme_fragment(component):
-    if component not in ('hysteria', 'masque'):
+    if component not in ('hysteria', 'masque', 'shoes'):
         return False
     path = CADDY_SITES + '/' + component + '.caddy'
     if not present(path):
@@ -2136,9 +2208,9 @@ def managed_acme_fragment(component):
 def managed_caddy_port(component, port):
     if port == 80:
         return managed_acme_fragment(component)
-    if port != 443 or component != 'hysteria':
+    if port != 443 or component not in ('hysteria', 'shoes'):
         return False
-    path = CADDY_SITES + '/hysteria.caddy'
+    path = CADDY_SITES + '/' + component + '.caddy'
     if not present(path):
         return False
     safe(path, False)
@@ -2146,7 +2218,7 @@ def managed_caddy_port(component, port):
     if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
         raise RuntimeError('unsafe Hysteria Caddy fragment')
     text = pathlib.Path(path).read_text()
-    return ('# LazGate route owner: hysteria' in text.splitlines()
+    return ('# LazGate route owner: ' + component in text.splitlines()
             and re.search(r'^https://[a-z0-9.-]+ \{$', text, re.M))
 
 
@@ -2195,6 +2267,46 @@ def remaining_ufw_listener_consumer(component, port, transport, shared_web=False
         sockets = '\n'.join(overlapping)
     if sockets and not ignore_socket and not (shared_web and managed_caddy_sockets(sockets)):
         return 'active listener'
+    shoes = '/etc/shoes/config.yaml'
+    if component != 'shoes' and present(shoes):
+        safe(shoes, False)
+        # Offline Shoes can still own the port. Any ambiguous data retains
+        # the firewall rule, including when a foreign installation lacks YAML.
+        try:
+            import yaml
+            entries = yaml.safe_load(pathlib.Path(shoes).read_text())
+            if not isinstance(entries, list):
+                raise ValueError()
+            listeners = []
+            for entry in entries:
+                if 'address' in entry:
+                    if entry.get('transport') != 'quic' or entry['protocol']['type'] != 'hysteria2':
+                        raise ValueError()
+                    listeners.append(('udp', entry['address']))
+                    web = entry['protocol'].get('masquerade')
+                    if web is not None:
+                        mode = web.get('mode', 'auto')
+                        if mode == 'auto':
+                            listeners.extend([('tcp', ':80'), ('tcp', ':443')])
+                        elif mode == 'manual':
+                            listeners.extend(('tcp', web[k]) for k in ('listen_http', 'listen_https') if web.get(k))
+                        elif mode != 'http3':
+                            raise ValueError()
+                elif 'certificate_source' in entry and entry.get('type') == 'acme':
+                    challenge = entry['challenge']
+                    if challenge.get('type') == 'http01':
+                        listeners.extend(('tcp', a) for a in challenge['listen'])
+                elif not set(entry).intersection({'global_settings','client_group','rule_group','dns_group'}):
+                    raise ValueError()
+            if not listeners:
+                raise ValueError()
+            for proto, bind in listeners:
+                if not isinstance(bind,str) or ':' not in bind or not bind.rsplit(':',1)[1].isdigit():
+                    raise ValueError()
+                if proto == transport and int(bind.rsplit(':', 1)[1]) == port:
+                    return 'configured Shoes listener'
+        except Exception:
+            return 'cannot determine Shoes listener ownership'
     awg = '/etc/amnezia/amneziawg/awg0.conf'
     if component != 'amnezia' and transport == 'udp' and present(awg):
         safe(awg, False)
@@ -2240,25 +2352,25 @@ def remaining_ufw_listener_consumer(component, port, transport, shared_web=False
             if not authenticator or authenticator[1] in ('standalone', 'webroot', 'nginx', 'apache'):
                 return 'remaining HTTP certificate renewal: ' + os.path.basename(renewal)
     state = registry()['components']
-    for other, config in (('amnezia', awg), ('masque', masque), ('hysteria', hysteria)):
+    for other, config in (('amnezia', awg), ('masque', masque), ('hysteria', hysteria), ('shoes', shoes)):
         if other != component and state.get(other, {}).get('phase') == 'installing' and not present(config):
             return 'incomplete ' + other + ' installation'
     return ''
 
 
-def transfer_ufw_http01(component, installation, family):
+def transfer_ufw_web_listener(component, installation, family, port):
     # The current component's renewal lineages have already been removed.
     # A remaining LazGate lineage and its verified installation, rather than
     # a cached consumer count, identify a neighbour that still owns HTTP-01.
-    record = ufw_record(installation, family, 80, 'tcp')
+    record = ufw_record(installation, family, port, 'tcp')
     if not record or record['phase'] != 'confirmed':
         return False
     components = registry()['components']
-    for other in ('hysteria', 'masque'):
+    for other in ('hysteria', 'masque', 'shoes'):
         if other == component:
             continue
         pattern = '/etc/letsencrypt/renewal/lazgate-' + other + '-*.conf'
-        lineages = inventory_files([pattern])
+        lineages = inventory_files([pattern]) if port == 80 and other != 'shoes' else []
         needs_http = False
         for path in lineages:
             safe(path, False)
@@ -2267,24 +2379,24 @@ def transfer_ufw_http01(component, installation, family):
             text = pathlib.Path(path).read_text()
             if re.search(r'^authenticator[ \t]*=[ \t]*standalone[ \t]*$', text, re.M):
                 needs_http = True
-        if not needs_http and not managed_acme_fragment(other):
+        if not needs_http and not managed_caddy_port(other, port):
             continue
         other_installation = components.get(other, {}).get('installation_id')
         if not other_installation:
-            raise RuntimeError('remaining HTTP-01 installation has unknown provenance')
+            raise RuntimeError('remaining web installation has unknown provenance')
         ufw_installation_owner(component, installation, cleaning=True)
         ufw_installation_owner(other, other_installation)
         ufw_change_listener(record, 'verify')
         ufw_disarm_watchdog(component, record)
         destination = dict(record, installation=other_installation)
         destination.pop('watchdog_version', None)
-        existing = ufw_record(other_installation, family, 80, 'tcp')
+        existing = ufw_record(other_installation, family, port, 'tcp')
         if existing and existing != destination:
-            raise RuntimeError('conflicting HTTP-01 ownership records')
+            raise RuntimeError('conflicting web listener ownership records')
         if not existing:
             save_ufw_record(destination)
         remove(ufw_owned_record_path(record))
-        print('Transferred HTTP-01 permission to ' + other, flush=True)
+        print('Transferred TCP/%d permission to %s' % (port, other), flush=True)
         return True
     return False
 
@@ -2445,7 +2557,7 @@ def clean_managed_ufw(component):
         if not match:
             raise RuntimeError('unrecognized UFW ownership record for installation')
         family, port, tcp = match.groups()
-        if tcp and port == '80' and transfer_ufw_http01(component, installation, family):
+        if tcp and port in ('80', '443') and transfer_ufw_web_listener(component, installation, family, int(port)):
             continue
         if tcp and port in ('80', '443') and transfer_ufw_to_caddy(component, installation, family, int(port)):
             continue
@@ -2484,6 +2596,35 @@ def clean_amnezia_ufw_nat():
 
 
 
+def clean_linux_settings(agent):
+    folder = '/var/lib/lazgate/network/'
+    plan = folder + 'active.json'
+    if present(folder + 'pending.json'):
+        raise RuntimeError('Network change pending')
+    if not present(plan):
+        return
+    safe(plan, False)
+    marker = '/var/lib/lazgate-provisioning/owners/' + agent
+    safe(marker, False)
+    if json.loads(pathlib.Path(plan).read_bytes()).get('owner') != pathlib.Path(marker).read_text().strip():
+        print('Preserved network settings owned by another installation')
+        return
+    unit = '/etc/systemd/system/lazgate-network.service'
+    paths = [unit, '/etc/sysctl.d/90-lazgate-network.conf', folder + 'network.py']
+    for path in paths:
+        if present(path):
+            safe(path, False)
+            if not pathlib.Path(path).read_bytes().startswith(b'# Managed by LazGate network settings\n'):
+                raise RuntimeError('Preserved unrecognized network file')
+    if present(unit):
+        run('systemctl', 'disable', 'lazgate-network.service', purpose='Disable persistent network settings')
+    for path in paths:
+        remove(path)
+    run('systemctl', 'daemon-reload', purpose='Reload unit files')
+    remove(plan)
+    print('Current network settings remain until reboot')
+
+
 def protocol_resources(component):
     service, agent, config, binaries, data, user = PROFILES[component]
     errors = []
@@ -2496,6 +2637,8 @@ def protocol_resources(component):
         parent = os.path.dirname(path)
         if not os.listdir(parent):
             os.rmdir(parent)
+    if component == 'shoes':
+        clean_linux_settings(agent)
     # Stop first. On a stop failure, do not delete live service resources.
     stop(service + '.service')
     stop(agent + '.service')
@@ -2965,7 +3108,7 @@ def remove_installation_operation_markers(component):
     if not os.path.exists(directory):
         return
     safe(directory, False)
-    prefix = {'hysteria': 'hysteria2', 'amnezia': 'amneziawg', 'masque': 'masque'}.get(component)
+    prefix = {'hysteria': 'hysteria2', 'amnezia': 'amneziawg', 'masque': 'masque', 'shoes': 'shoes'}.get(component)
     if prefix is None:
         return
     # Called only after ownership-checked removal of this component. Preserve
@@ -3264,7 +3407,7 @@ def main():
         command = action.removeprefix('settings-group-')
         with locked():
             if command in ('init', 'read', 'commit', 'abort'):
-                print('LAZGATE_DECISION ' + group_authority(operation, command), flush=True)
+                print('LAZGATE_DECISION ' + group_authority(operation, command, component), flush=True)
             elif command == 'key':
                 print('LAZGATE_GROUP_KEY ' + group_peer_key(operation), flush=True)
             elif command == 'endpoint':
@@ -3285,7 +3428,7 @@ def main():
         with locked():
             state = settings_transaction(component, action.removeprefix('settings-'), sys.argv[3], sys.argv[4])
             print('LAZGATE_SETTINGS ' + state, flush=True)
-    elif component in ('cascade', 'hysteria') and action in ('cascade-settings-arm', 'cascade-settings-check', 'cascade-settings-vote', 'cascade-settings-commit',
+    elif component in ('cascade', 'hysteria', 'shoes') and action in ('cascade-settings-arm', 'cascade-settings-check', 'cascade-settings-vote', 'cascade-settings-commit',
                                               'cascade-settings-rollback', 'cascade-settings-abort'):
         with locked():
             state = cascade_settings_recovery(sys.argv[3], action.removeprefix('cascade-settings-'), component)
@@ -3312,6 +3455,9 @@ def main():
     elif action == 'ufw-retire-rebound':
         with locked():
             ufw_retire_rebound_web(component, sys.argv[3], sys.argv[4], int(sys.argv[5]), sys.argv[6], sys.argv[7], sys.argv[8], sys.argv[9:])
+    elif component == 'shoes' and action == 'ufw-list-listeners':
+        with locked():
+            shoes_listener_inventory(sys.argv[3])
     elif action == 'ufw-list-routes':
         with locked():
             ufw_route_inventory(component, sys.argv[3])

@@ -16,6 +16,7 @@ const HostLock = "/run/lazgate-host.lock"
 type Component string
 
 const (
+	Shoes         Component = "shoes"
 	Hysteria      Component = "hysteria"
 	Amnezia       Component = "amnezia"
 	Masque        Component = "masque"
@@ -27,7 +28,7 @@ const (
 
 func (c Component) Valid() bool {
 	switch c {
-	case Hysteria, Amnezia, Masque, Cascade, Caddy, AmneziaTools, AmneziaModule:
+	case Shoes, Hysteria, Amnezia, Masque, Cascade, Caddy, AmneziaTools, AmneziaModule:
 		return true
 	}
 	return false

@@ -60,10 +60,12 @@ func verifyTargetPaths(ctx context.Context, run RunCommand, components []string,
 	}
 	v6 := strings.TrimSpace(ipv6) == "GLOBAL6: yes"
 	var paths []firewall.Requirement
-	var hysteriaConfig string
+	var hysteriaConfig, shoesPassword string
 	for _, component := range components {
 		var current []firewall.Requirement
 		switch component {
+		case "shoes":
+			current, shoesPassword, e = hostfirewall.InstalledShoes(read, run, v6, v6)
 		case "amnezia":
 			current, e = hostfirewall.InstalledAWGFirewall(read, run, v6)
 		case "masque":
@@ -143,6 +145,10 @@ func verifyTargetPaths(ctx context.Context, run RunCommand, components []string,
 			packets = append(packets, path)
 			if path.Component != "amnezia" {
 				var obfs hysteriaProbeObfs
+				if path.Component == "shoes" && shoesPassword != "" {
+					obfs.Type = "salamander"
+					obfs.Salamander.Password = shoesPassword
+				}
 				if path.Component == "hysteria" {
 					obfs, e = parseHysteriaProbeObfs(hysteriaConfig)
 					if e != nil {

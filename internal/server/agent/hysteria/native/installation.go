@@ -44,7 +44,6 @@ umask 077
 artifact_base='` + ReleaseURL + `'
 case "$(uname -m)" in
  x86_64|amd64) arch=amd64;;
- aarch64|arm64) arch=arm64;;
  *) echo 'Unsupported Hysteria architecture' >&2; exit 1;;
 esac
 tmp=$(mktemp -d)

@@ -41,12 +41,14 @@ func OpenSettingsUFWListener(component Component, installation util.UUID, flow f
 	return strings.TrimSuffix(line, "\n") + " settings\n", nil
 }
 
-// OpenHysteriaWebUFW admits a verified managed Hysteria web listener.
-func OpenHysteriaWebUFW(installation util.UUID, flow firewall.Flow, digest [32]byte, mode firewall.UFWMode, scope string) (string, error) {
-	if flow.Transport != firewall.TCP || flow.Direction != firewall.Incoming {
-		return "", fmt.Errorf("invalid Hysteria web flow")
+// OpenWebUFW authorizes only the selected protocol’s web listener.
+func OpenWebUFW(component Component, installation util.UUID, flow firewall.Flow, digest [32]byte, mode firewall.UFWMode, scope string) (string, error) {
+	validScope := component == Hysteria && (scope == "shared-https" || scope == "rebind") ||
+		component == Shoes && scope == "shared-caddy" && (flow.Port == 80 || flow.Port == 443) && !flow.Destination.IsValid()
+	if !validScope || flow.Transport != firewall.TCP || flow.Direction != firewall.Incoming {
+		return "", fmt.Errorf("invalid managed web flow")
 	}
-	line, err := OpenPlannedUFWRule(Hysteria, installation, flow, digest, mode)
+	line, err := OpenPlannedUFWRule(component, installation, flow, digest, mode)
 	if err != nil {
 		return "", err
 	}

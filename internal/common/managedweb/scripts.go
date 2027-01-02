@@ -49,7 +49,7 @@ prepared() {
   for fragment in "$sites"/*.caddy; do
     if [ ! -e "$fragment" ] && [ ! -L "$fragment" ]; then continue; fi
     safe "$fragment"
-    case "$fragment" in "$sites/lazgate.caddy"|"$sites/hysteria.caddy"|"$sites/masque.caddy") ;; *) fail 'Unknown Caddy fragment';; esac
+    case "$fragment" in "$sites/lazgate.caddy"|"$sites/hysteria.caddy"|"$sites/masque.caddy"|"$sites/shoes.caddy") ;; *) fail 'Unknown Caddy fragment';; esac
   done
 }
 legacy_sites() {

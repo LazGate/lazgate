@@ -156,6 +156,9 @@ func WithAcceptedPackagePlan(ctx context.Context, plan PackagePlan) context.Cont
 // Bootstrap installs only the tools needed to establish persistent management
 // access and durable provenance. The full protocol dependencies are installed after the upgrade phase.
 func PrepareBootstrapAccess(ctx context.Context, run RunCommand) error {
+	if _, err := run(ctx, ArchitectureCheck); err != nil {
+		return err
+	}
 	if err := recheckUFWPolicy(ctx, run); err != nil {
 		return err
 	}

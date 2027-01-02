@@ -20,7 +20,7 @@ func main() {
 		if err := os.MkdirAll(*releaseOut, 0755); err != nil {
 			panic(err)
 		}
-		for _, c := range []uninstall.Component{uninstall.Hysteria, uninstall.Amnezia, uninstall.Masque, uninstall.Cascade, uninstall.Caddy, uninstall.AmneziaModule, uninstall.AmneziaTools} {
+		for _, c := range []uninstall.Component{uninstall.Shoes, uninstall.Hysteria, uninstall.Amnezia, uninstall.Masque, uninstall.Cascade, uninstall.Caddy, uninstall.AmneziaModule, uninstall.AmneziaTools} {
 			body, err := uninstall.Script(c)
 			if err != nil {
 				panic(err)

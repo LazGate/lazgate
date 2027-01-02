@@ -20,6 +20,12 @@ func EnsureSettingsUFWListener(ctx context.Context, run RunCommand, component un
 	return ensureWildcardUFWListener(ctx, run, run, component, host, installation, transport, port, "settings")
 }
 
+// EnsureShoesCaddyUFW runs before publishing the new site's Caddy fragment.
+// The host still checks the unit, PID and executable of any existing listener.
+func EnsureShoesCaddyUFW(ctx context.Context, run, fresh RunCommand, host string, installation util.UUID, port int) error {
+	return ensureWildcardUFWListener(ctx, run, fresh, uninstall.Shoes, host, installation, firewall.TCP, port, "shared-caddy")
+}
+
 func EnsureHysteriaWildcardWebUFW(ctx context.Context, run, fresh RunCommand, host string, installation util.UUID, port int, shared bool) error {
 	scope := "rebind"
 	if shared {
@@ -97,7 +103,7 @@ func ensureUFWRules(ctx context.Context, run, fresh RunCommand, component uninst
 					return uninstall.OpenSettingsUFWListener(component, installation, entry.Flow, digest, policy.Mode)
 				}
 				if webScope != "" {
-					return uninstall.OpenHysteriaWebUFW(installation, entry.Flow, digest, policy.Mode, webScope)
+					return uninstall.OpenWebUFW(component, installation, entry.Flow, digest, policy.Mode, webScope)
 				}
 				return uninstall.OpenPlannedUFWRule(component, installation, entry.Flow, digest, policy.Mode)
 			}

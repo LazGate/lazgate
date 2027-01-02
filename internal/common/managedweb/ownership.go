@@ -6,6 +6,7 @@ const routeOwnership = `
 verify_route_owner() {
  file=$1; owner=$2
  [ "$(head -n 1 "$file")" = "# LazGate route owner: $owner" ] && return 0
+ [ "$owner" != shoes ] || fail 'Unowned Shoes Caddy route'
  domain=$(head -n 1 "$file" | sed -n 's|^http://\([a-z0-9.-]*\) {$|\1|p')
  [ -n "$domain" ] || fail 'Unowned Caddy route'
  actual=$(cat "$file")

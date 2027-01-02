@@ -131,6 +131,10 @@ func InstalledVPNRequirements(ctx context.Context, run RunCommand, publicIPv6, o
 			flows = append(flows, entry)
 		}
 	}
+	collect("shoes", func() ([]firewall.Requirement, error) {
+		flows, _, err := InstalledShoes(ctx, run, publicIPv6, outgoingIPv6)
+		return flows, err
+	})
 	collect("masque", func() ([]firewall.Requirement, error) { return InstalledMasqueFirewall(ctx, run) })
 	collect("amnezia", func() ([]firewall.Requirement, error) { return InstalledAWGFirewall(ctx, run, publicIPv6) })
 	collect("hysteria", func() ([]firewall.Requirement, error) {

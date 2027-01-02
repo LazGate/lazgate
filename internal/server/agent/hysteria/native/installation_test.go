@@ -50,12 +50,12 @@ func TestReleaseChecksumVerification(t *testing.T) {
 		name, manifest string
 		ok             bool
 	}{
-		{"release workflow path", digest + "  build/hysteria-linux-arm64\n", true},
-		{"plain asset name", digest + "  hysteria-linux-arm64\n", true},
-		{"wrong architecture", digest + "  build/hysteria-linux-amd64\n", false},
-		{"wrong digest", strings.Repeat("0", 64) + "  build/hysteria-linux-arm64\n", false},
-		{"duplicate entries", digest + "  hysteria-linux-arm64\n" + digest + "  build/hysteria-linux-arm64\n", false},
-		{"invalid digest", "not-a-sha256  hysteria-linux-arm64\n", false},
+		{"release workflow path", digest + "  build/hysteria-linux-amd64\n", true},
+		{"plain asset name", digest + "  hysteria-linux-amd64\n", true},
+		{"wrong architecture", digest + "  build/hysteria-linux-arm64\n", false},
+		{"wrong digest", strings.Repeat("0", 64) + "  build/hysteria-linux-amd64\n", false},
+		{"duplicate entries", digest + "  hysteria-linux-amd64\n" + digest + "  build/hysteria-linux-amd64\n", false},
+		{"invalid digest", "not-a-sha256  hysteria-linux-amd64\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -65,7 +65,7 @@ func TestReleaseChecksumVerification(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "hashes.txt"), []byte(tc.manifest), 0600); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command("sh", "-c", "set -eu\narch=arm64\ntmp="+util.ShellQuote(dir)+"\n"+releaseChecksumScript)
+			cmd := exec.Command("sh", "-c", "set -eu\narch=amd64\ntmp="+util.ShellQuote(dir)+"\n"+releaseChecksumScript)
 			output, err := cmd.CombinedOutput()
 			if (err == nil) != tc.ok {
 				t.Fatalf("verification: %v: %s", err, output)
