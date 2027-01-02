@@ -2,6 +2,21 @@
 
 [English](CHANGELOG.md) | [Русский](CHANGELOG.ru.md)
 
+## 0.1.20
+
+### Added
+
+- Shoes is available as a Hysteria 2 server with user management, traffic accounting, certificate monitoring and cascades. The panel installs Laz Shoes v0.1.0 and the matching LazGate agent.
+
+### Fixed
+
+- Managed panel updates now write the confirmed release to `/opt/lazgate/version`. Updating an agent leaves the panel version unchanged.
+
+### Upgrading
+
+- This release supports Linux amd64 only. Keep ARM64 installations on their current version.
+- Update the panel first. Older panels use `release.json` for the upgrade. Mirrors must also publish `release-v2.json` for the new panel and Shoes agent.
+
 ## 0.1.19
 
 ### Fixed

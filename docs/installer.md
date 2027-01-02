@@ -8,7 +8,8 @@
 ## Before You Begin
 
 Use a clean Ubuntu server with root access or an account allowed to use sudo.
-The script automatically detects the CPU architecture (amd64 or arm64)
+The panel and VPN servers require Linux amd64 (x86-64).
+The script checks the CPU architecture
 and downloads components from its own release.
 
 You need SSH access, working outbound downloads and a reachable address.

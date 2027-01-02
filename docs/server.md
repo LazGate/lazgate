@@ -36,6 +36,8 @@ Key environment configuration includes `LAZ_STORAGE`, `LAZ_DATA`, `LAZ_AUTH_DATA
 The installer supplies a coherent set; changing one address without its related
 certificate/public URL can break connectivity.
 
+Installation and updates of [Shoes](shoes.md) default to [Laz Shoes v0.1.0](https://github.com/LazGate/laz-shoes/releases/tag/v0.1.0) for Linux amd64. Optionally override `LAZ_SHOES_RELEASE_BASE` with a trusted HTTPS directory without credentials, query string or fragment. It must contain `checksums.txt` and `shoes-linux-<arch>`. The agent comes from the panel release.
+
 ## Web domains
 
 Before installing or updating, point the main hostname and the `admin` and `client` subdomains to the same VPS. Keep A and optional AAAA for the main hostname. Use two CNAME records or one wildcard CNAME pointing to it. Leave `LAZ_PUBLIC_BASE_URL=https://<host>` and the gRPC address on the main hostname. Caddy manages TLS for all three names.

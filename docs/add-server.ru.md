@@ -2,6 +2,8 @@
 
 [English](add-server.md) | [Русский](add-server.ru.md)
 
+[Управление Shoes](shoes.ru.md)
+
 ## Подготовка
 
 Подготовьте сервер Ubuntu и данные SSH-доступа к нему. LazGate устанавливает

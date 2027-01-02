@@ -187,7 +187,9 @@ intent before modifying host state. Use the common host lock and preserve its
 lock file. On continuation, validate the active operation and ownership before
 modifying the host. Preserve unknown resources and shared resources with active
 consumers. Keep the cleanup receipt until the operation journal acknowledges it
-and preserve the server registration.
+and preserve the server registration during recovery and reinstallation.
+Only an explicit removal from the server card may retire the registration after
+confirmed cleanup and cascade credential revocation.
 
 ```bash
 go run ./tools/uninstall-gen
@@ -206,6 +208,14 @@ Update pinned actions/images/tools in a dedicated change, test the result and
 review license notices. Rebuild and scan final artifacts.
 
 ### Managed updates and migrations
+
+CI and release jobs both run `bash deploy/build-release.sh v0.1.20` with
+the target tag. Use a clean `dist/` directory and build the frontend first.
+Starting with 0.1.20, publish both manifests alongside the Linux amd64 assets.
+`release-v2.json` contains the complete component list. `release.json` omits
+Shoes and its update steps so panels through 0.1.19 can upgrade themselves.
+The new panel still reads the original manifest for historical releases.
+Mirrors must preserve both files and their checksums.
 
 The [release workflow](../.github/workflows/release.yml) runs
 `deploy/build-update-release.py` against built artifacts. It generates release

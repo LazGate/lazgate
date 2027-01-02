@@ -92,10 +92,16 @@ requested cleanup may make the old operation ineligible for continuation.
 An unreachable VPS can still be running a previous step. Wait for the
 operation to confirm that it has stopped before launching a replacement.
 
-Use **Clean VPS** when you want to remove the resources of a stopped VPN
+From a server card, **Remove VPN and server** revokes its connections and
+unregisters the server after confirmed cleanup. It removes its cascade membership
+and revokes the exit credential only for the last participant. Move or disconnect
+dependent cascades before removing an exit. A saved successful cleanup receipt
+for the same installation allows removal without another SSH session.
+Operation history is retained.
+
+In the operation log, use **Clean VPS** when you want to remove the resources of a stopped VPN
 installation. The action is available on eligible failed, expired or cancelled
-installations, including before server registration, and from eligible registered
-servers. Cleanup is a separate operation. It uses saved SSH access and removes
+installations, including before server registration. Cleanup is a separate operation. It uses saved SSH access and removes
 resources that belong to the selected installation. Operation history and any
 server registration stay in LazGate. Once cleanup is requested, the original
 installation cannot be continued. See [cascade recovery](cascades.md#change-and-recover)
@@ -135,6 +141,8 @@ An idle VPN can be checked using a dedicated authorized client. Use a root-owned
 Without a suitable verification client, the route check observes actual forwarded packets. For MASQUE proxies the fallback observes bidirectional payload traffic on the service’s outbound sockets separately for each transport. An idle path without a usable probe remains unverified.
 
 For a native installation, set the mirror using `LAZ_AGENT_DOWNLOAD_BASE` in the root-owned `/opt/lazgate/.env`. Restart both `lazgate.service` and `lazgate-updater.service` after changing the address.
+
+When the address ends in `/download/v0.1.19` or another release tag, the running panel selects its own version from the same source for new agent and cascade utility installations. For example, after upgrading to v0.1.20 it uses `/download/v0.1.20` even if the original tag remains in `.env`. Flat artifact directories and `/latest/download` are unchanged.
 
 The panel checks the release catalog on startup and every 24 hours. The page
 shows the last successful check. **Check now** runs the same check on demand, including notifications. When it finishes, the page reloads the table and keeps compatible selections. If a release descriptor is invalid, releases with valid descriptors remain available. A notification opens the table when a

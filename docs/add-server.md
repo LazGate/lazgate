@@ -2,6 +2,8 @@
 
 [English](add-server.md) | [Русский](add-server.ru.md)
 
+[Managed Shoes](shoes.md)
+
 ## Prepare
 
 Prepare an Ubuntu server and its SSH credentials. LazGate installs software on
