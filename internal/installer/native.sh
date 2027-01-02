@@ -18,8 +18,7 @@ journal_action 'Check the operating system and installer prerequisites'
 command -v apt-get >/dev/null || fail 'Debian/Ubuntu with apt-get is required.'
 case $(uname -m) in
   x86_64) arch=amd64 ;;
-  aarch64|arm64) arch=arm64 ;;
-  *) fail 'Supported architectures: amd64, arm64.' ;;
+  *) fail 'Supported architecture: amd64.' ;;
 esac
 root=/opt/lazgate
 sites=$root/caddy-sites
@@ -222,7 +221,6 @@ caddy_base=https://github.com/caddyserver/caddy/releases/download/$caddy_tag
 fetch "$caddy_base/$caddy_archive" "$tmp/$caddy_archive"
 case "$arch" in
   amd64) caddy_checksum=0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75 ;;
-  arm64) caddy_checksum=9e5e76d7888542924de2c25353ae87c5f77e2a22c5b1198633cae13688922282e05383d142599205c88d8d80eee5e967d291214d7abce4835329a191b20dd6e0 ;;
   *) fail 'Unsupported Caddy architecture.' ;;
 esac
 (cd "$tmp"; printf '%s  %s\n' "$caddy_checksum" "$caddy_archive" | sha512sum --check --status) || fail 'Caddy checksum mismatch.'

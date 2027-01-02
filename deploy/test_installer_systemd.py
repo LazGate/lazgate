@@ -43,9 +43,9 @@ def main():
     case "$1" in
      download)
       mkdir -p "$LAZ_INSTALLER_STATE/downloads"
-      cp /fixture/laz "$LAZ_INSTALLER_STATE/downloads/laz-linux-arm64"
+      cp /fixture/laz "$LAZ_INSTALLER_STATE/downloads/laz-linux-amd64"
       cp /fixture/caddy "$LAZ_INSTALLER_STATE/downloads/caddy"
-      printf 'domain=panel.localhost\\nversion=v0.0.0\\nbase=https://example.test/releases/v0.0.0\\nartifact=laz-linux-arm64\\nshared_caddy=0\\n' > "$LAZ_INSTALLER_STATE/plan"
+      printf 'domain=panel.localhost\\nversion=v0.0.0\\nbase=https://example.test/releases/v0.0.0\\nartifact=laz-linux-amd64\\nshared_caddy=0\\n' > "$LAZ_INSTALLER_STATE/plan"
       exit;;
      services)
       if [ -e /fixture/fail-once ]; then

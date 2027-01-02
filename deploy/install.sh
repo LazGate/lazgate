@@ -58,7 +58,7 @@ if [ "$(uname -s)" != Linux ] || [ ! -d /run/systemd/system ]; then
   echo '\''Linux with systemd is required.'\'' >&2; exit 1
 fi
 command -v apt-get >/dev/null || { echo '\''Debian/Ubuntu is required.'\'' >&2; exit 1; }
-case $(uname -m) in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; *) echo '\''Unsupported architecture'\'' >&2; exit 1;; esac
+case $(uname -m) in x86_64) arch=amd64;; *) echo '\''Unsupported architecture'\'' >&2; exit 1;; esac
 state=/var/lib/lazgate-installer
 if [ ! -e "$state" ]; then mkdir -m 700 "$state"; fi
 if [ -L "$state" ] || [ "$(stat -c '\''%u:%a'\'' "$state")" != 0:700 ]; then

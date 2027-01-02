@@ -28,7 +28,7 @@ if [ "$(uname -s)" != Linux ] || [ ! -d /run/systemd/system ]; then
   echo 'Linux with systemd required.' >&2; exit 1
 fi
 command -v apt-get >/dev/null || { echo 'Debian/Ubuntu required.' >&2; exit 1; }
-case $(uname -m) in x86_64|aarch64|arm64) ;; *) echo 'Unsupported architecture' >&2; exit 1;; esac
+case $(uname -m) in x86_64) ;; *) echo 'Unsupported architecture' >&2; exit 1;; esac
 # The parser and zone database are explicit bootstrap dependencies, not application build tools.
 if ! command -v python3 >/dev/null || ! command -v curl >/dev/null || ! command -v ss >/dev/null || [ ! -f /usr/share/zoneinfo/UTC ]; then
   apt-get update >&2

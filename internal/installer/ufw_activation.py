@@ -69,8 +69,9 @@ def active_panel_plan(release, console):
             import hashlib
             import platform
             import tempfile
-            arch = {'x86_64':'amd64','aarch64':'arm64','arm64':'arm64'}[platform.machine()]
-            artifact = 'lazgate-installer-linux-'+arch
+            if platform.machine() != 'x86_64':
+                raise RuntimeError('LazGate requires Linux amd64')
+            artifact = 'lazgate-installer-linux-amd64'
             base = 'https://github.com/ro-gri/lazgate/releases/download/'+release+'/'
             with tempfile.TemporaryDirectory(dir=ASSETS) as staging:
                 for name in (artifact,'checksums.txt'):

@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 
-COMPONENTS = ('lazgate', 'hysteria-agent', 'amnezia-agent', 'masque-agent', 'cascade', 'hysteria-cascade')
+COMPONENTS = ('lazgate', 'hysteria-agent', 'amnezia-agent', 'masque-agent', 'shoes-agent', 'cascade', 'hysteria-cascade')
 NAME = re.compile(r'([0-9]{8}T[0-9]{6}Z)-(pre|post)-[a-z][a-z0-9]*(?:-[a-z0-9]+)*\.sh')
 
 

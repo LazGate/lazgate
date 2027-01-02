@@ -7,7 +7,7 @@ for path in /opt /opt/lazgate /opt/lazgate/.env; do
     test "$(stat -c %u "$path")" = 0
     test -z "$(find "$path" -maxdepth 0 -perm /022 -print)"
 done
-case "$(uname -m)" in x86_64) update_arch=amd64;; aarch64|arm64) update_arch=arm64;; *) exit 1;; esac
+case "$(uname -m)" in x86_64) update_arch=amd64;; *) exit 1;; esac
 : "${LAZGATE_UPDATE_ASSETS:?verified release artifact directory is required}"
 test ! -L /opt/lazgate/bin/lazgate-updater
 test ! -L /etc/systemd/system/lazgate-updater.service

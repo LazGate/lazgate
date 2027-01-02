@@ -41,10 +41,9 @@ generate-proto: generate-agent-proto
 build-cascade:
 	mkdir -p dist
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o dist/lazgate-cascade-utils-linux-amd64 ./cmd/lazgate-cascade-utils
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o dist/lazgate-cascade-utils-linux-arm64 ./cmd/lazgate-cascade-utils
 
 build-agents:
-	go build $(AGENT_CMDS)
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build $(AGENT_CMDS)
 
 test:
 	python3 internal/server/agent/provisioning/operation_marker_test.py
@@ -66,7 +65,6 @@ installer:
 	python3 deploy/generate-launchers.py --release "$(VERSION)" --output-dir dist
 	python3 deploy/generate-server-installer.py --release "$(VERSION)" --output-dir dist
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o dist/lazgate-installer-linux-amd64 ./cmd/lazgate-installer
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o dist/lazgate-installer-linux-arm64 ./cmd/lazgate-installer
 
 installer-check:
 	go test -race ./internal/installer ./cmd/lazgate-installer

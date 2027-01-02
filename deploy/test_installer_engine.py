@@ -26,8 +26,8 @@ class EngineTest(unittest.TestCase):
                     (root / 'bin/caddy').write_text('existing caddy')
                     (root / 'Caddyfile').write_text(config)
                     (root / 'caddy-sites/hysteria.caddy').write_text('http://vpn.example.test {\n respond ok\n}\n')
-                (state / 'plan').write_text(f'shared_caddy={int(shared)}\ndomain=panel.example.test\nversion=v1.2.3\nbase=https://github.com/ro-gri/lazgate/releases/download/v1.2.3\nartifact=laz-linux-arm64\n')
-                for name in ('laz-linux-arm64', 'caddy', 'lazgate-updater-linux-arm64'):
+                (state / 'plan').write_text(f'shared_caddy={int(shared)}\ndomain=panel.example.test\nversion=v1.2.3\nbase=https://github.com/ro-gri/lazgate/releases/download/v1.2.3\nartifact=laz-linux-amd64\n')
+                for name in ('laz-linux-amd64', 'caddy', 'lazgate-updater-linux-amd64'):
                     (state / 'downloads' / name).write_text('verified binary')
                 source = ENGINE.read_text()
                 bridge = (ENGINE.parent / 'update-service.sh').read_text()
@@ -42,7 +42,7 @@ class EngineTest(unittest.TestCase):
                 mocks = r'''
 id() { if [[ ${1:-} == -u ]]; then echo 0; else return 1; fi; }
 stat() { echo 0; }
-uname() { echo arm64; }
+uname() { echo x86_64; }
 flock() { :; }
 apt-get() { :; }
 find() { if [[ "$*" == *"-perm /022 -print" ]]; then :; else command find "$@"; fi; }

@@ -32,8 +32,8 @@ class DependencyPinsTest(unittest.TestCase):
         source = (ROOT / 'internal/installer/native.sh').read_text()
         self.assertNotIn('releases/latest', source)
         self.assertRegex(source, r'caddy_tag=v\d+\.\d+\.\d+')
-        for arch in ('amd64', 'arm64'):
-            self.assertRegex(source, arch + r'\) caddy_checksum=[0-9a-f]{128} ')
+        self.assertNotIn('arm64', source)
+        self.assertRegex(source, r'amd64\) caddy_checksum=[0-9a-f]{128} ')
         self.assertIn('sha512sum --check --status', source)
 
 
