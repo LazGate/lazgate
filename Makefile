@@ -15,8 +15,8 @@ GOPATH_BIN := $(shell go env GOPATH)/bin
 PROTOC_GEN_GO ?= $(GOPATH_BIN)/protoc-gen-go
 PROTOC_GEN_GO_GRPC ?= $(GOPATH_BIN)/protoc-gen-go-grpc
 
-PROTO_FILES := proto/geoip.proto proto/agent_common.proto proto/hysteria.proto proto/amnezia.proto proto/masque.proto generated/proto/hysteria/agent.proto generated/proto/amnezia/agent.proto generated/proto/masque/agent.proto
-AGENT_CMDS := ./cmd/lazgate-hysteria-agent ./cmd/lazgate-amnezia-agent ./cmd/lazgate-masque-agent ./cmd/lazgate-cascade-utils
+PROTO_FILES := proto/geoip.proto proto/agent_common.proto proto/hysteria.proto proto/amnezia.proto proto/masque.proto proto/shoes.proto generated/proto/hysteria/agent.proto generated/proto/amnezia/agent.proto generated/proto/masque/agent.proto generated/proto/shoes/agent.proto
+AGENT_CMDS := ./cmd/lazgate-hysteria-agent ./cmd/lazgate-amnezia-agent ./cmd/lazgate-masque-agent ./cmd/lazgate-shoes-agent ./cmd/lazgate-cascade-utils
 
 generate: generate-proto
 	go generate ./...
@@ -25,6 +25,7 @@ generate-agent-proto:
 	go run ./tools/agent-proto-gen -spec internal/common/protocol/hysteria/syncproto/hysteria.json -out generated/proto/hysteria/agent.proto -go-out generated/nodeproto/hysteria/manifest_builder.go
 	go run ./tools/agent-proto-gen -spec internal/common/protocol/amnezia/syncproto/amnezia.json -out generated/proto/amnezia/agent.proto -go-out generated/nodeproto/amnezia/manifest_builder.go
 	go run ./tools/agent-proto-gen -spec internal/common/protocol/masque/syncproto/masque.json -out generated/proto/masque/agent.proto -go-out generated/nodeproto/masque/manifest_builder.go
+	go run ./tools/agent-proto-gen -spec internal/common/protocol/shoes/syncproto/shoes.json -out generated/proto/shoes/agent.proto -go-out generated/nodeproto/shoes/manifest_builder.go
 
 generate-proto: generate-agent-proto
 	$(PROTOC) \

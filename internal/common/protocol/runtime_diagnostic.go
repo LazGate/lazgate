@@ -5,7 +5,7 @@ const RuntimeDiagnosticResult = "runtime_diagnostic_result"
 
 func IsRuntimeDiagnostic(command string) bool {
 	switch command {
-	case CollectLogs, DumpStreams, InspectNetwork, InspectAddresses:
+	case ShoesHealth, CollectLogs, DumpStreams, InspectNetwork, InspectAddresses:
 		return true
 	default:
 		return false
@@ -13,6 +13,7 @@ func IsRuntimeDiagnostic(command string) bool {
 }
 
 const (
+	ShoesHealth      = "ShoesHealth"
 	RestartVPN       = "RestartVPN"
 	CollectLogs      = "CollectLogs"
 	DumpStreams      = "DumpStreams"

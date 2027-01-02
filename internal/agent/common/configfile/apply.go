@@ -33,17 +33,21 @@ func (f File) Apply(ctx context.Context, content []byte, validate func(context.C
 	if err != nil {
 		return err
 	}
-	staged := File{Path: f.Path + ".lazgate-check", Run: f.Run}
-	if err = staged.Write(ctx, content, metadata); err != nil {
-		return err
-	}
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_, _ = f.Run(cleanup, "sudo", "rm", "-f", staged.Path)
-	}()
-	if err = validate(ctx, staged.Path); err != nil {
-		return fmt.Errorf("validate configuration: %w", err)
+	// Adapters with a typed renderer can validate in memory. Avoid an
+	// extra privileged write (including on the unchanged-file path).
+	if validate != nil {
+		staged := File{Path: f.Path + ".lazgate-check", Run: f.Run}
+		if err = staged.Write(ctx, content, metadata); err != nil {
+			return err
+		}
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, _ = f.Run(cleanup, "sudo", "rm", "-f", staged.Path)
+		}()
+		if err = validate(ctx, staged.Path); err != nil {
+			return fmt.Errorf("validate configuration: %w", err)
+		}
 	}
 	if backupErr != nil && bytes.Equal(original, content) {
 		return healthy(ctx)

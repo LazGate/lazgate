@@ -26,7 +26,13 @@ message AgentHello {
   string agent_type = 5;
 }
 
+message CertificateObservation {
+  optional int64 expires_at_unix = 1;
+  bool collection_failed = 2;
+}
+
 message Heartbeat {
+  CertificateObservation certificate = 8;
   UUID node_id = 1;
   string agent_version = 2;
   string protocol_version = 3;

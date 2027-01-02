@@ -22,7 +22,8 @@ type CredentialRevocations struct {
 		GetState(context.Context, string) (string, error)
 		SetState(context.Context, string, string) error
 	}
-	Kick func(context.Context, util.UUID) error
+	Kick      func(context.Context, util.UUID) error
+	KickBatch func(context.Context, []util.UUID) error
 }
 
 // NativeCredentialRevocations retains the protocol identity until the kick is
@@ -128,5 +129,16 @@ func (r *CredentialRevocations) PrepareCredentialChange(ctx context.Context, old
 	return r.queue().add(ctx, old.ConnectionID)
 }
 func (r *CredentialRevocations) FinishCredentialChanges(ctx context.Context) error {
+	if r.KickBatch != nil {
+		q := r.queue()
+		ids, err := q.pending(ctx)
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		if err = r.KickBatch(ctx, ids); err != nil {
+			return err
+		}
+		return q.save(ctx, nil)
+	}
 	return r.queue().finish(ctx)
 }

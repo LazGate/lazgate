@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package laz.nodeproto.shoes;
+option go_package = "laz/generated/nodeproto/shoes";
+
+// NativeAuthID is the canonical connection UUID in the outer envelope.
+message Credential {
+  string password_hash = 1;
+}
+
+message ServerConfig {
+  bytes settings_json = 1;
+  string endpoint_host = 2;
+  bool outgoing_ipv6 = 3;
+  bytes cascade_json = 4;
+}

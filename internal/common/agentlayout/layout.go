@@ -5,6 +5,7 @@ package agentlayout
 type Layout string
 
 const (
+	Shoes    Layout = "lazgate-shoes-agent"
 	Hysteria Layout = "lazgate-hysteria-agent"
 	Amnezia  Layout = "lazgate-amnezia-agent"
 	Masque   Layout = "lazgate-masque-agent"
@@ -19,6 +20,8 @@ func (l Layout) Binary() string    { return "/usr/local/bin/" + l.Name() }
 
 func ForType(kind string) (Layout, bool) {
 	switch kind {
+	case "shoes":
+		return Shoes, true
 	case "hysteria2":
 		return Hysteria, true
 	case "amneziawg":

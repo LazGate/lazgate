@@ -35,6 +35,7 @@ type SyncRequest struct {
 
 type ProcessorConfig struct {
 	CounterIdentityFromTelemetry bool
+	CertificateObservation       func() *commonproto.CertificateObservation
 	AgentSettings                *commonproto.AgentSettings
 	ServiceName                  string
 	ReadInvocation               func(context.Context, string) (string, error)
@@ -442,6 +443,9 @@ func (p *Processor[C, S]) sendHeartbeat(ctx context.Context) {
 		RuntimeStatus:             runtimeStatus,
 		HeartbeatIntervalSeconds:  uint32(p.heartbeatInterval() / time.Second),
 		CollectionIntervalSeconds: uint32(p.telemetryInterval() / time.Second),
+	}
+	if p.cfg.CertificateObservation != nil {
+		heartbeat.Certificate = p.cfg.CertificateObservation()
 	}
 	if err := p.client.SendHeartbeat(ctx, &heartbeat); err != nil {
 		p.logger.Error("heartbeat send failed", "event", "heartbeat", "error", err)
