@@ -92,6 +92,7 @@ type Dependencies struct {
 }
 
 func New(cfg Config, deps Dependencies) (*Server, error) {
+	cfg.AgentDownloadBase = (updates.Source{Base: cfg.AgentDownloadBase}).AgentBase(cfg.SystemInfo.Version)
 	st, transport, eventStore, completer := deps.Store, deps.Transport, deps.Events, deps.Completer
 	if transport == nil {
 		return nil, errors.New("server transport store is required")

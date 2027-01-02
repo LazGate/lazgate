@@ -46,6 +46,25 @@ func (s Source) base() string {
 	}
 	return base
 }
+
+// AgentBase follows the running panel after a native self-update. The
+// installer records its own tag in .env, which survives binary replacement.
+// Preserve custom flat artifact directories and unversioned endpoints.
+func (s Source) AgentBase(panelVersion string) string {
+	base := strings.TrimRight(s.Base, "/")
+	_, tag, found := strings.Cut(base, "/download/")
+	if !found || !strings.HasPrefix(tag, "v") {
+		return s.Base
+	}
+	if _, err := Version(tag); err != nil {
+		return s.Base
+	}
+	if selected, err := s.URL(panelVersion); err == nil {
+		return selected
+	}
+	return s.Base
+}
+
 func (s Source) URL(version string) (string, error) {
 	v, e := Version(version)
 	if e != nil {
